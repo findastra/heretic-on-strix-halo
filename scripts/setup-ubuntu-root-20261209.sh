@@ -117,11 +117,11 @@ fi
 
 # Run from a copy in $WORK: the stick can come out, and a second run works the same way.
 SELF="$(readlink -f "${BASH_SOURCE[0]}")"
-if [[ "$SELF" != "$WORK/$NAME.sh" ]]; then
+if [[ "$SELF" != "$WORK/$NAME.sh" && -z "${SETUP_FROM_COPY:-}" ]]; then
   mkdir -p "$WORK"
   cp -f "$SELF" "$WORK/$NAME.sh"
   printf '%s\n' "$KEY_LINE" > "$WORK/key.pub"
-  exec bash "$WORK/$NAME.sh" "$WORK/key.pub"
+  exec env SETUP_FROM_COPY=1 bash "$WORK/$NAME.sh" "$WORK/key.pub"
 fi
 
 # From here on: everything is logged, nothing waits for the keyboard, and any error stops the run.
