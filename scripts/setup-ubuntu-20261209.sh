@@ -59,7 +59,7 @@ if [[ ! -x /opt/rocm/bin/rocminfo ]]; then
   exit 1
 fi
 command -v python3.12 >/dev/null || { echo "python3.12 is missing (sudo apt install python3.12-venv)."; exit 1; }
-pages="$(cat /sys/module/ttm/parameters/pages_limit)"
+pages="$(cat /sys/module/ttm/parameters/pages_limit 2>/dev/null || echo 0)"
 echo "kernel $(uname -r); GPU shared-memory limit $(( pages * 4 / 1024 / 1024 )) GiB ($pages pages)"
 rocm_out="$(/opt/rocm/bin/rocminfo 2>&1 || true)"
 gpu_line="$(grep -m 1 -E '^[[:space:]]+Name:[[:space:]]+gfx' <<<"$rocm_out" || true)"
@@ -70,19 +70,19 @@ mkdir -p "$ROOT"/{downloads/wheels,downloads/llama.cpp,logs,llama.cpp}
 step "Python virtual environment in $ROOT/venv"
 [[ -x "$ROOT/venv/bin/python" ]] || python3.12 -m venv "$ROOT/venv"
 PY="$ROOT/venv/bin/python"
-"$PY" -m pip install --upgrade pip wheel > "$ROOT/logs/01-pip-upgrade.log" 2>&1
+"$PY" -m pip install --no-cache-dir --upgrade pip wheel > "$ROOT/logs/01-pip-upgrade.log" 2>&1
 
 # ---- PyTorch on ROCm --------------------------------------------------------------------------
 step "PyTorch 2.9.1 for ROCm 7.2.1 (AMD's Linux wheels, about 2 GB)"
 for w in "${WHEELS[@]}"; do
   fetch "$RADEON/${w//+/%2B}" "$ROOT/downloads/wheels/$w"
 done
-"$PY" -m pip install "${WHEELS[@]/#/$ROOT/downloads/wheels/}" > "$ROOT/logs/02-torch.log" 2>&1
+"$PY" -m pip install --no-cache-dir "${WHEELS[@]/#/$ROOT/downloads/wheels/}" > "$ROOT/logs/02-torch.log" 2>&1
 
 # ---- Heretic ----------------------------------------------------------------------------------
 step "Heretic 2.1.0, with AMD's torch held in place"
 printf '%s\n' "${CONSTRAINTS[@]}" > "$ROOT/constraints.txt"
-"$PY" -m pip install 'heretic-llm==2.1.0' -c "$ROOT/constraints.txt" > "$ROOT/logs/03-heretic.log" 2>&1
+"$PY" -m pip install --no-cache-dir 'heretic-llm==2.1.0' -c "$ROOT/constraints.txt" > "$ROOT/logs/03-heretic.log" 2>&1
 "$PY" -m pip freeze > "$ROOT/logs/pip-freeze.txt"
 "$PY" -c "import torch, importlib.metadata as m; print('torch', torch.__version__, 'hip', torch.version.hip, 'GPU:', torch.cuda.is_available()); print('heretic', m.version('heretic-llm'))"
 
@@ -101,7 +101,7 @@ for kind in ("vulkan", "rocm"):
     pattern = re.compile(rf"^llama-{re.escape(build)}-bin-ubuntu-{kind}(-[\d.]+)?-x64\.tar\.gz$")
     asset = next((a for a in rel["assets"] if pattern.match(a["name"])), None)
     if asset is None:
-        print(f"No Ubuntu {kind} build in {build}", file=sys.stderr)
+        print(f"WARNING: no Ubuntu {kind} build in {build}", file=sys.stderr)
         continue
     digest = (asset.get("digest") or "").removeprefix("sha256:")
     print(kind, asset["name"], asset["browser_download_url"], digest, sep="\t")
@@ -110,7 +110,11 @@ while IFS=$'\t' read -r kind name url sha; do
   f="$ROOT/downloads/llama.cpp/$name"
   fetch "$url" "$f"
   if [[ -n "$sha" ]]; then
-    echo "$sha  $f" | sha256sum -c -
+    if ! echo "$sha  $f" | sha256sum -c -; then
+      rm -f "$f"
+      echo "SHA-256 mismatch for $name: deleted it, so a second run downloads it fresh."
+      exit 1
+    fi
   else
     echo "WARNING: GitHub gave no SHA-256 for $name; not checked."
   fi

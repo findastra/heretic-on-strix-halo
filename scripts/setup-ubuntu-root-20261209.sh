@@ -8,20 +8,22 @@
 #     sudo bash setup-ubuntu-root-20261209.sh [key.pub]
 #
 # With no key named, it uses the one .pub file in its own folder (for example on the USB stick).
-# It copies itself and the key to /root/setup-ubuntu-root-20261209 first, so the stick can come out.
+# It copies itself and the key to /root/setup-ubuntu-root-20261209 and runs from there, so the stick can
+# come out. To run it again later: sudo bash /root/setup-ubuntu-root-20261209/setup-ubuntu-root-20261209.sh
 # Everything it prints also goes to /var/log/setup-ubuntu-root-20261209.log, and a copy of that log goes
 # to the new account's home so the rest of the setup can read it over SSH.
 #
 # What it does, in order (every step is safe to run again):
 #   1. SSH server on, keys only: no password logins over the network, no root login.
-#   2. A standard account "wisp" (not an administrator) that can only log in with that key.
+#   2. A standard account "wisp" (not an administrator) that can only log in with that key. It and the
+#      account that ran sudo join the render and video groups (GPU access).
 #   3. GPU memory: kernel options amdgpu.gttsize=114688 ttm.pages_limit=29360128, so the GPU can use up
 #      to 112 GB of the 128 GB as shared memory. Set the BIOS UMA Frame buffer Size to 512M as well.
 #   4. No sleep or hibernate, so overnight runs aren't cut off.
 #   5. Updates, including the newest kernel (AMD needs 6.17.0-19.19~24.04.2 or newer on 24.04 for this
-#      chip), and the tools the runs use.
+#      chip), and the tools the runs use. Services restart as the updates need (needrestart, automatic).
 #   6. AMD ROCm 7.2.1 with AMD's own installer and the inbox kernel driver (--no-dkms), as AMD's Ryzen
-#      guide says.
+#      guide says. The installer's apt sources (repo.radeon.com) stay set up for ROCm updates.
 #   7. Restarts after 60 seconds. If any step fails it stops there, says which, and restarts nothing.
 #
 # By Astra.
@@ -52,16 +54,33 @@ fail() {
   echo
   echo "STOPPED: line $2 failed (exit $1): $3"
   echo "Nothing was restarted. The whole log is $LOG"
+  sleep 1
   copy_log
   exit "$1"
 }
 
-wait_for_apt() {  # Ubuntu's own updater may hold the package lock for a while after the first login
+APT_WAITED_OUT=0
+wait_for_apt() {  # Ubuntu's own updaters may hold the package locks for a while after the first login
   local i
+  if (( APT_WAITED_OUT )); then return 0; fi
   for ((i = 0; i < 180; i++)); do
-    fuser /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock >/dev/null 2>&1 || return 0
+    fuser /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock /var/lib/apt/lists/lock >/dev/null 2>&1 || return 0
+    if (( i == 0 )); then echo "Waiting for Ubuntu's own updater to finish (up to 15 minutes)..."; fi
     sleep 5
   done
+  APT_WAITED_OUT=1
+  echo "The package locks are still busy after 15 minutes; going on (apt-get waits for its own locks)."
+}
+
+apt_update() {  # apt-get's lock timeout covers dpkg's locks, not the package lists' lock, so retry too
+  local i
+  for i in 1 2 3 4 5; do
+    wait_for_apt
+    if "${APT[@]}" update; then return 0; fi
+    echo "apt-get update failed (try $i of 5); trying again in 20 seconds"
+    sleep 20
+  done
+  return 1
 }
 
 # ---- Before changing anything -----------------------------------------------------------------
@@ -90,27 +109,35 @@ if [[ -z "$KEY" ]]; then
   fi
   KEY="${keys[0]}"
 fi
-KEY_LINE="$(tr -d '\r' < "$KEY" | sed -n '1p')"
+KEY_LINE="$(tr -d '\r' < "$KEY" | sed -n '1{s/^\xEF\xBB\xBF//;p}')"
 if ! ssh-keygen -l -f <(printf '%s\n' "$KEY_LINE") >/dev/null 2>&1; then
   echo "$KEY isn't an SSH public key. Nothing changed."
   exit 1
 fi
 
-mkdir -p "$WORK"
-cp -f "${BASH_SOURCE[0]}" "$WORK/$NAME.sh"
-printf '%s\n' "$KEY_LINE" > "$WORK/key.pub"
-exec > >(tee -a "$LOG") 2>&1
+# Run from a copy in $WORK: the stick can come out, and a second run works the same way.
+SELF="$(readlink -f "${BASH_SOURCE[0]}")"
+if [[ "$SELF" != "$WORK/$NAME.sh" ]]; then
+  mkdir -p "$WORK"
+  cp -f "$SELF" "$WORK/$NAME.sh"
+  printf '%s\n' "$KEY_LINE" > "$WORK/key.pub"
+  exec bash "$WORK/$NAME.sh" "$WORK/key.pub"
+fi
+
+# From here on: everything is logged, nothing waits for the keyboard, and any error stops the run.
+exec > >(tee -a "$LOG") 2>&1 </dev/null
 trap 'fail $? $LINENO "$BASH_COMMAND"' ERR
 
-step "Copied what it needs to $WORK. You can take the stick out now."
-echo "Key: $(ssh-keygen -l -f "$WORK/key.pub")"
+step "Running from $WORK. You can take the stick out now."
+echo "Key: $(ssh-keygen -l -f "$WORK/key.pub" | awk '{print $1, $2, $NF}')"
 
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
-APT=(apt-get -y -o DPkg::Lock::Timeout=900)
+APT=(apt-get -y -o DPkg::Lock::Timeout=900 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold)
 
 # ---- 1. SSH server, keys only -----------------------------------------------------------------
 step "1. SSH server, keys only"
-"${APT[@]}" update
+apt_update
+wait_for_apt
 "${APT[@]}" install openssh-server
 cat > /etc/ssh/sshd_config.d/10-keys-only-20261209.conf <<'EOF'
 # setup-ubuntu-root-20261209.sh: SSH logins with keys only.
@@ -171,7 +198,9 @@ systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target 
 
 # ---- 5. Updates and tools ---------------------------------------------------------------------
 step "5. Updates (newest kernel) and tools"
+wait_for_apt
 "${APT[@]}" full-upgrade
+wait_for_apt
 "${APT[@]}" install python3.12-venv python3-pip git curl ca-certificates tmux build-essential pciutils \
   vulkan-tools mesa-vulkan-drivers libvulkan1 nvtop
 newest="$({ dpkg-query -W -f='${db:Status-Abbrev} ${Version}\n' 'linux-image-[0-9]*-generic' 2>/dev/null || true; } \
@@ -186,8 +215,10 @@ fi
 step "6. AMD ROCm 7.2.1 (AMD's installer, inbox driver)"
 if [[ "$(dpkg-query -W -f='${Status}' amdgpu-install 2>/dev/null || true)" != "install ok installed" ]]; then
   curl -fL --retry 3 -o "$WORK/$ROCM_DEB" "$ROCM_URL"
+  wait_for_apt
   "${APT[@]}" install "$WORK/$ROCM_DEB"
 fi
+apt_update   # reads AMD's package lists, which the amdgpu-install package just added
 wait_for_apt
 amdgpu-install -y --usecase=rocm --no-dkms
 if [[ "$(dpkg-query -W -f='${Status}' amdgpu-dkms 2>/dev/null || true)" == "install ok installed" ]]; then
@@ -199,8 +230,9 @@ step "7. Checks"
 echo "Boot menu entries with the GPU memory options: $(grep -c 'ttm.pages_limit=29360128' /boot/grub/grub.cfg || true)"
 echo "This computer's addresses: $(hostname -I)"
 echo "The restart turns on the new kernel, the GPU memory options and the new groups."
-copy_log
 trap - ERR
 step "All done. Restarting in 60 seconds (Ctrl+C stops the restart)."
-sleep 60
+sleep 1
+copy_log
+sleep 59
 systemctl reboot
