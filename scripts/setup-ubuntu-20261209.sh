@@ -120,7 +120,7 @@ while IFS=$'\t' read -r kind name url sha; do
   cli="$(find "$dest" -type f -name llama-cli -print -quit)"
   echo "$kind devices:"
   if [[ -n "$cli" ]]; then
-    "$cli" --list-devices || echo "  (the $kind build could not list devices)"
+    "$cli" --list-devices </dev/null || echo "  (the $kind build could not list devices)"
   else
     echo "  (no llama-cli in $name)"
   fi

@@ -48,11 +48,20 @@ copy_log() {
 }
 
 fail() {
+  trap - ERR
   echo
   echo "STOPPED: line $2 failed (exit $1): $3"
   echo "Nothing was restarted. The whole log is $LOG"
   copy_log
   exit "$1"
+}
+
+wait_for_apt() {  # Ubuntu's own updater may hold the package lock for a while after the first login
+  local i
+  for ((i = 0; i < 180; i++)); do
+    fuser /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock >/dev/null 2>&1 || return 0
+    sleep 5
+  done
 }
 
 # ---- Before changing anything -----------------------------------------------------------------
@@ -109,6 +118,7 @@ PasswordAuthentication no
 KbdInteractiveAuthentication no
 PermitRootLogin no
 EOF
+install -d -m 0755 /run/sshd   # sshd -t needs it, and it only exists once sshd has run
 sshd -t
 systemctl try-restart ssh.service
 if [[ -z "$(ss -Hltn 'sport = :22')" ]]; then
@@ -126,7 +136,7 @@ usermod -aG render,video "$RUN_USER"
 home="$(getent passwd "$RUN_USER" | cut -d: -f6)"
 install -d -m 700 -o "$RUN_USER" -g "$RUN_USER" "$home/.ssh"
 touch "$home/.ssh/authorized_keys"
-grep -qxF "$KEY_LINE" "$home/.ssh/authorized_keys" || printf '%s\n' "$KEY_LINE" >> "$home/.ssh/authorized_keys"
+grep -qxF -- "$KEY_LINE" "$home/.ssh/authorized_keys" || printf '%s\n' "$KEY_LINE" >> "$home/.ssh/authorized_keys"
 chown "$RUN_USER:$RUN_USER" "$home/.ssh/authorized_keys"
 chmod 600 "$home/.ssh/authorized_keys"
 if [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != root ]]; then
@@ -140,6 +150,7 @@ fi
 
 # ---- 3. GPU memory ----------------------------------------------------------------------------
 step "3. GPU memory: up to 112 GB shared ($GPU_ARGS)"
+mkdir -p /etc/default/grub.d
 cat > /etc/default/grub.d/90-gpu-memory-20261209.cfg <<EOF
 # setup-ubuntu-root-20261209.sh: let the GPU use up to 112 GB of system memory (GTT).
 # Pair it with BIOS UMA Frame buffer Size 512M. To undo: delete this file, run update-grub, restart.
@@ -177,6 +188,7 @@ if [[ "$(dpkg-query -W -f='${Status}' amdgpu-install 2>/dev/null || true)" != "i
   curl -fL --retry 3 -o "$WORK/$ROCM_DEB" "$ROCM_URL"
   "${APT[@]}" install "$WORK/$ROCM_DEB"
 fi
+wait_for_apt
 amdgpu-install -y --usecase=rocm --no-dkms
 if [[ "$(dpkg-query -W -f='${Status}' amdgpu-dkms 2>/dev/null || true)" == "install ok installed" ]]; then
   echo "WARNING: amdgpu-dkms is installed; AMD says Ryzen needs the inbox driver (apt autoremove amdgpu-dkms dkms)."
