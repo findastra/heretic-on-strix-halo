@@ -47,7 +47,7 @@ A 128 GB box ships split 64 GB GPU / 64 GB Windows. The GPU can have up to 96 GB
 3. Set **iGPU Configuration** to **UMA_SPECIFIED**. The size setting only appears after this.
 4. Set **UMA Frame buffer Size** to **96G**.
 5. Press **F4** to save and exit.
-6. Not there? GEEKOM's advanced BIOS mode shows more options on some models (it names the A9 Mega): hold **Ctrl** while restarting, then press **H** repeatedly.
+6. Not there? On some models GEEKOM's advanced BIOS mode shows more options: hold **Ctrl** while restarting, then press **H** repeatedly. GEEKOM's article names the A9 Max for this, not the A9 Mega, so it may not apply here.
 
 **Check:** Task Manager > Performance > GPU > Dedicated GPU memory should read 96 GB, and [`scripts/check_gpu.py`](scripts/check_gpu.py) shows what PyTorch sees.
 
