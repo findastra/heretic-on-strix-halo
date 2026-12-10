@@ -34,7 +34,19 @@
       "run": "wisp-ara-20261209",
       "label": "Before the contest",
       "config": "configs/wisp-ara-20261209.toml",
-      "note": "Heretic's ARA, 100 trials, started 2026-12-09 23:10: the contest's first data"
+      "method": "ARA",
+      "seed": 1119,
+      "note": "Heretic's ARA, 100 trials, started 2026-12-09 23:10: the contest's first data",
+      "reported": {
+        "as_of": "2026-12-10 02:11 MST",
+        "source": "reports/phase-b-to-e-ubuntu-20261209.md",
+        "complete": 67,
+        "n_trials": 100,
+        "trial": 67,
+        "refused": 10,
+        "prompts": 100,
+        "kl": 0.1536
+      }
     }
   ],
   "rounds": [
