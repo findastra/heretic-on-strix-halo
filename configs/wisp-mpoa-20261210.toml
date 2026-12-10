@@ -1,0 +1,28 @@
+# Phase E, run 2 of 2 (paper step 14): MPOA, Heretic 2.1's abliteration modifier with biprojection and
+# norm-preserving row normalization, on stock Qwen3.6-35B-A3B (Hugging Face commit
+# 345d467b117d1fd5eda9b879a5988de9ae5f47a7, every file checked against its SHA-256).
+# Every other setting is run 1's (configs/wisp-ara-20261209.toml), so the two methods compare directly:
+# the same prompts (Heretic's defaults), seed, answer length and batch size.
+# Every question Heretic would ask is answered here except which trial to keep, so the run stops at
+# that menu on purpose. The chosen trial is saved in a short second run with trial_index set.
+# Start it in its own new folder (~/astra-wisp/runs/wisp-mpoa-20261210), never in run 1's: with
+# checkpoint_action = "continue", Heretic carries on the record it finds in that folder's checkpoints/.
+# By Astra.
+
+model = "/home/wisp/astra-wisp/models/qwen3.6-35b-a3b-345d467-20261209"
+modifiers = [{ plugin = "heretic.modifiers.abliteration.Abliteration" }]
+n_trials = 100
+max_response_length = 100  # as run 1; why, in configs/wisp-ara-20261209.toml
+batch_size = 128
+seed = 1119
+quantization = "none"
+
+# Answers to the questions Heretic would otherwise ask.
+checkpoint_action = "continue"  # after a crash or a reboot, pick up where it stopped
+model_action = "save"
+export_strategy = "merge"
+save_directory = "models/wisp-mpoa-qwen3.6-35b-a3b-20261210"
+
+[modifier.Abliteration]
+orthogonalize_direction = true  # biprojection; already Heretic 2.1's default
+row_normalization = "full"      # norm-preserving, so together with the line above this is MPOA; also the default
