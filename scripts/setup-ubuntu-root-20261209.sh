@@ -16,10 +16,10 @@
 #
 # What it does, in order (every step is safe to run again):
 #   1. SSH server on, keys only: no password logins over the network, no root login, and keys only from
-#      each account's ~/.ssh/authorized_keys. SSH is off while this step runs: a server from an earlier
-#      run is stopped, the settings go in before the server is installed, the install may not start it,
-#      and it starts only once sshd's own report of the settings it will really apply (sshd -T) agrees.
-#      If it doesn't, SSH stays off and the setup stops.
+#      each account's ~/.ssh/authorized_keys. SSH is off while this step runs: it is masked and stopped
+#      first (a server from an earlier run too), the settings go in before the server is installed, and
+#      it is unmasked and started only once sshd's own report of the settings it will really apply
+#      (sshd -T) agrees. If it doesn't, SSH stays off, even after a restart, and the setup stops.
 #   2. A standard account "wisp" (not an administrator) that can only log in with that key: its
 #      authorized_keys holds exactly that key. If a "wisp" account already exists and isn't a usable
 #      standard account (an administrator group, any sudo rights, or no login shell), it stops before
@@ -73,20 +73,40 @@ copy_log() {  # written by the account itself, so nothing it controls in its hom
 }
 
 LOGGING=0
+RUN_ID=""
+sync_log() {  # print the log's name, then wait until that line is in the file, so a copy is complete
+  local mark="The whole log is $LOG (run $RUN_ID)." i
+  echo "$mark"
+  for ((i = 0; i < 100; i++)); do
+    grep -qxF -- "$mark" "$LOG" 2>/dev/null && return 0
+    sleep 0.1
+  done
+  echo "WARNING: $LOG isn't keeping up with the screen, so it may be incomplete."
+}
+
 fail() {
+  if [[ "$BASHPID" != "$$" ]]; then exit "$1"; fi   # in a subshell: the main shell reports it
   trap - ERR
   echo
   echo "STOPPED: line $2 failed (exit $1): $3"
   echo "Setup stopped here, and the computer won't restart."
   if (( LOGGING )); then
-    echo "The whole log is $LOG"
-    sleep 1
+    sync_log
     copy_log
   fi
   exit "$1"
 }
 
-stop_ssh() { systemctl stop ssh.socket ssh.service >/dev/null 2>&1 || true; }
+ssh_off() {  # stop SSH and mask it, so nothing (not even a restart) starts it until the checks pass
+  local ok=0 u
+  systemctl mask ssh.socket ssh.service >/dev/null 2>&1 || ok=1
+  systemctl stop ssh.socket ssh.service >/dev/null 2>&1 || true
+  for u in ssh.socket ssh.service; do
+    if systemctl is-active --quiet "$u"; then ok=1; fi
+  done
+  if [[ -n "$(ss -Hltn 'sport = :22')" ]]; then ok=1; fi
+  return "$ok"
+}
 
 hold_service_starts() {  # Debian's switch: while policy-rc.d answers 101, package installs start no services
   if [[ -e "$POLICY_RC" ]] && ! grep -qsF "$NAME" "$POLICY_RC"; then
@@ -132,12 +152,12 @@ check_sshd() {  # what sshd will really apply to a login as $1, from this box an
     eff="$(sshd -T -C "user=$1,host=client,addr=$addr")"
     for want in "${SSHD_MUST[@]}"; do
       if ! grep -qxF -- "$want" <<<"$eff"; then
-        stop_ssh
+        ssh_off || true
         fail 1 "$LINENO" "sshd would not apply '$want' to $1 from $addr, so SSH is off"
       fi
     done
     if grep -qx 'gssapiauthentication yes' <<<"$eff"; then
-      stop_ssh
+      ssh_off || true
       fail 1 "$LINENO" "sshd would allow GSSAPI logins for $1 from $addr, so SSH is off"
     fi
   done
@@ -222,14 +242,17 @@ printf '%s\n' "$KEY_LINE" > "$WORK/key.pub.new"
 mv -f "$WORK/key.pub.new" "$WORK/key.pub"
 if [[ "$SELF" != "$WORK/$NAME.sh" && -z "${SETUP_FROM_COPY:-}" ]]; then
   cp -f "$SELF" "$WORK/$NAME.sh"
+  cd "$WORK"   # so nothing keeps the stick busy
   exec env SETUP_FROM_COPY=1 bash "$WORK/$NAME.sh" "$WORK/key.pub"
 fi
 
 # From here on, everything is logged and nothing waits for the keyboard.
+: >> "$LOG"
 exec > >(tee -a "$LOG") 2>&1 </dev/null
 LOGGING=1
+RUN_ID="$(date +%Y%m%d-%H%M%S)-$$"
 
-step "Running from $WORK. You can take the stick out now."
+step "Running from $WORK (run $RUN_ID). You can take the stick out now."
 echo "Key: $(ssh-keygen -l -f <(printf '%s\n' "$KEY_LINE") | awk '{print $1, $2, $NF}')"
 
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
@@ -237,9 +260,11 @@ APT=(apt-get -y -o DPkg::Lock::Timeout=900 -o Dpkg::Options::=--force-confdef -o
 
 # ---- 1. SSH server, keys only -----------------------------------------------------------------
 step "1. SSH server, keys only"
-# SSH is off for this whole step: a server from an earlier run is stopped, the settings go in, the install
-# may not start the server, and it starts only after the checks.
-stop_ssh
+# SSH is off for this whole step: it is masked and stopped first (a server from an earlier run too), the
+# settings go in, the install can't start it, and it is unmasked and started only after the checks.
+if ! ssh_off; then
+  fail 1 "$LINENO" "SSH is still running, or something else listens on port 22, after stopping it"
+fi
 mkdir -p /etc/ssh/sshd_config.d
 cat > "$SSHD_DROPIN" <<'EOF'
 # setup-ubuntu-root-20261209.sh: SSH logins with keys only, from ~/.ssh/authorized_keys only.
@@ -260,19 +285,18 @@ hold_service_starts
 release_service_starts
 install -d -m 0755 /run/sshd   # sshd -t and -T need it, and it only exists once sshd has run
 if ! sshd -t; then
-  stop_ssh
+  ssh_off || true
   fail 1 "$LINENO" "sshd's settings don't parse, so SSH is off"
 fi
 if grep -HnsiE '^[[:space:]]*Match[[:space:]]' /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf; then
-  stop_ssh
+  ssh_off || true
   fail 1 "$LINENO" "sshd's settings have Match blocks (listed above), which can change logins for some connections, so SSH is off"
 fi
 check_sshd root
 if [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != root ]]; then check_sshd "$SUDO_USER"; fi
-systemctl start ssh.socket 2>/dev/null || systemctl start ssh.service
-if ! systemctl is-enabled --quiet ssh.socket && ! systemctl is-enabled --quiet ssh.service; then
-  systemctl enable ssh.socket   # so SSH is back after the restart
-fi
+systemctl unmask ssh.socket ssh.service
+if systemctl cat ssh.socket >/dev/null 2>&1; then ssh_unit=ssh.socket; else ssh_unit=ssh.service; fi
+systemctl enable --now "$ssh_unit"   # on now, and after the restart
 listening="$(ss -Hltn 'sport = :22' | awk '{print $4}' | paste -sd' ' -)"
 if [[ -z "$listening" ]]; then
   fail 1 "$LINENO" "SSH started but nothing listens on port 22"
@@ -295,8 +319,10 @@ runuser -u "$RUN_USER" -- sh -c '
   umask 077
   mkdir -p "$1"
   chmod 700 "$1"
-  printf "%s\n" "$2" > "$1/authorized_keys.new"
-  mv -f "$1/authorized_keys.new" "$1/authorized_keys"
+  tmp="$(mktemp "$1/authorized_keys.XXXXXX")"
+  printf "%s\n" "$2" > "$tmp"
+  chmod 600 "$tmp"
+  mv -f "$tmp" "$1/authorized_keys"
 ' sh "$home/.ssh" "$KEY_LINE"
 echo "$home/.ssh/authorized_keys holds exactly this one key, and sshd reads keys from no other file."
 if [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != root ]]; then
@@ -374,7 +400,7 @@ echo "Boot menu entries with the GPU memory options: $(grep -c 'ttm.pages_limit=
 echo "This computer's addresses: $(hostname -I)"
 echo "The restart turns on the new kernel, the GPU memory options and the new groups."
 step "All done. Restarting in 60 seconds (Ctrl+C stops the restart)."
-sleep 1
+sync_log
 copy_log
-sleep 59
+sleep 60
 systemctl reboot

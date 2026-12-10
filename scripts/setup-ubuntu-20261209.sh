@@ -10,7 +10,8 @@
 #     repo.radeon.com (the wheels AMD's Ryzen Linux guide names)
 #   - Heretic 2.1.0 (pinned), with AMD's torch held so pip can't swap it for another build
 #   - llama.cpp Ubuntu builds (Vulkan and ROCm), SHA-256 checked against GitHub; it stops if either
-#     build, or GitHub's SHA-256 for it, is missing
+#     build, or GitHub's SHA-256 for it, is missing, and ends with an error if either build has no
+#     llama-cli or lists no GPU (PyTorch and Heretic are installed by then)
 #
 # Usage:
 #   bash scripts/setup-ubuntu-20261209.sh                        (installs into ~/astra-wisp)
@@ -124,6 +125,7 @@ if [[ "$(wc -l < "$assets")" -ne 2 ]]; then
   echo "Expected the Vulkan and ROCm builds of $LLAMA_BUILD; got $(wc -l < "$assets"). Nothing downloaded."
   exit 1
 fi
+problems=()
 while IFS=$'\t' read -r kind name url sha; do
   f="$ROOT/downloads/llama.cpp/$name"
   if [[ ! "$sha" =~ ^[0-9a-f]{64}$ ]]; then
@@ -140,13 +142,24 @@ while IFS=$'\t' read -r kind name url sha; do
   mkdir -p "$dest"
   tar -xzf "$f" -C "$dest"
   cli="$(find "$dest" -type f -name llama-cli -print -quit)"
-  echo "$kind devices:"
-  if [[ -n "$cli" ]]; then
-    "$cli" --list-devices </dev/null || echo "  (the $kind build could not list devices)"
-  else
-    echo "  (no llama-cli in $name)"
+  if [[ -z "$cli" ]]; then
+    problems+=("no llama-cli in $name")
+    continue
+  fi
+  status=0
+  "$cli" --list-devices </dev/null > "$ROOT/logs/llama-$kind-devices.txt" 2>&1 || status=$?
+  echo "$kind build, devices:"
+  sed 's/^/  /' "$ROOT/logs/llama-$kind-devices.txt"
+  if (( status != 0 )) || ! grep -qE '^[[:space:]]*(Vulkan|ROCm|HIP)[0-9]+:' "$ROOT/logs/llama-$kind-devices.txt"; then
+    problems+=("the $kind build lists no GPU (exit $status)")
   fi
 done < "$assets"
 
+if (( ${#problems[@]} )); then
+  step "Finished, with problems"
+  printf '  - %s\n' "${problems[@]}"
+  echo "PyTorch and Heretic are installed; only the llama.cpp builds above need a look (see the README)."
+  exit 1
+fi
 step "Done"
 echo "Next: $PY scripts/check_gpu.py, then the Heretic smoke test (see the README)."
