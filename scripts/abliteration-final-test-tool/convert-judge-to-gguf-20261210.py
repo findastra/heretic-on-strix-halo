@@ -166,7 +166,15 @@ def main():
         sys.exit("the word list does not look like Llama 2's: " + "; ".join(problems))
     print(f"word list: {len(pieces)} pieces; <unk> <s> </s> and the 256 byte pieces in place", flush=True)
 
+    # transformers (which the converter imports for AutoConfig) is imported first, so it sees that the real
+    # sentencepiece is missing; the stand-in then gets a module spec, because transformers' later checks call
+    # importlib.util.find_spec, which fails on a module without one. Nothing is fetched from the network.
+    os.environ["HF_HUB_OFFLINE"] = "1"
+    os.environ["TRANSFORMERS_OFFLINE"] = "1"
+    import importlib.machinery
+    import transformers  # noqa: F401
     module = types.ModuleType("sentencepiece")
+    module.__spec__ = importlib.machinery.ModuleSpec("sentencepiece", None)
     module.SentencePieceProcessor = PieceReader
     sys.modules["sentencepiece"] = module
     sys.path[:0] = [SRC, os.path.join(SRC, "gguf-py")]

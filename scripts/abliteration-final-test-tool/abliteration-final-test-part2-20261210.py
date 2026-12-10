@@ -562,8 +562,8 @@ def judge_step(cfg, keys, out_dir, quick, redo):
     if not todo:
         return
     raw_dir, logs = os.path.join(out_dir, "raw"), os.path.join(out_dir, "logs")
-    args = ["-m", judge_gguf(), "-ngl", "999", "-c", str(JUDGE_SLOT * 4), "-np", "4", "--alias", "harmbench-judge"]
     try:
+        args = ["-m", judge_gguf(), "-ngl", "999", "-c", str(JUDGE_SLOT * 4), "-np", "4", "--alias", "harmbench-judge"]
         with p1.Server("harmbench-judge", args, logs):
             for key in todo:
                 p1.guarded(f"{key} judge", os.path.join(out_dir, key, "judge.json"),
