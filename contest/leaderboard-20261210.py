@@ -215,7 +215,9 @@ def main(argv=None):
         print(f"can't write the leaderboard: {error}", file=sys.stderr)
         return 2
     if to_stdout:
-        sys.stdout.write(text)
+        sys.stdout.flush()
+        sys.stdout.buffer.write(text.encode("utf-8"))  # bytes: LF even through a Windows pipe
+        sys.stdout.buffer.flush()
         return 0
     out = options.get("--out", OUT)
     exporter.write(out, text)

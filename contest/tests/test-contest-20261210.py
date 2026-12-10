@@ -426,7 +426,8 @@ class LeaderboardTests(TempFolder):
         with open(out, "rb") as file:
             data = file.read()
         self.assertNotIn(b"\r", data)
-        self.assertEqual(data.decode("utf-8"), self.leaderboard())
+        piped = run("leaderboard-20261210.py", "--results", self.results, "--queue", self.queue, "--stdout", text=False)
+        self.assertEqual(piped.stdout, data)  # the same bytes, LF only, through a pipe too
 
     def test_no_runs_yet(self):
         empty = os.path.join(self.folder, "no-results")
