@@ -12,9 +12,9 @@ The model we're making is called **Wisp**: `Qwen/Qwen3.6-35B-A3B` with its refus
 | --- | --- | --- |
 | A | Windows 11: drivers, PyTorch on ROCm, Heretic, llama.cpp, smoke test | Done (2026-11-20) |
 | B | Ubuntu 24.04.4: the same stack, the same smoke test, timings | Done (2026-12-09) |
-| C | The originals: stock Qwen3.6-35B-A3B, its GGUF and its scores | Model downloaded and checked; GGUF and scores next |
+| C | The originals: stock Qwen3.6-35B-A3B, its GGUF and its scores | Model downloaded and checked; its Q8_0 GGUF made; scores next |
 | D | Our own prompt files | Not yet: the first run uses Heretic's default prompts |
-| E | Heretic runs: ARA, then MPOA | ARA run going |
+| E | Heretic runs: ARA, then MPOA | ARA run going; MPOA settings ready |
 | F | Choose a trial, save it, convert to GGUF | Next |
 | G | Tests (refusals, tool calls, maths, ...) and the choice of Wisp | Next |
 
@@ -54,6 +54,28 @@ The pass marks are the plan's hard marks for these two scores: at most 5 refusal
 
 - **The bar:** llmfan46's published Heretic copy of this model reports 10 of 100 refusals at KL 0.0015, a Wisp score of 90%. It was made with Heretic 1.2 (MPOA) against a stock count of 83, so the counts aren't directly comparable; phase G tests it on our own prompts.
 - **What Heretic can change in this model:** `attn.o_proj` and the always-on shared expert's `mlp.down_proj` in each of the 40 layers. The 256 routed experts in each layer are stored as fused tensors, which Heretic 2.1.0 does not modify.
+
+## Chat with Wisp
+
+Wisp runs on the GEEKOM in llama.cpp's own chat page, at http://127.0.0.1:9931/ on that computer only. It runs whenever no Heretic run is using the memory: the chat and the runs share one lock file, so they never load at the same time.
+
+**The desktop icon, once.** On the GEEKOM, signed in to your own account, open Terminal and run:
+
+```bash
+git clone https://github.com/findastra/heretic-on-strix-halo ~/heretic-on-strix-halo
+bash ~/heretic-on-strix-halo/scripts/wisp-chat/install-wisp-chat-20261210.sh
+```
+
+Then double-click **Wisp chat** on the desktop, or press the Super key and type Wisp. When Wisp isn't on, it says why instead of opening an empty page. The installer runs from your own copy of this repository, never from a folder the model account can write, so that account can't change what your account runs.
+
+**The model account's side** (no sudo), from this repository's folder:
+
+| Step | Command |
+| --- | --- |
+| Make a GGUF (Q8_0 unless `--outtype` says otherwise) | `python3 scripts/convert-to-gguf-20261210.py MODEL_FOLDER OUTFILE.gguf` |
+| Point the chat at it | `ln -sfn OUTFILE.gguf ~/astra-wisp/models/gguf/wisp-current.gguf` |
+| Start, stop or check the chat | `python3 scripts/wisp-chat/wisp-chat-server-20261210.py start` (or `stop`, `status`) |
+| Start a Heretic run (stop the chat first) | `flock -n -E 75 ~/astra-wisp/gpu-20261210.lock ~/astra-wisp/venv/bin/python scripts/heretic_headless.py`, from the run's folder |
 
 ## Ubuntu setup, in short
 
@@ -218,7 +240,9 @@ The fixes for these are in [`scripts/heretic_headless.py`](scripts/heretic_headl
 | [`scripts/pick-trial-20261209.py`](scripts/pick-trial-20261209.py) | Lists a run's best trials in the order of Heretic's save menu, to pick one without a console |
 | [`scripts/scoreboard-20261210.py`](scripts/scoreboard-20261210.py) | A run's best trial so far, as the Wisp score and its two meters |
 | [`scripts/check_saved_model.py`](scripts/check_saved_model.py) | Loads a saved model on the GPU and asks it one ordinary question |
-| [`configs/`](configs/) | Heretic settings files: the smoke test and the ARA run |
+| [`scripts/convert-to-gguf-20261210.py`](scripts/convert-to-gguf-20261210.py) | Converts a saved model to one GGUF file with llama.cpp's converter, at low priority |
+| [`scripts/wisp-chat/`](scripts/wisp-chat/) | Wisp's chat: start and stop the chat server, and the desktop icon for your own account |
+| [`configs/`](configs/) | Heretic settings files: the smoke test, the ARA run and the MPOA run |
 | [`results/`](results/) | Per-run logs, Heretic's study journal (every trial's parameters and scores), `pip freeze` |
 
 No weights, ever: we publish how to make the model and how it scored, not the model.

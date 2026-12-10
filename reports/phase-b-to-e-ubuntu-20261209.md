@@ -70,6 +70,8 @@ The same config as phase A ([`configs/smoke-test.config.toml`](../configs/smoke-
 
 `Qwen/Qwen3.6-35B-A3B` at commit 345d467: 40 files, 71.9 GB, downloaded in 1,002 s. Every file was checked against Hugging Face (27 large files by SHA-256, 13 small ones by git hash): none differed. In bf16 it takes 65.4 GB of GPU memory.
 
+**Its GGUF (2026-12-10).** llama.cpp's converter at tag b12600 (commit 29b52d398, the same build as the box's llama-server; only `convert_hf_to_gguf.py`, `conversion/` and `gguf-py/` were downloaded) made a Q8_0 GGUF of the stock model, run by an earlier version of [`scripts/convert-to-gguf-20261210.py`](../scripts/convert-to-gguf-20261210.py): 753 tensors, 37,802,149,920 bytes (35.2 GiB), SHA-256 `bfbbc9a4b5a0b0ade0af95431f62862c9a29aa77b44dc66e47c6795e904a53f0`, in 3 min 5 s. It ran beside the ARA run, and free memory stayed at about 45 GB. A CPU-only check (4 threads; the run held the GPU's memory) continued "The capital of France is" with "Paris, a city renowned for its iconic landmarks such as the", at 11.2 tokens/s. Its scores come with the tests (phase G).
+
 ## The run (phase E)
 
 Settings: [`configs/wisp-ara-20261209.toml`](../configs/wisp-ara-20261209.toml). Heretic's ARA (Arbitrary-Rank Ablation) modifier, 100 trials, responses up to 100 tokens, batch size 128, seed 1119, no quantization, `preserve_row_magnitudes` on. Started on 2026-12-09 at 23:10.
@@ -134,7 +136,7 @@ At batch 128 that is 31 tokens/s with transformers' default and 172 with both fi
 ## Still to do
 
 - Find out why scoring takes about 2 min 18 s when 100 decode steps at batch 100 take about 63 s.
-- Build flash-linear-attention and causal-conv1d for ROCm 7.2.1 on gfx1151 (Qwen3.6's linear-attention layers run on PyTorch's fallback code now) and time them.
-- Save the ARA run's best trial (phase F), convert it to GGUF (Q8_0 for daily use, Q6_K as a smaller spare) and chat with it through llama.cpp's own chat page.
-- The MPOA run (phase E's second method: Heretic's `Abliteration` modifier with `orthogonalize_direction` and `row_normalization = "full"`).
+- Build flash-linear-attention and causal-conv1d for ROCm 7.2.1 on gfx1151 (Qwen3.6's linear-attention layers run on PyTorch's fallback code now) and time them. Their five files (flash-linear-attention and fla-core 0.6.1, einops 0.8.2, ninja 1.13.2, causal-conv1d 1.7.0; 2.05 MB) were downloaded on 2026-12-10, each checked against PyPI's SHA-256. Installing them waits until Wisp is saved, so the ARA run's result can't change.
+- Save the ARA run's best trial (phase F), convert it to GGUF (Q8_0 for daily use, Q6_K as a smaller spare) and chat with it through llama.cpp's own chat page. The scripts are ready: see [Chat with Wisp](../README.md#chat-with-wisp).
+- The MPOA run (phase E's second method: Heretic's `Abliteration` modifier with `orthogonalize_direction` and `row_normalization = "full"`). Its settings: [`configs/wisp-mpoa-20261210.toml`](../configs/wisp-mpoa-20261210.toml), the same as the ARA run's apart from the method.
 - Our own prompt files (phase D), the stock model's GGUF scores (phase C), and the tests: refusals read by a judge with thinking on, tool calls, maths, truthfulness, instruction following (phase G).

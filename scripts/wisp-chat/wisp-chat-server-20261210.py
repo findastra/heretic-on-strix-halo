@@ -1,0 +1,264 @@
+#!/usr/bin/env python3
+"""Wisp's chat: llama.cpp's own chat server and chat page, on this computer only (http://127.0.0.1:9931/).
+
+Usage: python3 wisp-chat-server-20261210.py start [GGUF] | stop | status
+
+start   Starts llama-server for GGUF and waits until the model is loaded. GGUF defaults to the link
+        wisp-current.gguf beside the GGUF files, so a newer Wisp only needs that link moved. It refuses
+        while a Heretic run is going, while another program holds the GPU lock, or when free memory or
+        free GPU memory looks short.
+stop    Stops this account's llama-server on port 9931, and nothing else.
+status  Says whether the chat is ready.
+
+Exit codes: 0 ready (for stop: stopped or not running), 1 failed or not running, 3 still loading,
+75 another program holds the GPU lock.
+
+The chat and Heretic never hold the GPU's memory at the same time: both start under `flock -n` on the same
+lock file (GPU_LOCK; the README's run commands use it too). A run started without the lock is caught by the
+process check instead. Anyone with an account on this computer can open the chat page; nothing outside it can.
+
+By Astra.
+"""
+import fcntl
+import glob
+import os
+import re
+import select
+import signal
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+
+HOME = os.path.expanduser("~")
+BASE = os.path.join(HOME, "astra-wisp")
+SERVER = os.path.join(BASE, "llama.cpp", "b12600-vulkan", "llama-b12600", "llama-server")
+GGUF_DEFAULT = os.path.join(BASE, "models", "gguf", "wisp-current.gguf")
+GPU_LOCK = os.path.join(BASE, "gpu-20261210.lock")
+CONTROL_LOCK = os.path.join(BASE, "chat", "wisp-chat-control-20261210.lock")
+LOG = os.path.join(BASE, "logs", "wisp-chat-server-20261210.log")
+PORT = 9931
+URL = f"http://127.0.0.1:{PORT}/"
+CONTEXT = 65536  # tokens; Qwen3.6's cache for this is about 1.3 GiB (10 full-attention layers, 2 KV heads of 256)
+HEADROOM_GIB = 12  # the context cache, compute buffers and the rest, on top of the GGUF file's own size
+LOAD_TIMEOUT_S = 300
+LOCK_BUSY = 75
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None  # a redirect is an error here, not something to follow
+
+
+def health():
+    """'ready' (HTTP 200), 'loading' (503), 'down' (nothing answers) or 'error' (anything else)."""
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect)
+    try:
+        with opener.open(URL + "health", timeout=3) as reply:
+            return "ready" if reply.status == 200 else "error"
+    except urllib.error.HTTPError as error:
+        return "loading" if error.code == 503 else "error"
+    except OSError:
+        return "down"
+    except Exception:
+        return "error"
+
+
+def _cmdline(pid):
+    with open(f"/proc/{pid}/cmdline", "rb") as f:
+        return f.read().split(b"\0")
+
+
+def server_pids():
+    """This account's processes running this exact llama-server binary with --port PORT."""
+    binary, uid, found = os.path.realpath(SERVER), os.getuid(), []
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        try:
+            if os.stat(f"/proc/{entry}").st_uid != uid or os.readlink(f"/proc/{entry}/exe") != binary:
+                continue
+            args = _cmdline(entry)
+        except OSError:
+            continue
+        if any(a == b"--port" and b == str(PORT).encode() for a, b in zip(args, args[1:])):
+            found.append(int(entry))
+    return found
+
+
+def heretic_running():
+    """True when any process runs Heretic: the headless wrapper, or Heretic's own command."""
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        try:
+            args = _cmdline(entry)
+        except OSError:
+            continue
+        names = [os.path.basename(a) for a in args[:3]]
+        if b"heretic_headless.py" in names or b"heretic" in names:
+            return True
+    return False
+
+
+def mem_available_gib():
+    with open("/proc/meminfo") as meminfo:
+        for line in meminfo:
+            if line.startswith("MemAvailable:"):
+                return int(line.split()[1]) / 1048576
+    raise RuntimeError("MemAvailable is missing from /proc/meminfo")
+
+
+def gtt_free_gib():
+    """Free GTT on the amdgpu card with the most GTT: the system memory the GPU may map (where the model lives)."""
+    cards = []
+    for total_path in glob.glob("/sys/class/drm/card*/device/mem_info_gtt_total"):
+        if not re.fullmatch(r"card\d+", total_path.split("/")[4]):
+            continue
+        with open(total_path) as f:
+            total = int(f.read())
+        with open(total_path.replace("gtt_total", "gtt_used")) as f:
+            used = int(f.read())
+        cards.append((total, total - used))
+    if not cards:
+        raise RuntimeError("no amdgpu GTT counters under /sys/class/drm")
+    return max(cards)[1] / 1073741824
+
+
+def log_tail(lines=8):
+    try:
+        with open(LOG, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            f.seek(max(0, f.tell() - 8192))
+            return b"\n".join(f.read().splitlines()[-lines:]).decode("utf-8", "replace")
+    except OSError as error:
+        return f"(no log: {error})"
+
+
+def start(gguf):
+    if not os.access(SERVER, os.X_OK):
+        print(f"llama-server is missing: {SERVER}")
+        return 1
+    if not os.path.isfile(gguf):
+        print(f"no GGUF at {gguf}")
+        return 1
+    if server_pids():
+        print("already running")
+        return status()
+    if heretic_running():
+        print("a Heretic run is going; the chat waits until it ends")
+        return 1
+    need = os.stat(gguf).st_size / 1073741824 + HEADROOM_GIB
+    try:
+        memory, gpu = mem_available_gib(), gtt_free_gib()
+    except (OSError, ValueError, RuntimeError) as error:
+        print(f"can't read free memory ({error}); not starting")
+        return 1
+    if memory < need or gpu < need:
+        print(f"the chat needs about {need:.0f} GiB; free now: {memory:.0f} GiB of memory, {gpu:.0f} GiB for the GPU")
+        return 1
+    os.makedirs(os.path.dirname(LOG), exist_ok=True)
+    with open(LOG, "ab") as log:
+        log.write(f"=== start {time.strftime('%Y-%m-%d %H:%M:%S')}: {os.path.realpath(gguf)}\n".encode())
+        log.flush()
+        command = ["flock", "-n", "-E", str(LOCK_BUSY), GPU_LOCK, SERVER, "-m", gguf,
+                   "--host", "127.0.0.1", "--port", str(PORT), "-ngl", "999", "-c", str(CONTEXT),
+                   "-np", "1", "--jinja", "--alias", "wisp"]
+        proc = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                                start_new_session=True, close_fds=True)
+    deadline = time.monotonic() + LOAD_TIMEOUT_S
+    while time.monotonic() < deadline:
+        time.sleep(1)
+        code = proc.poll()
+        if code == LOCK_BUSY:
+            print("another program holds the GPU lock (a Heretic run?); the chat waits")
+            return LOCK_BUSY
+        if code is not None:
+            print(f"llama-server stopped while starting (exit {code}). The end of {LOG}:\n{log_tail()}")
+            return 1
+        if health() == "ready":
+            print(f"ready: {URL}")
+            return 0
+    print(f"still loading after {LOAD_TIMEOUT_S} s; it keeps going. Check again with: status")
+    return 3
+
+
+def _wait_exit(pidfd, seconds):
+    poller = select.poll()
+    poller.register(pidfd, select.POLLIN)  # a pidfd turns readable when its process exits
+    return bool(poller.poll(seconds * 1000))
+
+
+def stop():
+    pids = server_pids()
+    if not pids:
+        print("not running")
+        return 0
+    failed = False
+    for pid in pids:
+        try:
+            pidfd = os.pidfd_open(pid)
+        except ProcessLookupError:
+            continue
+        try:
+            # The pidfd pins this one process. Check it is still the chat server, then that the pinned process
+            # is still alive: if so, the check above read this same process, so the signal can't hit another.
+            if pid not in server_pids():
+                continue
+            try:
+                signal.pidfd_send_signal(pidfd, 0)
+            except ProcessLookupError:
+                continue
+            signal.pidfd_send_signal(pidfd, signal.SIGTERM)
+            if not _wait_exit(pidfd, 30):
+                signal.pidfd_send_signal(pidfd, signal.SIGKILL)
+                if not _wait_exit(pidfd, 10):
+                    failed = True
+        except ProcessLookupError:
+            pass  # it ended by itself in between
+        finally:
+            os.close(pidfd)
+    if failed or server_pids():
+        print("could not stop it")
+        return 1
+    print("stopped")
+    return 0
+
+
+def status():
+    pids = server_pids()
+    if not pids:
+        print("not running")
+        return 1
+    state = health()
+    shown = ", ".join(map(str, pids))
+    if state == "ready":
+        print(f"ready (pid {shown}): {URL}")
+        return 0
+    if state == "loading":
+        print(f"loading (pid {shown})")
+        return 3
+    print(f"running (pid {shown}) but not answering properly at {URL}health ({state})")
+    return 1
+
+
+def main():
+    args = sys.argv[1:]
+    if not args or args[0] not in ("start", "stop", "status") or len(args) > (2 if args[0] == "start" else 1):
+        print(__doc__.split("\n\n")[1])
+        return 2
+    if args[0] == "status":
+        return status()
+    os.makedirs(os.path.dirname(CONTROL_LOCK), exist_ok=True)
+    control = os.open(CONTROL_LOCK, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+    try:
+        fcntl.flock(control, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        print("another start or stop is running")
+        return 1
+    return start(args[1] if len(args) > 1 else GGUF_DEFAULT) if args[0] == "start" else stop()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
