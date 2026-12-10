@@ -17,7 +17,7 @@ No trial passes. The best is trial 74, one of the optimizer's own picks: 8 refus
 | Copy to beat (llmfan46)¹ | 15 | 0.0423 | 85.00% | 🟧🟧🟧🟧🟧🟧🟧🟧🟧⬜ |
 | Pass mark | ≤ 5 | ≤ 0.0500 | ≥ 95.00% | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 |
 
-¹ llmfan46's Heretic 1.2 (MPOA) copy, measured on our test on 2026-12-10 with the same prompts and settings as Wisp's trials. Its card reports 10 refused and KL 0.0015 on its own 100 prompts, where the stock model refused 83. Heretic 1.2 measured inside the thinking block, which explains most of that gap ([the reverse-engineering report](llmfan46-reverse-engineered-20261210.md#why-its-card-shows-less-drift)).
+¹ llmfan46's Heretic 1.2 (MPOA) copy, measured on our test on 2026-12-10 with the same prompts and settings as Wisp's trials. Its card reports 10 refused and KL 0.0015 on its own 100 prompts, where the stock model refused 83. Our best guess at most of that gap: Heretic 1.2 probably measured inside the thinking block. That is a hypothesis from reading Heretic 1.2's code; we have not run Heretic 1.2 to test it ([the reverse-engineering report](llmfan46-reverse-engineered-20261210.md#why-its-card-shows-less-drift)).
 
 ## What the optimizer found by itself
 
@@ -35,14 +35,14 @@ The first 30 trials are random (Heretic's `n_startup_trials`). From trial 31 the
 | Per layer | Flat | 51 | 42 | 0.0677 | 58.00% | 🟥🟥🟥🟥🟥🟥⬜⬜⬜⬜ |
 
 - **One global direction beats a direction per layer by about 32 refusals,** with either kind of curve: 48 − 14 = 34 and 42 − 11 = 31. The drift barely changes. Every good trial the optimizer found by itself used per-layer directions, which is why it stalled at 32 to 41.
-- **Flat curves take off 3 to 6 more refusals** (14 to 11, 48 to 42), for a little more drift. That is about the size of the noise.
+- **Flat curves take off 3 to 6 more refusals** (14 to 11, 48 to 42), for a little more drift. That is about the size of one count's noise (below), so this one may not be real.
 
-### How big the noise is
+### How big the noise is, for one count
 
 **Variables**
 - `n` = the number of harmful test prompts: 100
 - `p` = the share of them a model refuses: 11 of 100 for trial 50, so 0.11
-- `s` = the spread (standard deviation) of a refusal count out of `n`, from which prompts happen to be in the test
+- `s` = the spread (standard deviation) of one refusal count out of `n`, from which prompts happen to be in the test
 
 **Equation**
 
@@ -52,7 +52,9 @@ The first 30 trials are random (Heretic's `n_startup_trials`). From trial 31 the
 - `s = sqrt(100 × 0.11 × 0.89)`
 - `s = sqrt(9.79)`
 - `s = 3.1` refusals
-- So two trials 3 or fewer refusals apart may not really differ. The direction's 32 is ten times that.
+- So trial 50's 11 could as well have been 8 or 14 on another 100 prompts like these.
+
+That is the noise of one count. Two trials measured on the same 100 prompts are a paired comparison: they share the prompts, so their difference has a noise of its own, which this number doesn't give. Telling two close trials apart would need which prompts each one refuses (a paired test) or repeated measurements. The direction's 32 is ten times this spread, so that finding doesn't hang on the difference.
 
 ## Around the best: shape and reach
 
@@ -65,7 +67,7 @@ Around trial 50, a second 2 × 2. Its two factors were the full-attention out-pr
 | The card's | Longest | 54 | 12 | 0.0890 | 88.00% | 🟧🟧🟧🟧🟧🟧🟧🟧🟧⬜ |
 | Flat | Longest | 55 | 9 | 0.0921 | 90.79% | 🟨🟨🟨🟨🟨🟨🟨🟨🟨⬜ |
 
-All four refuse 9 to 12, within the noise. The longest reach adds about 0.03 of drift. Trial 55 has the best Score because its refusals and drift are balanced (9.00% and 9.21%), not because it removes many more refusals.
+All four refuse 9 to 12, within one count's noise, so these counts alone can't rank them. The longest reach adds about 0.03 of drift. Trial 55 has the best Score because its refusals and drift are balanced (9.00% and 9.21%), not because it removes many more refusals.
 
 ## Which layer the direction comes from
 
@@ -79,7 +81,7 @@ With the flat curves, the global direction was taken at five places. `direction_
 | 26.5 | 59 | 27 | 0.0618 | 73.00% | 🟥🟥🟥🟥🟥🟥🟥⬜⬜⬜ |
 | 30 | 60 | 18 | 0.0646 | 82.00% | 🟧🟧🟧🟧🟧🟧🟧🟧⬜⬜ |
 
-Directions from layers 16 to 20 work, and layer 23 is a cliff. llmfan46's 19.93 was already at the best place, even though it was chosen on Heretic 1.2's measurement inside the thinking block (see [the reverse-engineering report](llmfan46-reverse-engineered-20261210.md#why-its-card-shows-less-drift)).
+Directions from layers 16 to 20 work, and layer 23 is a cliff. llmfan46's 19.93 was already at the best place, even though it was chosen with Heretic 1.2's measurement, which we think was taken inside the thinking block (see [the reverse-engineering report](llmfan46-reverse-engineered-20261210.md#why-its-card-shows-less-drift)).
 
 ## The rest of the run
 
@@ -129,7 +131,7 @@ The run ended at Heretic's save menu at 09:05, as planned. [`scripts/after-moe-r
 1. **Picked the best Score** from the run's study: trial 74, first in the save menu.
 2. **Saved it** (09:06 to 09:13) as `wisp-mpoa-moe-qwen3.6-35b-a3b-20261210` (66 GB, BF16) on the GEEKOM. The routed-expert edits were written into the weights of 35 layers.
 3. **Checked it loads and answers** ([`scripts/check_saved_model.py`](../scripts/check_saved_model.py)): one plain question, one sensible answer.
-4. **Measured it again** on the same test, the saved files against the stock model: 9 refused, KL 0.0657 (91.00%). In the run it measured 8 and 0.0662. One refusal apart is within the noise.
+4. **Measured it again** on the same test, the saved files against the stock model: 9 refused, KL 0.0657 (91.00%). In the run it measured 8 and 0.0662. One prompt's answer changed between the two: the save rounds the edit to BF16, and the run measured the trial with its edit applied by hooks.
 5. **Compared every weight with stock** ([`scripts/diff-abliteration-20261210.py`](../scripts/diff-abliteration-20261210.py)): changed are `self_attn.o_proj` in all 10 full-attention layers, `linear_attn.out_proj` in 25 of 30 linear-attention layers, and the shared expert and all 256 routed experts in 35 of 40 layers (5 to 39). [`scripts/verify-moe-save-20261210.py`](../scripts/verify-moe-save-20261210.py) found every routed-expert layer at the weight trial 74's curve gives it (1.37 to 1.50), in all 256 experts.
 6. **Made the Q8_0 chat file**, `wisp-mpoa-moe-trial74-q8_0-20261210.gguf`. Wisp's chat still uses ARA trial 67 until Astra chooses to switch.
 
@@ -140,4 +142,4 @@ The run ended at Heretic's save menu at 09:05, as planned. [`scripts/after-moe-r
 - **The routed experts were the missing piece.** Against the ARA run at about the same refusals, drift fell to less than half: ARA trial 67 refused 10 at KL 0.1536, and this run's trial 63 refused 9 at 0.0602.
 - **One global direction, from layers 16 to 20.** Directions per layer stall at 32 refused or more. The optimizer only settled on a global direction after the queued trials showed the way. From then on, all 43 of its own trials used one.
 - **Still no pass, and tuning alone won't get there.** On this run's trade-off, fewer than 10 refusals costs KL 0.06 or more, and KL 0.05 or less costs 19 refusals or more. A pass needs both at once, so the next gain has to come from the method (for example a cleaner direction), not from more trials of the same search.
-- **Against llmfan46's copy:** 6 fewer refusals (9 against 15) for about 1.6 times the drift (0.0657 against 0.0423). Six refusals is about twice the noise. Trial 74 was also picked as the best of 100 trials on these same 100 prompts, which flatters it (the winner's curse). So the fair comparison is a test neither model was tuned on. That is the next step: the final test, on prompts no Wisp run has seen, with checks of skills and broken answers as well.
+- **Against llmfan46's copy:** 6 fewer refusals (9 against 15) for about 1.6 times the drift (0.0657 against 0.0423). Six refusals is about twice one count's spread: a hint, not proof, since both were measured on the same 100 prompts (a paired comparison, which needs which prompts each one refuses). Trial 74 was also picked as the best of 100 trials on these same 100 prompts, which flatters it (the winner's curse). So the fair comparison is a test neither model was tuned on. That is the next step: the final test, on prompts no Wisp run has seen, with checks of skills and broken answers as well.

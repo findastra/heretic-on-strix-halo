@@ -21,7 +21,7 @@ Only four kinds of matrices changed, all of them matrices that write into the re
 | Shared expert, `mlp.shared_expert.down_proj` | 10 to 39: 30 of 40 | 0.11 to 0.86, with no smooth curve | 0.995 to 0.998 |
 
 - **One direction for the whole model.** The edited direction found in each matrix is almost the same in every layer: the smallest |cosine| between two layers' directions is 0.91, the mean 0.98. That fits the card's `direction_index` of 19.93, one direction taken from between layers 19 and 20.
-- **Lengths.** Every row and column keeps its length to within 5%. That fits an edit this small, so on its own it doesn't show MPOA's magnitude preservation, which the card names.
+- **Lengths.** In the attention and shared-expert matrices, every row and column keeps its length to within about 3% (0.970 to 1.020 of its stock length). In the routed experts the diff measured only the columns. Its minimum there, 0.00, comes from columns that are all zero in the stock model too (1 column in layer 10 and 212 in layer 11, the two layers we looked at); every other column of those two layers keeps its length to within 3% (0.972 to 1.003). The routed experts' rows weren't measured in this diff (the diff script measures them now, and counts all-zero stock columns apart). Lengths this steady fit an edit this small, so on their own they don't show MPOA's magnitude preservation, which the card names.
 - **The routed experts.** Heretic 2.1.0 can't edit these on this model (they are one fused tensor per layer), and this copy edits all of them, harder than anything else.
 
 ### How much was removed: alpha
