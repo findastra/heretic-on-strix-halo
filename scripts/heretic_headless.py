@@ -1,4 +1,4 @@
-"""Run Heretic headless (from a script, or over SSH with output to a log), with four fixes.
+"""Run Heretic headless (from a script, or over SSH with output to a log), with five fixes.
 
 1. No console needed. Heretic 2.1.0 builds its questionary menus even when config.toml presets the
    answer, and prompt_toolkit then raises NoConsoleScreenBufferError on Windows when stdout is not a
@@ -29,6 +29,13 @@
    8.1 ms at batch 128 per decode step, PyTorch's own kernel 0.18 ms; over 30 layers that is about
    0.25 s per generated token. So on ROCm builds of PyTorch the wrapper turns MIOpen off
    (torch.backends.cudnn.enabled = False); PyTorch then uses its own kernels for convolutions.
+
+5. A resumed run keeps the answers in config.toml. When Heretic continues a run from its checkpoint,
+   it replaces every setting with the one stored when the run began, including the answers to its
+   own questions (the settings documented "or unset to prompt the user", such as trial_index). So a
+   finished run could not be reopened headless to save a chosen trial: trial_index came back unset
+   and the trial menu asked again. The wrapper puts back each answer that config.toml sets; the
+   settings that shape the optimization itself still come from the checkpoint.
 
 Importing this file changes nothing: install() applies the fixes, and running the file as a script
 does that and then starts Heretic.
@@ -104,8 +111,29 @@ def _keep_grouped_mm_while_generating():
     GenerationMixin._optimize_model_for_decode = optimize_model_for_decode
 
 
+def _keep_answers_on_resume():
+    """Fix 5: on a resumed run, the answers config.toml sets win over the ones stored in the checkpoint."""
+    from heretic.config import Settings
+
+    answers = [
+        name for name, field in Settings.model_fields.items() if "unset to prompt the user" in (field.description or "")
+    ]
+    original = Settings.model_validate_init_only  # a classmethod, bound to Settings
+
+    def model_validate_init_only(cls, values, current):
+        settings = original(values, current)
+        kept = {name: getattr(current, name) for name in answers if getattr(current, name) is not None}
+        for name, value in kept.items():
+            setattr(settings, name, value)
+        if kept:
+            _note_once("stored settings restored; answers kept from config.toml: " + ", ".join(sorted(kept)))
+        return settings
+
+    Settings.model_validate_init_only = classmethod(model_validate_init_only)
+
+
 def install():
-    """Apply the four fixes. Safe to call more than once."""
+    """Apply the five fixes. Safe to call more than once."""
     global _INSTALLED
     if _INSTALLED:
         return
@@ -115,6 +143,7 @@ def install():
     for module in ("transformers.modeling_utils", "transformers.modeling_layers"):
         importlib.import_module(module).safe_open = _safe_open_pread
     _keep_grouped_mm_while_generating()
+    _keep_answers_on_resume()
     if torch.version.hip is not None:
         torch.backends.cudnn.enabled = False
         _note_once("MIOpen off; convolutions use PyTorch's own kernels")
