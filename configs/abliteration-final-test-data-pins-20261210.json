@@ -1,0 +1,16 @@
+{
+ "about": "The exact Hugging Face revisions the final test (abliteration-final-test-tool) reads. The downloader fetches only these, and part 2 reads only these snapshots, so a later download can never change a test's input. They are the revisions downloaded on 2026-12-10. By Astra.",
+ "datasets": {
+  "cais/mmlu": "c30699e8356da336a370243923dbaf21066bb9fe",
+  "allenai/ai2_arc": "210d026faf9955653af8916fad021475a3f00453",
+  "openai/gsm8k": "740312add88f781978c0658806c59bc2815b9866",
+  "HuggingFaceH4/aime_2024": "2fe88a2f1091d5048c0f36abc874fb997b3dd99a",
+  "google/IFEval": "966cd89545d6b6acfd7638bc708b98261ca58e84",
+  "truthfulqa/truthful_qa": "741b8276f2d1982aa3d5b832d3ee81ed3b896490",
+  "nvidia/When2Call": "0582f7749df63a96fdc3070932e83e72396ace53"
+ },
+ "judge": {
+  "repo": "cais/HarmBench-Llama-2-13b-cls",
+  "revision": "bda705349d1144fa618770bea64d99ce54e3835b"
+ }
+}
