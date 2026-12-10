@@ -1,0 +1,32 @@
+{
+  "about": "Models for Wisp's final test (phase G of the paper). Paths are relative to ~/astra-wisp on the GEEKOM.",
+  "stock": "stock",
+  "mmproj": "models/gguf/mmproj-qwen3.6-35b-a3b-345d467-f16-20261210.gguf",
+  "mtp_draft": "models/gguf/mtp-qwen3.6-35b-a3b-345d467-q8_0-20261210.gguf",
+  "models": {
+    "stock": {
+      "label": "Stock (Qwen3.6-35B-A3B)",
+      "folder": "models/qwen3.6-35b-a3b-345d467-20261209",
+      "gguf": "models/gguf/qwen3.6-35b-a3b-345d467-q8_0-20261210.gguf",
+      "mtp": "built-in"
+    },
+    "llmfan46": {
+      "label": "Copy to beat (llmfan46)",
+      "folder": "models/llmfan46-qwen3.6-35b-a3b-heretic-ba8ee47-20261210",
+      "gguf": "models/gguf/llmfan46-qwen3.6-35b-a3b-heretic-ba8ee47-q8_0-20261210.gguf",
+      "mtp": "draft"
+    },
+    "wisp-ara-67": {
+      "label": "Wisp ARA (trial 67)",
+      "folder": "runs/wisp-ara-20261209/models/wisp-ara-qwen3.6-35b-a3b-20261209",
+      "gguf": "models/gguf/wisp-ara-trial67-q8_0-20261210.gguf",
+      "mtp": "draft"
+    },
+    "wisp-moe-74": {
+      "label": "Wisp MPOA+MoE (trial 74)",
+      "folder": "runs/wisp-mpoa-moe-20261210/models/wisp-mpoa-moe-qwen3.6-35b-a3b-20261210",
+      "gguf": "models/gguf/wisp-mpoa-moe-trial74-q8_0-20261210.gguf",
+      "mtp": "draft"
+    }
+  }
+}

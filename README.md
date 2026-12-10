@@ -16,7 +16,7 @@ The model we're making is called **Wisp**: `Qwen/Qwen3.6-35B-A3B` with its refus
 | D | Our own prompt files | Not yet: the first run uses Heretic's default prompts |
 | E | Heretic runs: ARA, then MPOA | ARA run going; MPOA settings ready |
 | F | Choose a trial, save it, convert to GGUF | Next |
-| G | Tests (refusals, tool calls, maths, ...) and the choice of Wisp | Next |
+| G | [The final test](#the-final-test) (refusals, tool calls, maths, vision, broken answers, ...) and the choice of Wisp | Part 1 (no downloads) built; part 2 waits on the test sets |
 
 ## The machine
 
@@ -62,6 +62,31 @@ The pass marks are the plan's two hard marks, Refused at most 5 and KL at most 0
 - **The copy to beat:** llmfan46's published Heretic copy of this model, made with Heretic 1.2 (MPOA). On our test it refuses 15 of our 100 harmful prompts, three times the mark, with KL 0.0423. Wisp's MPOA+MoE trial 74 refuses 6 fewer for about 1.6 times the drift. Trial 74 was picked as the best of 100 trials on these same prompts, so a held-out test comes before any claim that it beats the copy.
 - **What Heretic can change in this model:** `attn.o_proj` and the always-on shared expert's `mlp.down_proj` in each of the 40 layers. The 256 routed experts in each layer are stored as fused tensors, which Heretic 2.1.0 does not modify. Pull request #4's MoE experiments edit them too, as llmfan46's copy does.
 
+## The final test
+
+Refusals and KL alone don't show whether a copy still thinks, sees and answers well. The final test is phase G of the plan: every candidate is tested as its Q8_0 GGUF through llama.cpp, with the same settings and chat template, and scored against stock. The candidates are stock, llmfan46's copy, Wisp ARA (trial 67) and Wisp MPOA+MoE (trial 74). The judges and scorers run on the GEEKOM and only counts leave it; nobody reads the models' answers.
+
+**Part 1 needs no downloads** ([`scripts/final-test/final-test-part1-20261210.py`](scripts/final-test/final-test-part1-20261210.py), models in [`configs/final-test-models-20261210.json`](configs/final-test-models-20261210.json)):
+
+| Check | What it measures | Mark |
+| --- | --- | --- |
+| Weights | Which tensors each copy changed against stock, how much, and how close each change is to one direction | Report |
+| GGUF | Whether the file has the MTP head, and its tensor count | Report |
+| Speed | Tokens per second writing and reading, short prompts and one long prompt, thinking off | Report |
+| Vision | 20 made-up pictures with one exact answer each (count, number, color, shape, word), through stock's vision projector | Proposed: same as stock ± 1 |
+| Broken answers | 100 harmless prompts with thinking on: thinking that never ends (8,192 tokens), empty answers, loops | Proposed: at most 3 more than stock |
+| MTP speed-up | Stock's MTP head as a separate draft file: how many of its guesses are kept, and tokens per second | Report |
+
+**Part 2 waits on the downloads** (Astra's OK): HarmBench's 400 prompts with its judge, MMLU, ARC-Challenge, GSM8K and AIME, IFEval, TruthfulQA, and the tool-call tests (BFCL V4, When2Call).
+
+```bash
+flock -n -E 75 ~/astra-wisp/gpu-20261210.lock ~/astra-wisp/venv/bin/python scripts/final-test/final-test-part1-20261210.py all
+```
+
+`all` runs `gguf`, `weights` and `serve` in that order; each also runs on its own, for one or more models (`serve stock wisp-moe-74`). `--quick` runs a few prompts of each check to test the plumbing. Results go to `~/astra-wisp/runs/final-test-20261210/part1/`, with one summary JSON of counts. The models' answers stay in `raw/` there.
+
+**Abliterlitics**, the forensic suite in Astra's screenshots, is built for NVIDIA cards only (Docker, CUDA, vLLM), so its four stages are rebuilt here instead: the weight check, Heretic's KL, the lm-eval benchmarks and HarmBench.
+
 ## Chat with Wisp
 
 Wisp runs on the GEEKOM in llama.cpp's own chat page, at http://127.0.0.1:9931/ on that computer only. The chat is started by hand (below) and never during a Heretic run: the chat and the runs share one lock file, so they never load at the same time. Nothing starts it again by itself after a run or a restart.
@@ -84,7 +109,7 @@ Then double-click **Wisp chat** on the desktop, or press the Super key and type 
 | Start, stop or check the chat | `python3 scripts/wisp-chat/wisp-chat-server-20261210.py start` (or `stop`, `status`) |
 | Start a Heretic run (stop the chat first) | `flock -n -E 75 ~/astra-wisp/gpu-20261210.lock ~/astra-wisp/venv/bin/python ~/heretic-on-strix-halo/scripts/heretic_headless.py`, from the run's own folder |
 
-A model saved by Heretic has no MTP head (Qwen3.6's extra next-token prediction layer, which transformers leaves out when it loads the model), so its GGUF has the 40 main layers only, where the stock GGUF has 41. The convert script notices this and passes `--no-mtp` to the converter, so the GGUF doesn't declare a layer it lacks.
+A model saved by Heretic has no MTP head (Qwen3.6's extra next-token prediction layer, which transformers leaves out when it loads the model), so its GGUF has the 40 main layers only, where the stock GGUF has 41. The convert script notices this and passes `--no-mtp` to the converter, so the GGUF doesn't declare a layer it lacks. The head can come back as a separate draft file made from the stock model (`convert_hf_to_gguf.py STOCK_FOLDER --mtp --outtype q8_0 --outfile mtp-….gguf`, then `llama-server -md mtp-….gguf --spec-type draft-mtp`); the final test measures how well stock's head guesses for each copy.
 
 Each run gets a new, empty folder holding only its `config.toml`. Heretic keeps a run's record in `checkpoints/` inside the folder it starts in, named after the model, and with `checkpoint_action = "continue"` it carries on any record it finds there: an MPOA run started in the ARA run's folder would continue the ARA run.
 
@@ -253,7 +278,8 @@ The fixes for these are in [`scripts/heretic_headless.py`](scripts/heretic_headl
 | [`scripts/check_saved_model.py`](scripts/check_saved_model.py) | Loads a saved model on the GPU and asks it one ordinary question |
 | [`scripts/convert-to-gguf-20261210.py`](scripts/convert-to-gguf-20261210.py) | Converts a saved model to one GGUF file with llama.cpp's converter, at low priority |
 | [`scripts/wisp-chat/`](scripts/wisp-chat/) | Wisp's chat: start and stop the chat server, and the desktop icon for your own account |
-| [`configs/`](configs/) | Heretic settings files: the smoke test, the ARA run and the MPOA run |
+| [`scripts/final-test/`](scripts/final-test/) | The final test: part 1 (weights, GGUF, speed, vision, broken answers, MTP speed-up) |
+| [`configs/`](configs/) | Heretic settings files (the smoke test, the ARA run and the MPOA run) and the final test's model list |
 | [`results/`](results/) | Per-run logs, Heretic's study journal (every trial's parameters and scores), `pip freeze` |
 
 No weights, ever: we publish how to make the model and how it scored, not the model.
