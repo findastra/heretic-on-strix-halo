@@ -143,12 +143,13 @@ def real_model_checks(folder):
     on the GEEKOM): hooks on the routed experts change its next-token logits, removing them gives the first logits
     back, and for one layer the hook matches the edit written into the fused weights, to BF16 rounding."""
     moe.headless.install()  # pread loading (fix 2), so the load keeps no second copy of the weights in RAM
-    from transformers import AutoModelForImageTextToText, AutoTokenizer
+    from transformers import AutoModelForCausalLM, AutoTokenizer
 
     tokenizer = AutoTokenizer.from_pretrained(folder)
-    model = AutoModelForImageTextToText.from_pretrained(folder, dtype=torch.bfloat16, device_map="cuda")
-    layers = model.model.language_model.layers
-    hidden = model.config.text_config.hidden_size
+    # As check_saved_model.py loads it; the text model's layers sit under language_model when it is multimodal.
+    model = AutoModelForCausalLM.from_pretrained(folder, dtype=torch.bfloat16, device_map="cuda")
+    layers = getattr(model.model, "language_model", model.model).layers
+    hidden = getattr(model.config, "text_config", model.config).hidden_size
     inputs = tokenizer("The capital of France is", return_tensors="pt").to("cuda")
 
     def logits():
