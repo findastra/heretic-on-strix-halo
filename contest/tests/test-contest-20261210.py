@@ -51,6 +51,13 @@ def read_queue():
         return json.load(file)
 
 
+def queue_before_claude():
+    # The real queue as it stood before the Claude seat's round-1 turn, for the tests that play that turn out.
+    queue = read_queue()
+    queue["rounds"][0]["proposals"] = [p for p in queue["rounds"][0]["proposals"] if p["seat"] != "claude"]
+    return queue
+
+
 class TempFolder(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.mkdtemp(prefix="wisp-contest-test-")
@@ -282,31 +289,37 @@ class NextSeatTests(TempFolder):
 
     def test_the_real_queue(self):
         turn = seats.next_turn(read_queue())
-        self.assertEqual(turn["next"], "claude")
-        self.assertEqual([seat for seat, _ in turn["had_turn"]], ["house"])
-        self.assertEqual([seat for seat, _ in turn["skipped"]], ["chatgpt"])
-        self.assertEqual([seat for seat, _ in turn["later"]], ["kimi", "gemini"])
+        self.assertIsNone(turn["next"])
+        self.assertEqual([seat for seat, _ in turn["had_turn"]], ["house", "claude"])
+        self.assertEqual([seat for seat, _ in turn["skipped"]], ["chatgpt", "kimi", "gemini"])
+        self.assertEqual([seat for seat, _ in turn["later"]], [])
         result = run("next-seat-20261210.py")
         self.assertEqual(result.returncode, 0, result.stderr)
-        for part in ("Had its turn: house, wisp-mpoa-moe-20261210 (done)", "Skipped: chatgpt (ChatGPT): ",
-                     "Next: claude, ", "chatgpt: refill the Codex workspace's credits (out of money: pay or top up)",
-                     "Next: claude, a fresh Claude context"):
+        for part in ("Had its turn: house, wisp-mpoa-moe-20261210 (done)",
+                     "Had its turn: claude, wisp-claude-r1-20261210 (queued)", "Skipped: chatgpt (ChatGPT): ",
+                     "chatgpt: refill the Codex workspace's credits (out of money: pay or top up)",
+                     "Round 1 is over", "Runs queued or going (one at a time): wisp-claude-r1-20261210 (claude, queued)"):
             self.assertIn(part, result.stdout)
 
+    def test_before_claudes_turn(self):
+        turn = seats.next_turn(queue_before_claude())
+        self.assertEqual(turn["next"], "claude")
+        self.assertEqual([seat for seat, _ in turn["had_turn"]], ["house"])
+
     def test_skipping_to_the_end_of_the_round(self):
-        queue = self.with_proposal(read_queue(), "claude", "submitted", "wisp-claude-r1-20261210")
+        queue = self.with_proposal(queue_before_claude(), "claude", "submitted", "wisp-claude-r1-20261210")
         turn = seats.next_turn(queue)
         self.assertIsNone(turn["next"])
         self.assertEqual([seat for seat, _ in turn["skipped"]], ["chatgpt", "kimi", "gemini"])
         self.assertIn("Round 1 is over", seats.report(queue, turn))
 
     def test_a_bounced_proposal_keeps_the_turn(self):
-        turn = seats.next_turn(self.with_proposal(read_queue(), "claude", "bounced"))
+        turn = seats.next_turn(self.with_proposal(queue_before_claude(), "claude", "bounced"))
         self.assertEqual(turn["next"], "claude")
         self.assertTrue(any("bounced" in note for note in turn["notes"]))
 
     def test_key_check_asks_for_names_only(self):
-        queue = self.with_proposal(read_queue(), "claude", "done", "wisp-claude-r1-20261210")
+        queue = self.with_proposal(queue_before_claude(), "claude", "done", "wisp-claude-r1-20261210")
         asked = []
 
         def has_key(name):
@@ -323,7 +336,7 @@ class NextSeatTests(TempFolder):
                                  "gemini: key WISP_CONTEST_GEMINI_API_KEY missing; CLI installed"])
 
     def test_a_missing_cli_makes_a_seat_unavailable(self):
-        queue = self.with_proposal(read_queue(), "claude", "done", "wisp-claude-r1-20261210")
+        queue = self.with_proposal(queue_before_claude(), "claude", "done", "wisp-claude-r1-20261210")
         queue["rounds"][-1]["seats"]["kimi"] = {"status": "available"}
         check, _ = seats.key_check(has_key=lambda name: True, has_file=lambda path: "gemini" in path)
         turn = seats.next_turn(queue, check)
