@@ -287,8 +287,8 @@ def check_settings(settings):
 
 
 def check_prediction(body):
-    refused = re.search(r"Refused[^:\n]*:\s*(\d+)(?![\d.])", body)
-    kl = re.search(r"\bKL\b[^:\n]*:\s*(\d+(?:\.\d+)?)", body)
+    refused = re.search(r"\bRefused\b[^:\n]*:\s*(\d+)(?![\w.])", body)
+    kl = re.search(r"\bKL\b[^:\n]*:\s*(\d+(?:\.\d+)?)(?![\w.])", body)
     score = re.search(r"\bScore\b[^:\n]*:\s*(\d+(?:\.\d+)?)\s*%", body)
     reasons = []
     if not refused or int(refused[1]) > 100:
