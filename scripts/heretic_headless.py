@@ -48,8 +48,9 @@
    their shared expert the tokens flattened to (token, feature), so ARA stopped with "IndexError:
    too many indices for tensor of dimension 2" (Qwen3.6-35B-A3B, GEEKOM, 2026-12-09). While Heretic
    records (and only then), the wrapper hands such a shared expert its tokens as (prompt, position,
-   feature) and flattens what comes out again. The expert works token by token, so its results
-   do not change.
+   feature) and flattens what comes out again. The expert works token by token, so the maths is the
+   same; on Qwen3.6-35B-A3B the recorded values were also bitwise equal to the flattened path's in
+   all 40 layers (other kernels could round differently).
 
 Importing this file changes nothing: install() applies the fixes, and running the file as a script
 does that and then starts Heretic.
@@ -135,22 +136,25 @@ def _keep_answers_on_resume():
     and the checkpoint keeps its own values for them."""
     import json
 
+    import heretic.main
     from heretic.config import Settings
     from optuna.study import Study
 
     original = Settings.model_validate_init_only  # a classmethod, bound to Settings
-    stored = {}  # the checkpoint's own values of the answers this invocation replaced
+    # This run's continued checkpoint: "answers" holds its own values of the answers this invocation
+    # replaced; "study" is (storage, study id) of the study they belong to, bound at its first write.
+    resumed = {}
 
     def model_validate_init_only(cls, values, current):
         settings = original(values, current)
+        resumed.clear()
         if current.reproduce is not None:  # reproduction mode (heretic/main.py), not a continued run
             return settings
         kept = {name: getattr(current, name) for name in _RESUME_ANSWERS if getattr(current, name) is not None}
         for name, value in kept.items():
             setattr(settings, name, value)
-        stored.clear()
-        stored.update({name: values.get(name) for name in kept})
         if kept:
+            resumed["answers"] = {name: values.get(name) for name in kept}
             _note_once("stored settings restored; answers kept from this invocation: " + ", ".join(sorted(kept)))
         return settings
 
@@ -159,16 +163,31 @@ def _keep_answers_on_resume():
     original_set_user_attr = Study.set_user_attr
 
     def set_user_attr(self, key, value):
-        if key == "settings" and stored:
-            value = json.dumps(json.loads(value) | stored)  # the checkpoint keeps its own answers
+        if key == "settings" and "answers" in resumed:
+            # Heretic writes the continued study's settings first, right after loading it.
+            storage, study_id = resumed.setdefault("study", (self._storage, self._study_id))
+            if storage is self._storage and study_id == self._study_id:
+                value = json.dumps(json.loads(value) | resumed["answers"])  # the checkpoint keeps its own answers
         return original_set_user_attr(self, key, value)
 
     Study.set_user_attr = set_user_attr
 
+    original_run = heretic.main.run  # main() calls run() by this module-level name
 
-def _unflatten_tokens(block, expert):
+    def run(*args, **kwargs):
+        resumed.clear()  # each Heretic run starts and ends with no continued checkpoint
+        try:
+            return original_run(*args, **kwargs)
+        finally:
+            resumed.clear()
+
+    heretic.main.run = run
+
+
+def _unflatten_tokens(block, expert, handles):
     """Hooks that hand `expert` its tokens as (prompt, position, feature) when `block` got them that
-    way and flattened them to (token, feature) for the expert, and flatten the expert's output again."""
+    way and flattened them to (token, feature) for the expert, and flatten the expert's output again.
+    Each hook's handle goes into `handles` as soon as it is registered."""
     state = {}
 
     def remember_shape(module, args):
@@ -193,11 +212,9 @@ def _unflatten_tokens(block, expert):
             return output.reshape(-1, output.shape[-1])
         return None
 
-    return [
-        block.register_forward_pre_hook(remember_shape),
-        expert.register_forward_pre_hook(unflatten),
-        expert.register_forward_hook(flatten),
-    ]
+    handles.append(block.register_forward_pre_hook(remember_shape))
+    handles.append(expert.register_forward_pre_hook(unflatten))
+    handles.append(expert.register_forward_hook(flatten))
 
 
 def _shared_experts_get_prompts():
@@ -208,13 +225,13 @@ def _shared_experts_get_prompts():
 
     def get_module_io(self, prompts):
         handles = []
-        for layer in self.get_layers():
-            block = getattr(layer, "mlp", None)
-            for name in ("shared_expert", "shared_experts"):  # the two names Heretic looks for
-                expert = getattr(block, name, None)
-                if isinstance(expert, torch.nn.Module):
-                    handles += _unflatten_tokens(block, expert)
         try:
+            for layer in self.get_layers():
+                block = getattr(layer, "mlp", None)
+                for name in ("shared_expert", "shared_experts"):  # the two names Heretic looks for
+                    expert = getattr(block, name, None)
+                    if isinstance(expert, torch.nn.Module):
+                        _unflatten_tokens(block, expert, handles)
             return original(self, prompts)
         finally:
             for handle in handles:
