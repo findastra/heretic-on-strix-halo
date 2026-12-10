@@ -134,7 +134,8 @@ def port_held_by(pids):
 
 
 def heretic_running():
-    """True when any process runs Heretic: the headless wrapper, or Heretic's own command."""
+    """True when any process runs Heretic: the headless wrapper, the MoE experiments' wrapper, or Heretic's own
+    command."""
     for entry in os.listdir("/proc"):
         if not entry.isdigit():
             continue
@@ -142,8 +143,8 @@ def heretic_running():
             args = _cmdline(entry)
         except OSError:
             continue
-        names = [os.path.basename(a) for a in args[:3]]
-        if b"heretic_headless.py" in names or b"heretic" in names:
+        names = {os.path.basename(a) for a in args[:3]}
+        if names & {b"heretic_headless.py", b"heretic-moe-experiments-20261210.py", b"heretic"}:
             return True
     return False
 
