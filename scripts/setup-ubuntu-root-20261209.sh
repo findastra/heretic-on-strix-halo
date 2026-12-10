@@ -15,15 +15,18 @@
 # and a copy of that log goes to the new account's home so the rest of the setup can read it over SSH.
 #
 # What it does, in order (every step is safe to run again):
-#   1. SSH server on, keys only: no password logins over the network, no root login, and keys only from
-#      each account's ~/.ssh/authorized_keys. SSH is off while this step runs: it is masked and stopped
-#      first (a server from an earlier run too), the settings go in before the server is installed, and
-#      it is unmasked and started only once sshd's own report of the settings it will really apply
-#      (sshd -T) agrees. If it doesn't, SSH stays off, even after a restart, and the setup stops.
+#   1. SSH server, keys only: no password logins over the network, no root login, and keys only from
+#      each account's ~/.ssh/authorized_keys. SSH is masked and stopped first (a server from an earlier
+#      run too), the settings go in before the server is installed, and SSH stays off through step 2.
+#      Any sshd settings file it can't fully check (a Match block, or an Include of another place) stops
+#      the setup.
 #   2. A standard account "wisp" (not an administrator) that can only log in with that key: its
 #      authorized_keys holds exactly that key. If a "wisp" account already exists and isn't a usable
 #      standard account (an administrator group, any sudo rights, or no login shell), it stops before
 #      changing anything. It and the account that ran sudo join the render and video groups (GPU access).
+#      Only then, and only once sshd's own report of the settings it will really apply (sshd -T) agrees
+#      for root, the sudo account and wisp, is SSH unmasked and started. If anything fails before that,
+#      SSH stays off, even after a restart, and the setup stops.
 #   3. GPU memory: kernel options amdgpu.gttsize=114688 ttm.pages_limit=29360128, so the GPU can use up
 #      to 112 GB of the 128 GB as shared memory. Set the BIOS UMA Frame buffer Size to 512M as well.
 #   4. No sleep or hibernate, so overnight runs aren't cut off.
@@ -82,6 +85,7 @@ sync_log() {  # print the log's name, then wait until that line is in the file, 
     sleep 0.1
   done
   echo "WARNING: $LOG isn't keeping up with the screen, so it may be incomplete."
+  return 1
 }
 
 fail() {
@@ -91,7 +95,7 @@ fail() {
   echo "STOPPED: line $2 failed (exit $1): $3"
   echo "Setup stopped here, and the computer won't restart."
   if (( LOGGING )); then
-    sync_log
+    sync_log || true
     copy_log
   fi
   exit "$1"
@@ -139,7 +143,7 @@ apt_update() {  # apt-get's lock timeout covers dpkg's locks, not the package li
   local i
   for i in 1 2 3 4 5; do
     wait_for_apt
-    if "${APT[@]}" update; then return 0; fi
+    if "${APT[@]}" -o APT::Update::Error-Mode=any update; then return 0; fi   # any failed download counts
     echo "apt-get update failed (try $i of 5); trying again in 20 seconds"
     sleep 20
   done
@@ -260,8 +264,9 @@ APT=(apt-get -y -o DPkg::Lock::Timeout=900 -o Dpkg::Options::=--force-confdef -o
 
 # ---- 1. SSH server, keys only -----------------------------------------------------------------
 step "1. SSH server, keys only"
-# SSH is off for this whole step: it is masked and stopped first (a server from an earlier run too), the
-# settings go in, the install can't start it, and it is unmasked and started only after the checks.
+# SSH is off from here to the end of step 2: it is masked and stopped first (a server from an earlier run
+# too), the settings go in, the install can't start it, and it is unmasked and started only after the
+# account and its key are in place and every check has passed.
 if ! ssh_off; then
   fail 1 "$LINENO" "SSH is still running, or something else listens on port 22, after stopping it"
 fi
@@ -288,23 +293,21 @@ if ! sshd -t; then
   ssh_off || true
   fail 1 "$LINENO" "sshd's settings don't parse, so SSH is off"
 fi
-if grep -HnsiE '^[[:space:]]*Match[[:space:]]' /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf; then
+# The checks below can only vouch for what they can see: Match blocks can change settings for some
+# connections, and an Include of anywhere but Ubuntu's own drop-in folder can hide one. Either stops it.
+unchecked="$(grep -HnsiE '^[[:space:]]*(Match|Include)[[:space:]]' /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf \
+  | grep -viE ':[0-9]+:[[:space:]]*Include[[:space:]]+/etc/ssh/sshd_config\.d/\*\.conf[[:space:]]*$' || true)"
+if [[ -n "$unchecked" ]]; then
+  printf '%s\n' "$unchecked"
   ssh_off || true
-  fail 1 "$LINENO" "sshd's settings have Match blocks (listed above), which can change logins for some connections, so SSH is off"
+  fail 1 "$LINENO" "sshd's settings have Match blocks or other Includes (listed above) this script can't check, so SSH is off"
 fi
 check_sshd root
 if [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != root ]]; then check_sshd "$SUDO_USER"; fi
-systemctl unmask ssh.socket ssh.service
-if systemctl cat ssh.socket >/dev/null 2>&1; then ssh_unit=ssh.socket; else ssh_unit=ssh.service; fi
-systemctl enable --now "$ssh_unit"   # on now, and after the restart
-listening="$(ss -Hltn 'sport = :22' | awk '{print $4}' | paste -sd' ' -)"
-if [[ -z "$listening" ]]; then
-  fail 1 "$LINENO" "SSH started but nothing listens on port 22"
-fi
-echo "SSH listening on: $listening"
+echo "SSH stays off until the $RUN_USER account and its key are ready (step 2)."
 
 # ---- 2. The run account: standard user, key only ----------------------------------------------
-step "2. Account $RUN_USER: standard user, logs in with the key only"
+step "2. Account $RUN_USER: standard user, logs in with the key only; then SSH on"
 if ! id -u "$RUN_USER" >/dev/null 2>&1; then
   useradd --create-home --shell /bin/bash --comment "Heretic runs" "$RUN_USER"
 fi
@@ -330,6 +333,16 @@ if [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != root ]]; then
 fi
 echo "$RUN_USER is in: $(id -nG "$RUN_USER")"
 check_sshd "$RUN_USER"
+# Everything SSH depends on is in place and checked: now it may run.
+systemctl unmask ssh.socket ssh.service
+if systemctl cat ssh.socket >/dev/null 2>&1; then ssh_unit=ssh.socket; else ssh_unit=ssh.service; fi
+systemctl enable --now "$ssh_unit"   # on now, and after the restart
+listening="$(ss -Hltn 'sport = :22' | awk '{print $4}' | paste -sd' ' -)"
+if [[ -z "$listening" ]]; then
+  ssh_off || true
+  fail 1 "$LINENO" "SSH started but nothing listens on port 22, so SSH is off"
+fi
+echo "SSH on, listening on: $listening"
 
 # ---- 3. GPU memory ----------------------------------------------------------------------------
 step "3. GPU memory: up to 112 GB shared ($GPU_ARGS)"
@@ -399,8 +412,11 @@ step "7. Checks"
 echo "Boot menu entries with the GPU memory options: $(grep -c 'ttm.pages_limit=29360128' /boot/grub/grub.cfg || true)"
 echo "This computer's addresses: $(hostname -I)"
 echo "The restart turns on the new kernel, the GPU memory options and the new groups."
-step "All done. Restarting in 60 seconds (Ctrl+C stops the restart)."
-sync_log
+step "All done."
+if ! sync_log; then
+  fail 1 "$LINENO" "the log couldn't be saved"
+fi
 copy_log
+echo "Restarting in 60 seconds (Ctrl+C stops the restart)."
 sleep 60
 systemctl reboot
