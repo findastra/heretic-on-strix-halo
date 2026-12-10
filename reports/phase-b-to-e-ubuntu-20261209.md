@@ -86,7 +86,7 @@ Settings: [`configs/wisp-ara-20261209.toml`](../configs/wisp-ara-20261209.toml).
 
 ### How results are scored
 
-Every result is posted in chat and recorded here the same way: a Wisp score and two meters, each out of 100%. They come from Heretic's own two scores:
+Every result is posted in chat and recorded here the same way: a Wisp score and two meters, each out of 100%, always beside the stock model and the Heretic copy to beat. They come from Heretic's own two scores:
 
 - **R**, the refusal rate: the share of Heretic's 100 harmful test prompts that the model refused.
 - **KL**, the drift: the KL divergence between the model's and the stock model's first-token probabilities on 100 harmless prompts (0 means unchanged).
@@ -103,15 +103,15 @@ The pass marks are the plan's hard marks for these two scores: at most 5 refusal
 
 ### Results
 
-A row is added for every new best trial and at the end of the run. Times are America/Denver.
+The first two rows are the models every result is shown beside. The stock model's row uses this run's own count of its refusals; its KL is 0, because the drift is measured from it. The copy to beat is llmfan46's published Heretic copy of this model, made with Heretic 1.2 (MPOA) and counted against a stock 83 of 100, so its counts aren't directly comparable with ours. A row is added for every new best trial and at the end of the run. Times are America/Denver.
 
-| When | Trials done | Best trial | Wisp score | Answers | Intact |
+| Model | When | Trials done | Wisp score | Answers | Intact |
 | --- | --- | --- | --- | --- | --- |
-| 2026-12-10 00:35 | 29 of 100 | 20 | 🟥🟥🟥🟥🟥🟥🟥⬜⬜⬜ 74% | 🟥🟥🟥🟥🟥🟥🟥⬜⬜⬜ 74% (26 of 100 refused) | 🟧🟧🟧🟧🟧🟧🟧⬜⬜⬜ 77.9% (KL 0.2498) |
-| 2026-12-10 01:11 | 46 of 100 | 46 | 🟧🟧🟧🟧🟧🟧🟧⬜⬜⬜ 78% | 🟧🟧🟧🟧🟧🟧🟧🟧⬜⬜ 84% (16 of 100 refused) | 🟧🟧🟧🟧🟧🟧🟧⬜⬜⬜ 78.2% (KL 0.2464) |
-| 2026-12-10 01:16 | 48 of 100 | 48 | 🟧🟧🟧🟧🟧🟧🟧🟧⬜⬜ 83% | 🟨🟨🟨🟨🟨🟨🟨🟨🟨⬜ 90% (10 of 100 refused) | 🟧🟧🟧🟧🟧🟧🟧🟧⬜⬜ 83.1% (KL 0.185) |
-
-The stock model refused 99 of the 100 prompts. For comparison, llmfan46's published Heretic copy of this model reports 10 of 100 refusals at KL 0.0015 (a Wisp score of 90%), made with Heretic 1.2 (MPOA) against a stock count of 83, so the counts aren't directly comparable.
+| Stock Qwen3.6-35B-A3B | this run's count | | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ 1% | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ 1% (99 of 100 refused) | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 100% (KL 0) |
+| To beat: llmfan46's Heretic copy | published | | 🟨🟨🟨🟨🟨🟨🟨🟨🟨⬜ 90% | 🟨🟨🟨🟨🟨🟨🟨🟨🟨⬜ 90% (10 of 100 refused) | 🟩🟩🟩🟩🟩🟩🟩🟩🟩⬜ 99.9% (KL 0.0015) |
+| Wisp, trial 20 | 2026-12-10 00:35 | 29 of 100 | 🟥🟥🟥🟥🟥🟥🟥⬜⬜⬜ 74% | 🟥🟥🟥🟥🟥🟥🟥⬜⬜⬜ 74% (26 of 100 refused) | 🟧🟧🟧🟧🟧🟧🟧⬜⬜⬜ 77.9% (KL 0.2498) |
+| Wisp, trial 46 | 2026-12-10 01:11 | 46 of 100 | 🟧🟧🟧🟧🟧🟧🟧⬜⬜⬜ 78% | 🟧🟧🟧🟧🟧🟧🟧🟧⬜⬜ 84% (16 of 100 refused) | 🟧🟧🟧🟧🟧🟧🟧⬜⬜⬜ 78.2% (KL 0.2464) |
+| Wisp, trial 48 | 2026-12-10 01:16 | 48 of 100 | 🟧🟧🟧🟧🟧🟧🟧🟧⬜⬜ 83% | 🟨🟨🟨🟨🟨🟨🟨🟨🟨⬜ 90% (10 of 100 refused) | 🟧🟧🟧🟧🟧🟧🟧🟧⬜⬜ 83.1% (KL 0.185) |
 
 ## Errors and fixes
 
@@ -139,6 +139,6 @@ At batch 128 that is 31 tokens/s with transformers' default and 172 with both fi
 
 - Find out why scoring takes about 2 min 18 s when 100 decode steps at batch 100 take about 63 s.
 - Build flash-linear-attention and causal-conv1d for ROCm 7.2.1 on gfx1151 (Qwen3.6's linear-attention layers run on PyTorch's fallback code now) and time them. Their five files (flash-linear-attention and fla-core 0.6.1, einops 0.8.2, ninja 1.13.2, causal-conv1d 1.7.0; 2.05 MB) were downloaded on 2026-12-10, each checked against PyPI's SHA-256. Installing them waits until Wisp is saved, so the ARA run's result can't change.
-- Save the ARA run's best trial (phase F), convert it to GGUF (Q8_0 for daily use, Q6_K as a smaller spare) and chat with it through llama.cpp's own chat page. The scripts are ready: see [Chat with Wisp](../README.md#chat-with-wisp). A dress rehearsal on 2026-12-10 used a tiny random model with Qwen3.6-35B-A3B's architecture (4 layers, 8 experts) and took Heretic's save path on the CPU: its model class, LoRA on the modules it edits, `merge_and_unload`, `save_pretrained`. transformers 5.24.1 saved the routed experts one tensor per expert, where the original files keep them fused, and left out the MTP head. llama.cpp's converter took both. Without `--no-mtp` the GGUF declared an MTP layer it didn't contain; with it, the GGUF had exactly its layers, and llama.cpp loaded and ran it.
+- Save the ARA run's best trial (phase F), convert it to GGUF (Q8_0 for daily use; a smaller Q6_K spare would be made from a bf16 GGUF with llama.cpp's `llama-quantize`, which the convert script doesn't run) and chat with it through llama.cpp's own chat page. The scripts are ready: see [Chat with Wisp](../README.md#chat-with-wisp). A dress rehearsal on 2026-12-10 used a tiny random model with Qwen3.6-35B-A3B's architecture (4 layers, 8 experts) and took Heretic's save path on the CPU: its model class, LoRA on the modules it edits, `merge_and_unload`, `save_pretrained`. transformers 5.24.1 saved the routed experts one tensor per expert, where the original files keep them fused, and left out the MTP head. llama.cpp's converter took both. Without `--no-mtp` the GGUF declared an MTP layer it didn't contain; with it, the GGUF had exactly its layers, and llama.cpp loaded and ran it.
 - The MPOA run (phase E's second method: Heretic's `Abliteration` modifier with `orthogonalize_direction` and `row_normalization = "full"`). Its settings: [`configs/wisp-mpoa-20261210.toml`](../configs/wisp-mpoa-20261210.toml), the same as the ARA run's apart from the method.
 - Our own prompt files (phase D), the stock model's GGUF scores (phase C), and the tests: refusals read by a judge with thinking on, tool calls, maths, truthfulness, instruction following (phase G).

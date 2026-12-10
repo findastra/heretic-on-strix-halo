@@ -289,10 +289,17 @@ def status():
         print("not running")
         return 1
     shown = ", ".join(map(str, pids))
-    if listening_inodes() and not port_held_by(pids):
-        print(f"running (pid {shown}), but another program is listening on port {PORT}")
-        return 1
+    # Only a health answer from the server's own listening socket counts: check before and after asking.
+    if not port_held_by(pids):
+        if listening_inodes():
+            print(f"running (pid {shown}), but another program is listening on port {PORT}")
+            return 1
+        print(f"starting (pid {shown}): not listening on port {PORT} yet")
+        return 3
     state = health()
+    if sorted(server_pids()) != sorted(pids) or not port_held_by(pids):
+        print(f"running (pid {shown}), but port {PORT} changed hands while it was checked; not ready")
+        return 1
     if state == "ready":
         print(f"ready (pid {shown}): {URL}")
         return 0

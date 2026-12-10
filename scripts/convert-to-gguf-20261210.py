@@ -68,34 +68,60 @@ def now():
     return time.strftime("%H:%M:%S")
 
 
+def say(message):
+    """Prints a line, best effort: a closed or broken output must never cut the cleanup short."""
+    try:
+        print(message, flush=True)
+    except (OSError, ValueError):
+        pass
+
+
 def mtp_layers_declared(model):
+    """The MTP layer count config.json declares (text_config's, else the top level's); ValueError if malformed."""
     with open(os.path.join(model, "config.json")) as f:
         config = json.load(f)
-    text = config.get("text_config") or {}
-    return int(text.get("mtp_num_hidden_layers") or config.get("mtp_num_hidden_layers") or 0)
+    if not isinstance(config, dict):
+        raise ValueError("config.json is not a JSON object")
+    text = config.get("text_config", {})
+    if not isinstance(text, dict):
+        raise ValueError("config.json's text_config is not a JSON object")
+    value = text.get("mtp_num_hidden_layers", config.get("mtp_num_hidden_layers", 0))
+    if value is None:
+        return 0
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError(f"config.json's mtp_num_hidden_layers is {value!r}, not a count")
+    return value
 
 
 def tensor_names(model):
     """The tensor names in the model's safetensors files: from the index when there is one, otherwise from each
-    file's header (an 8-byte little-endian length, then that many bytes of JSON)."""
+    file's header (an 8-byte little-endian length, then that many bytes of JSON). ValueError if malformed."""
     index = os.path.join(model, "model.safetensors.index.json")
     if os.path.isfile(index):
         with open(index) as f:
-            return set(json.load(f)["weight_map"])
+            data = json.load(f)
+        weight_map = data.get("weight_map") if isinstance(data, dict) else None
+        if not isinstance(weight_map, dict):
+            raise ValueError(f"{index} has no weight_map object")
+        return set(weight_map)  # JSON object keys are always strings
     names = set()
     for path in glob.glob(os.path.join(model, "*.safetensors")):
         with open(path, "rb") as f:
             (length,) = struct.unpack("<Q", f.read(8))
             if length > 100 << 20:
                 raise ValueError(f"{path}: a {length}-byte header is not a safetensors header")
-            names |= set(json.loads(f.read(length))) - {"__metadata__"}
+            header = json.loads(f.read(length))
+        if not isinstance(header, dict):
+            raise ValueError(f"{path}: its header is not a JSON object")
+        names |= set(header) - {"__metadata__"}
     return names
 
 
 def stop(proc, why):
-    """Stops the converter and waits for it. Signals arriving meanwhile are only recorded, so this runs to the
-    end. Popen signals only a child it hasn't reaped yet, so these can't reach a reused process ID."""
-    print(f"stopping the conversion at {now()}: {why}", flush=True)
+    """Stops the converter and waits for it. Signals arriving meanwhile are only recorded and say() can't raise,
+    so this runs to the end. Popen signals only a child it hasn't reaped yet, so these can't reach a reused
+    process ID."""
+    say(f"stopping the conversion at {now()}: {why}")
     proc.terminate()
     try:
         proc.wait(timeout=5)
@@ -127,16 +153,18 @@ def convert(model, out, partial, outtype, extra):
     try:
         fd = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o644)
     except FileExistsError:
-        print(f"{partial} already exists: another conversion may be writing it", flush=True)
+        say(f"{partial} already exists: another conversion may be writing it")
         return 1
-    st = os.fstat(fd)
-    os.close(fd)
-    claimed = (st.st_dev, st.st_ino)
-    print(f"start {now()}: {model} -> {out} ({outtype})", flush=True)
     command = ["nice", "-n", "19", "ionice", "-c2", "-n7", PYTHON, CONVERTER, model,
                "--outtype", outtype, "--outfile", partial, *extra]
-    proc, stopped, published = None, None, False
-    try:
+    claimed, proc, stopped, published = None, None, None, False
+    try:  # from the claim on, every way out goes through the cleanup below
+        try:
+            st = os.fstat(fd)
+            claimed = (st.st_dev, st.st_ino)
+        finally:
+            os.close(fd)
+        say(f"start {now()}: {model} -> {out} ({outtype})")
         try:
             if not RECEIVED:
                 proc = subprocess.Popen(command, stdin=subprocess.DEVNULL)
@@ -153,27 +181,27 @@ def convert(model, out, partial, outtype, extra):
                 stop(proc, stopped or "the script is ending")
         code = None if proc is None else proc.returncode
         if stopped or code != 0:
-            print(f"failed ({stopped or f'exit {code}'}) at {now()}; the partial file is removed", flush=True)
+            say(f"failed ({stopped or f'exit {code}'}) at {now()}; the partial file is removed")
             return 1
         if not is_ours(partial, claimed):
-            print(f"failed at {now()}: {partial} is no longer the file this conversion wrote", flush=True)
+            say(f"failed at {now()}: {partial} is no longer the file this conversion wrote")
             return 1
         try:
             os.link(partial, out)  # fails, rather than replacing it, if a file of that name appeared meanwhile
         except FileExistsError:
-            print(f"failed at {now()}: {out} appeared meanwhile and was left as it is", flush=True)
+            say(f"failed at {now()}: {out} appeared meanwhile and was left as it is")
             return 1
         published = True
         os.remove(partial)
     finally:
-        if not published and is_ours(partial, claimed):
+        if not published and claimed is not None and is_ours(partial, claimed):
             os.remove(partial)
-    print(f"done at {now()}: {os.path.getsize(out)} bytes", flush=True)
+    say(f"done at {now()}: {os.path.getsize(out)} bytes")
     digest = sha256(out)
     if digest is None:
-        print(f"{RECEIVED[0]} received: the GGUF is complete, its SHA-256 was skipped", flush=True)
+        say(f"{RECEIVED[0]} received: the GGUF is complete, its SHA-256 was skipped")
         return 1
-    print(f"{digest}  {out}", flush=True)
+    say(f"{digest}  {out}")
     return 0
 
 
@@ -197,15 +225,15 @@ def main():
         sys.exit(f"{out} already exists")
     try:
         mtp_layers, names = mtp_layers_declared(model), tensor_names(model)
-    except (OSError, ValueError, KeyError, TypeError, struct.error) as error:
+    except (OSError, ValueError, struct.error) as error:  # json's errors are ValueErrors
         sys.exit(f"can't read the model's config or tensor names: {error}")
     if not names:
         sys.exit(f"no safetensors files in {model}")
     extra = []
     if mtp_layers and not any(name.startswith(("mtp.", "model.mtp.")) for name in names):
         extra.append("--no-mtp")
-        print(f"config.json declares {mtp_layers} MTP layer(s), but the files hold no mtp.* tensors "
-              "(transformers leaves them out when it saves): converting with --no-mtp", flush=True)
+        say(f"config.json declares {mtp_layers} MTP layer(s), but the files hold no mtp.* tensors "
+            "(transformers leaves them out when it saves): converting with --no-mtp")
     free = mem_available_gib()
     if free is None or free < MIN_FREE_GIB:
         shown = "unreadable" if free is None else f"{free:.1f} GiB"
