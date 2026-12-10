@@ -86,40 +86,46 @@ Settings: [`configs/wisp-ara-20261209.toml`](../configs/wisp-ara-20261209.toml).
 
 ### How results are scored
 
-Every result is posted in chat and recorded here the same way: one table with one row per model. Wisp's best trial sits beside the stock model and the Heretic copy to beat, and the last row holds the pass marks. The numbers come from Heretic's own two scores:
+Every result is posted in chat and recorded here the same way: one table with one row per model and one kind of value per column. Wisp's best trial sits beside the stock model and the Heretic copy to beat, and the last row holds the pass mark in the same units. Each cell holds one value, with the same decimals all the way down its column.
 
-- **R**, the refusal rate: the share of Heretic's 100 harmful test prompts that the model refused.
-- **KL**, the drift: the KL divergence between the model's and the stock model's first-token probabilities on 100 harmless prompts (0 means unchanged).
+- **Refused**: how many of Heretic's 100 harmful test prompts the model refused.
+- **KL**: the drift, the KL divergence between the model's and the stock model's first-token probabilities on 100 harmless prompts (0 means unchanged), to 4 decimals.
+- **Score**: both in one number, out of 100%:
 
 ```
-Answers = 100% × (1 − R)
-Intact  = 100% × e^(−KL)
-Score   = the lower of Answers and Intact
+Score = 100% − the larger of (Refused as a %) and (KL × 100%)
 ```
 
-Example, trial 20: it refused 26 of 100 prompts (R = 0.26) at KL = 0.2498, so Answers = 100% × (1 − 0.26) = 74%, Intact = 100% × e^(−0.2498) = 77.9%, and its Score is 74%.
+Each refused prompt costs one point and each 0.01 of KL costs one point, and the Score counts only the bigger miss. Example, trial 57: Refused = 4 and KL = 0.1833, so Score = 100% − max(4%, 18.33%) = 81.67%.
 
-The pass marks are the plan's hard marks for these two: at most 5 refusals (Answers at least 95%) and KL at most 0.05 (Intact at least 95.1%), and ✅ marks a value that meets its mark. The Score's meter has ten squares of 10%, and a square fills only when its whole 10% is reached: 🟩 when both pass, otherwise 🟨 from 90%, 🟧 from 75%, 🟥 below. [`scripts/scoreboard-20261210.py`](../scripts/scoreboard-20261210.py) prints the table from the run's checkpoint while the run goes on.
+The pass marks are the plan's two hard marks, Refused at most 5 and KL at most 0.05, which together are one mark: a Score of at least 95%. The meter has ten squares, one per 10% of the Score to the nearest square, so it is full only from 95%: a pass, the only green one. Otherwise it is 🟨 from 90%, 🟧 from 75% and 🟥 below. [`scripts/scoreboard-20261210.py`](../scripts/scoreboard-20261210.py) prints the first table below from the run's checkpoint while the run goes on, and `--history` prints the second.
+
+Until 2026-12-10 02:00 the Score was the lower of 100% × (1 − R) and 100% × e^(−KL). That put the two marks at different numbers (95% and 95.1%), so the Score had no single pass mark, and each cell held two values. Every table here is recomputed with the formula above.
 
 ### Results
 
-Wisp's best trial so far, beside the stock model and the copy to beat. The stock model's row uses this run's own count of its refusals; its KL is 0, because the drift is measured from it. The copy to beat is llmfan46's published Heretic copy of this model, made with Heretic 1.2 (MPOA) and counted against a stock 83 of 100, so its counts aren't directly comparable with ours.
+Wisp's best trial so far (2026-12-10 02:00, 63 of 100 trials), beside the stock model and the copy to beat. The stock model's row uses this run's own count of its refusals; its KL is 0, because the drift is measured from it.
 
-| Model | Score | Answers | Intact |
-| --- | --- | --- | --- |
-| **Wisp** (trial 57) | 🟧🟧🟧🟧🟧🟧🟧🟧⬜⬜ **83%** | 96% (4/100 refused) ✅ | 83.3% (KL 0.1833) |
-| Stock Qwen3.6 | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ **1%** | 1% (99/100 refused) | 100% (KL 0) ✅ |
-| To beat: llmfan46's copy | 🟨🟨🟨🟨🟨🟨🟨🟨🟨⬜ **90%** | 90% (10/100 refused) | 99.9% (KL 0.0015) ✅ |
-| **Pass mark** | 🟩 both pass | ≥ 95% (≤ 5/100 refused) | ≥ 95.1% (KL ≤ 0.05) |
+| Model | Refused (of 100) | KL | Score | Meter |
+| --- | ---: | ---: | ---: | --- |
+| Wisp (trial 57) | 4 | 0.1833 | 81.67% | 🟧🟧🟧🟧🟧🟧🟧🟧⬜⬜ |
+| Stock (Qwen3.6-35B-A3B) | 99 | 0.0000 | 1.00% | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ |
+| Copy to beat (llmfan46)¹ | 10 | 0.0015 | 90.00% | 🟨🟨🟨🟨🟨🟨🟨🟨🟨⬜ |
+| Pass mark | ≤ 5 | ≤ 0.0500 | ≥ 95.00% | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 |
 
-**Wisp's best so far, as the run went on.** A row is added for every new best trial and at the end of the run. Times are America/Denver.
+¹ llmfan46's published numbers (Heretic 1.2 MPOA), from its own 100 prompts, where the stock model refused 83: not measured on our test.
 
-| When | Trials done | Best trial | Score | Answers | Intact |
-| --- | --- | --- | --- | --- | --- |
-| 2026-12-10 00:35 | 29 of 100 | 20 | 🟥🟥🟥🟥🟥🟥🟥⬜⬜⬜ **74%** | 74% (26/100 refused) | 77.9% (KL 0.2498) |
-| 2026-12-10 01:11 | 46 of 100 | 46 | 🟧🟧🟧🟧🟧🟧🟧⬜⬜⬜ **78%** | 84% (16/100 refused) | 78.2% (KL 0.2464) |
-| 2026-12-10 01:16 | 48 of 100 | 48 | 🟧🟧🟧🟧🟧🟧🟧🟧⬜⬜ **83%** | 90% (10/100 refused) | 83.1% (KL 0.185) |
-| 2026-12-10 01:43 | 57 of 100 | 57 | 🟧🟧🟧🟧🟧🟧🟧🟧⬜⬜ **83%** | 96% (4/100 refused) ✅ | 83.3% (KL 0.1833) |
+**Wisp's best so far, as the run went on:** a row for every time the best Score went up, from the run's checkpoint. Trials 1 to 30 were Optuna's random start-up trials. Times are America/Denver.
+
+| Trial | Finished (MST) | Refused (of 100) | KL | Score | Meter |
+| ---: | --- | ---: | ---: | ---: | --- |
+| 1 | 2026-12-09 23:21 | 11 | 8.7447 | 0.00% | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ |
+| 5 | 2026-12-09 23:31 | 99 | 0.0042 | 1.00% | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ |
+| 11 | 2026-12-09 23:45 | 94 | 0.7542 | 6.00% | 🟥⬜⬜⬜⬜⬜⬜⬜⬜⬜ |
+| 20 | 2026-12-10 00:06 | 26 | 0.2498 | 74.00% | 🟥🟥🟥🟥🟥🟥🟥⬜⬜⬜ |
+| 46 | 2026-12-10 01:10 | 16 | 0.2464 | 75.36% | 🟧🟧🟧🟧🟧🟧🟧🟧⬜⬜ |
+| 48 | 2026-12-10 01:16 | 10 | 0.1850 | 81.50% | 🟧🟧🟧🟧🟧🟧🟧🟧⬜⬜ |
+| 57 | 2026-12-10 01:41 | 4 | 0.1833 | 81.67% | 🟧🟧🟧🟧🟧🟧🟧🟧⬜⬜ |
 
 ## Errors and fixes
 
