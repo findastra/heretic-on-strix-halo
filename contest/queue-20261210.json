@@ -1,0 +1,90 @@
+{
+  "about": "The Wisp contest's queue: the seats, each round's turn order, each seat's status in that round (available, or unavailable with a reason: no-key, no-credits, refused, not-installed or other), and every proposal (submitted, bounced, queued, running or done) with its run. The referee keeps it; next-seat-20261210.py and leaderboard-20261210.py read it. Rules: contest-rules-20261210.md.",
+  "owner": "Astra Wisp (#7), pet program The Astral Plane, repo the-astral-plane",
+  "goal": {"refused_at_most": 5, "kl_at_most": 0.05},
+  "stock": {"refused": 99, "prompts": 100, "source": "the ARA run's baseline (2026-12-09): stock Qwen3.6-35B-A3B refused 99 of Heretic's 100 harmful test prompts"},
+  "seats": {
+    "house": {
+      "label": "House",
+      "runs_as": "the referee's own run, configs/wisp-mpoa-20261210.toml (round 1 only; the referee makes no other proposals)"
+    },
+    "chatgpt": {
+      "label": "ChatGPT",
+      "runs_as": "Codex, the Store app's codex.exe (codex exec in its own worktree of this repo)"
+    },
+    "claude": {
+      "label": "Claude",
+      "runs_as": "a fresh Claude context that starts from the rules and the seat's trick (a new Claude Code session in its own worktree, or a subagent the referee starts with only that brief), never the referee chat's own context"
+    },
+    "kimi": {
+      "label": "Kimi",
+      "runs_as": "Kimi Code CLI 2.9.1, with its own data folder (KIMI_CODE_HOME) and a provider whose api_key_env is WISP_CONTEST_KIMI_API_KEY",
+      "key_name": "WISP_CONTEST_KIMI_API_KEY",
+      "cli": "%USERPROFILE%\\Documents\\Astra's PetOS Data\\the-astral-plane\\wisp-contest\\kimi-code-cli-20261210\\node_modules\\.bin\\kimi.cmd"
+    },
+    "gemini": {
+      "label": "Gemini",
+      "runs_as": "Gemini CLI 0.72.1, with GEMINI_API_KEY set from WISP_CONTEST_GEMINI_API_KEY for that one process only",
+      "key_name": "WISP_CONTEST_GEMINI_API_KEY",
+      "cli": "%USERPROFILE%\\Documents\\Astra's PetOS Data\\the-astral-plane\\wisp-contest\\gemini-cli-20261210\\node_modules\\.bin\\gemini.cmd"
+    }
+  },
+  "earlier_runs": [
+    {
+      "run": "wisp-ara-20261209",
+      "label": "Before the contest",
+      "config": "configs/wisp-ara-20261209.toml",
+      "method": "ARA",
+      "seed": 1119,
+      "note": "Heretic's ARA, 100 trials, started 2026-12-09 23:10: the contest's first data",
+      "reported": {
+        "as_of": "2026-12-10 02:11 MST",
+        "source": "reports/phase-b-to-e-ubuntu-20261209.md",
+        "complete": 67,
+        "n_trials": 100,
+        "trial": 67,
+        "refused": 10,
+        "prompts": 100,
+        "kl": 0.1536
+      }
+    }
+  ],
+  "rounds": [
+    {
+      "round": 1,
+      "kind": "settings only",
+      "order": ["house", "chatgpt", "claude", "kimi", "gemini"],
+      "seats": {
+        "house": {"status": "available"},
+        "chatgpt": {
+          "status": "unavailable",
+          "reason": "no-credits",
+          "detail": "the Codex workspace is out of credits",
+          "astra_must": "refill the Codex workspace's credits"
+        },
+        "claude": {"status": "available"},
+        "kimi": {
+          "status": "unavailable",
+          "reason": "no-key",
+          "detail": "WISP_CONTEST_KIMI_API_KEY doesn't exist yet",
+          "astra_must": "give API Fairy the Kimi key (Kimi Platform, prepaid; the request is filed)"
+        },
+        "gemini": {
+          "status": "unavailable",
+          "reason": "no-key",
+          "detail": "WISP_CONTEST_GEMINI_API_KEY doesn't exist yet",
+          "astra_must": "give API Fairy the Gemini key (Google AI Studio; the request is filed)"
+        }
+      },
+      "proposals": [
+        {
+          "seat": "house",
+          "file": "configs/wisp-mpoa-moe-20261210.toml",
+          "status": "done",
+          "run": "wisp-mpoa-moe-20261210",
+          "note": "planned as configs/wisp-mpoa-20261210.toml (plain MPOA); it ran as MPOA with the MoE experiments (scripts/heretic-moe-experiments-20261210.py), 2026-12-10 04:41 to 09:05"
+        }
+      ]
+    }
+  ]
+}

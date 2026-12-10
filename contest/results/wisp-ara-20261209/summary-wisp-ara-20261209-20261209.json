@@ -1,0 +1,22 @@
+{
+  "run": "wisp-ara-20261209",
+  "date": "20261209",
+  "method": "ARA",
+  "n_trials": 100,
+  "seed": 1119,
+  "started": 100,
+  "complete": 100,
+  "finished": true,
+  "stock": {
+    "refused": 99,
+    "prompts": 100
+  },
+  "best": {
+    "trial": 96,
+    "refused": 15,
+    "prompts": 100,
+    "kl": 0.136,
+    "score": 85.0,
+    "passed": false
+  }
+}
