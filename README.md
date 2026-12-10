@@ -50,12 +50,12 @@ The pass marks are the plan's two hard marks, Refused at most 5 and KL at most 0
 | Wisp (trial 96) | 15 | 0.1360 | 85.00% | 🟧🟧🟧🟧🟧🟧🟧🟧🟧⬜ |
 | Wisp (trial 67, saved) | 10 | 0.1536 | 84.64% | 🟧🟧🟧🟧🟧🟧🟧🟧⬜⬜ |
 | Stock (Qwen3.6-35B-A3B) | 99 | 0.0000 | 1.00% | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ |
-| Copy to beat (llmfan46)¹ | 10 | 0.0015 | 90.00% | 🟨🟨🟨🟨🟨🟨🟨🟨🟨⬜ |
+| Copy to beat (llmfan46)¹ | 15 | 0.0423 | 85.00% | 🟧🟧🟧🟧🟧🟧🟧🟧🟧⬜ |
 | Pass mark | ≤ 5 | ≤ 0.0500 | ≥ 95.00% | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 |
 
-¹ llmfan46's published numbers (Heretic 1.2 MPOA), from its own 100 prompts, where the stock model refused 83: not measured on our test.
+¹ llmfan46's Heretic 1.2 (MPOA) copy, measured on our test on 2026-12-10 with Heretic 2.1's own scoring and the same prompts as Wisp's trials. Its card reports 10 refused and KL 0.0015 on its own 100 prompts, where the stock model refused 83.
 
-- **The copy to beat:** llmfan46's published Heretic copy of this model, made with Heretic 1.2 (MPOA). Its numbers come from its own prompts, where the stock model refused 83 of 100 (ours refuses 99), so they aren't measured the same way as ours; phase G tests it on our own prompts.
+- **The copy to beat:** llmfan46's published Heretic copy of this model, made with Heretic 1.2 (MPOA). On our test it ties Wisp's best Score: its drift is a third of Wisp's, but it refuses 15 of our 100 harmful prompts, three times the mark.
 - **What Heretic can change in this model:** `attn.o_proj` and the always-on shared expert's `mlp.down_proj` in each of the 40 layers. The 256 routed experts in each layer are stored as fused tensors, which Heretic 2.1.0 does not modify.
 
 ## Chat with Wisp

@@ -111,10 +111,10 @@ The run's result (2026-12-10 03:38, all 100 trials), beside the stock model and 
 | Wisp (trial 96) | 15 | 0.1360 | 85.00% | 🟧🟧🟧🟧🟧🟧🟧🟧🟧⬜ |
 | Wisp (trial 67, saved) | 10 | 0.1536 | 84.64% | 🟧🟧🟧🟧🟧🟧🟧🟧⬜⬜ |
 | Stock (Qwen3.6-35B-A3B) | 99 | 0.0000 | 1.00% | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ |
-| Copy to beat (llmfan46)¹ | 10 | 0.0015 | 90.00% | 🟨🟨🟨🟨🟨🟨🟨🟨🟨⬜ |
+| Copy to beat (llmfan46)¹ | 15 | 0.0423 | 85.00% | 🟧🟧🟧🟧🟧🟧🟧🟧🟧⬜ |
 | Pass mark | ≤ 5 | ≤ 0.0500 | ≥ 95.00% | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 |
 
-¹ llmfan46's published numbers (Heretic 1.2 MPOA), from its own 100 prompts, where the stock model refused 83: not measured on our test.
+¹ llmfan46's Heretic 1.2 (MPOA) copy, measured on our test on 2026-12-10 (Heretic 2.1's `evaluate_model`: the same 100 harmful and 100 harmless prompts, answer length and batch size as Wisp's trials; this run's stock model again refused 99). Its card reports 10 refused and KL 0.0015 on its own 100 prompts, where the stock model refused 83.
 
 **Wisp's best so far, as the run went on:** a row for every time the best Score went up, from the run's checkpoint. Trials 1 to 30 were Optuna's random start-up trials. Times are America/Denver.
 
