@@ -1,0 +1,28 @@
+# Phase E, run 3: MPOA with the two MoE changes of scripts/heretic-moe-experiments-20261210.py, on stock
+# Qwen3.6-35B-A3B (Hugging Face commit 345d467b117d1fd5eda9b879a5988de9ae5f47a7): the 256 routed experts of each
+# layer get the mlp.down_proj edit, and linear attention gets its own weight curve (attn.out_proj), as in Heretic
+# 1.2, which made llmfan46's copy. Every other setting is configs/wisp-mpoa-20261210.toml's, so it compares
+# directly with the ARA run: the same prompts (Heretic's defaults), seed, answer length and batch size.
+# Run it, and save its trials, only with scripts/heretic-moe-experiments-20261210.py, never heretic_headless.py:
+# its trials' parameters include attn.out_proj, and their routed-expert edits exist only with that script.
+# Every question Heretic would ask is answered here except which trial to keep, so the run stops at that menu
+# on purpose. Start it in its own new folder (~/astra-wisp/runs/wisp-mpoa-moe-20261210).
+# By Astra.
+
+model = "/home/wisp/astra-wisp/models/qwen3.6-35b-a3b-345d467-20261209"
+modifiers = [{ plugin = "heretic.modifiers.abliteration.Abliteration" }]
+n_trials = 100
+max_response_length = 100  # as run 1; why, in configs/wisp-ara-20261209.toml
+batch_size = 128
+seed = 1119
+quantization = "none"  # the routed-expert edits are saved only from an unquantized model
+
+# Answers to the questions Heretic would otherwise ask.
+checkpoint_action = "continue"  # after a crash or a reboot, pick up where it stopped
+model_action = "save"
+export_strategy = "merge"
+save_directory = "models/wisp-mpoa-moe-qwen3.6-35b-a3b-20261210"
+
+[modifier.Abliteration]
+orthogonalize_direction = true  # biprojection; already Heretic 2.1's default
+row_normalization = "full"      # norm-preserving (MPOA) for the LoRA-edited modules; the routed experts get plain ablation
