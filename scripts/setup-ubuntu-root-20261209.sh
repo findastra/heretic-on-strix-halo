@@ -14,16 +14,21 @@
 # to the new account's home so the rest of the setup can read it over SSH.
 #
 # What it does, in order (every step is safe to run again):
-#   1. SSH server on, keys only: no password logins over the network, no root login.
-#   2. A standard account "wisp" (not an administrator) that can only log in with that key. It and the
-#      account that ran sudo join the render and video groups (GPU access).
+#   1. SSH server on, keys only: no password logins over the network, no root login. The settings are in
+#      place before the server is installed, and checked the way sshd will really apply them.
+#   2. A standard account "wisp" (not an administrator) that can only log in with that key: its
+#      authorized_keys holds exactly that key. If a "wisp" account already exists and isn't a standard
+#      account, it stops before changing anything. It and the account that ran sudo join the render and
+#      video groups (GPU access).
 #   3. GPU memory: kernel options amdgpu.gttsize=114688 ttm.pages_limit=29360128, so the GPU can use up
 #      to 112 GB of the 128 GB as shared memory. Set the BIOS UMA Frame buffer Size to 512M as well.
 #   4. No sleep or hibernate, so overnight runs aren't cut off.
-#   5. Updates, including the newest kernel (AMD needs 6.17.0-19.19~24.04.2 or newer on 24.04 for this
-#      chip), and the tools the runs use. Services restart as the updates need (needrestart, automatic).
-#   6. AMD ROCm 7.2.1 with AMD's own installer and the inbox kernel driver (--no-dkms), as AMD's Ryzen
-#      guide says. The installer's apt sources (repo.radeon.com) stay set up for ROCm updates.
+#   5. Updates, including the newest kernel, and the tools the runs use. AMD needs 6.17.0-19.19~24.04.2
+#      or newer (or OEM 6.14.0-1018 or newer) on 24.04 for this chip; it stops if the newest kernel is
+#      older. Services restart as the updates need (needrestart, automatic).
+#   6. AMD ROCm 7.2.1 with AMD's own installer (its SHA-256 is pinned below) and the inbox kernel driver
+#      (--no-dkms), as AMD's Ryzen guide says, then a check that 7.2.1 is what got installed. The
+#      installer's apt sources (repo.radeon.com) stay set up for ROCm updates.
 #   7. Restarts after 60 seconds. If any step fails it stops there, says which, and restarts nothing.
 #
 # By Astra.
@@ -35,18 +40,21 @@ LOG="/var/log/$NAME.log"
 WORK="/root/$NAME"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROCM_DEB=amdgpu-install_7.2.1.70201-1_all.deb
+ROCM_DEB_VERSION=7.2.1.70201-1
+ROCM_DEB_SHA256=4c0338a241c15b12c14eb3aeb4012ea0d55dba681737ea8482248041a16c2afa
 ROCM_URL="https://repo.radeon.com/amdgpu-install/7.2.1/ubuntu/noble/$ROCM_DEB"
 GPU_ARGS="amdgpu.gttsize=114688 ttm.pages_limit=29360128"
 AMD_MIN_HWE_KERNEL="6.17.0-19.19~24.04.2"
+AMD_MIN_OEM_KERNEL="6.14.0-1018"
 RUN_USER=wisp
 
 step() { printf '\n== %s  %s\n' "$(date +%H:%M:%S)" "$*"; }
 
-copy_log() {
+copy_log() {  # written by the account itself, so nothing it controls in its home can steer a root write
   local home
   home="$(getent passwd "$RUN_USER" | cut -d: -f6)" || return 0
   [[ -n "$home" && -d "$home" ]] || return 0
-  install -m 644 -o "$RUN_USER" -g "$RUN_USER" "$LOG" "$home/$NAME.log" || true
+  runuser -u "$RUN_USER" -- sh -c 'cd / && cat > "$1"' sh "$home/$NAME.log" < "$LOG" || true
 }
 
 fail() {
@@ -83,6 +91,27 @@ apt_update() {  # apt-get's lock timeout covers dpkg's locks, not the package li
   return 1
 }
 
+check_sshd() {  # what sshd really applies to a login as $1, from this box and from another machine
+  local addr eff
+  for addr in 127.0.0.1 192.0.2.10; do
+    eff="$(sshd -T -C "user=$1,host=client,addr=$addr")"
+    if ! grep -qx 'passwordauthentication no' <<<"$eff" || ! grep -qx 'kbdinteractiveauthentication no' <<<"$eff" \
+      || ! grep -qx 'permitrootlogin no' <<<"$eff"; then
+      fail 1 "$LINENO" "sshd would still allow password or root logins for $1 from $addr"
+    fi
+  done
+  echo "sshd, as it will really run, for $1: keys only, no root login."
+}
+
+newest_kernel() {  # newest installed kernel package of one flavor (generic or oem), in dpkg's version order
+  local v best=""
+  while read -r v; do
+    if [[ -z "$best" ]] || dpkg --compare-versions "$v" gt "$best"; then best="$v"; fi
+  done < <({ dpkg-query -W -f='${db:Status-Abbrev} ${Version}\n' "linux-image-[0-9]*-$1" 2>/dev/null || true; } \
+             | awk '$1 == "ii" {print $2}')
+  printf '%s\n' "$best"
+}
+
 # ---- Before changing anything -----------------------------------------------------------------
 if [[ $EUID -ne 0 ]]; then
   echo "Run it with sudo:  sudo bash $0"
@@ -115,6 +144,21 @@ if ! ssh-keygen -l -f <(printf '%s\n' "$KEY_LINE") >/dev/null 2>&1; then
   exit 1
 fi
 
+# An existing "wisp" is reused only if it is a plain standard account (for example from an earlier run).
+if id -u "$RUN_USER" >/dev/null 2>&1; then
+  why=""
+  if [[ "$RUN_USER" == "${SUDO_USER:-}" ]]; then why="it is the account that ran sudo"; fi
+  if (( $(id -u "$RUN_USER") < 1000 )); then why="it is a system account"; fi
+  for g in sudo admin wheel lxd docker; do
+    if [[ " $(id -nG "$RUN_USER") " == *" $g "* ]]; then why="it is in the $g group"; fi
+  done
+  if [[ -n "$why" ]]; then
+    echo "An account named $RUN_USER already exists, and $why, so it isn't a standard account."
+    echo "Nothing changed. If you named your own account $RUN_USER when installing Ubuntu, that's the clash."
+    exit 1
+  fi
+fi
+
 # Run from a copy in $WORK: the stick can come out, and a second run works the same way.
 SELF="$(readlink -f "${BASH_SOURCE[0]}")"
 if [[ "$SELF" != "$WORK/$NAME.sh" && -z "${SETUP_FROM_COPY:-}" ]]; then
@@ -136,17 +180,21 @@ APT=(apt-get -y -o DPkg::Lock::Timeout=900 -o Dpkg::Options::=--force-confdef -o
 
 # ---- 1. SSH server, keys only -----------------------------------------------------------------
 step "1. SSH server, keys only"
-apt_update
-wait_for_apt
-"${APT[@]}" install openssh-server
+# The settings go in first, so the server never listens with password logins on, not even while installing.
+mkdir -p /etc/ssh/sshd_config.d
 cat > /etc/ssh/sshd_config.d/10-keys-only-20261209.conf <<'EOF'
 # setup-ubuntu-root-20261209.sh: SSH logins with keys only.
 PasswordAuthentication no
 KbdInteractiveAuthentication no
 PermitRootLogin no
 EOF
-install -d -m 0755 /run/sshd   # sshd -t needs it, and it only exists once sshd has run
+apt_update
+wait_for_apt
+"${APT[@]}" install openssh-server
+install -d -m 0755 /run/sshd   # sshd -t and -T need it, and it only exists once sshd has run
 sshd -t
+check_sshd root
+if [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != root ]]; then check_sshd "$SUDO_USER"; fi
 systemctl try-restart ssh.service
 if [[ -z "$(ss -Hltn 'sport = :22')" ]]; then
   systemctl start ssh.socket 2>/dev/null || systemctl start ssh.service
@@ -158,22 +206,26 @@ step "2. Account $RUN_USER: standard user, logs in with the key only"
 if ! id -u "$RUN_USER" >/dev/null 2>&1; then
   useradd --create-home --shell /bin/bash --comment "Heretic runs" "$RUN_USER"
 fi
-usermod --password '*' "$RUN_USER"
+usermod --password '*' "$RUN_USER"   # no password at all: the key is the only way in
 usermod -aG render,video "$RUN_USER"
 home="$(getent passwd "$RUN_USER" | cut -d: -f6)"
-install -d -m 700 -o "$RUN_USER" -g "$RUN_USER" "$home/.ssh"
-touch "$home/.ssh/authorized_keys"
-grep -qxF -- "$KEY_LINE" "$home/.ssh/authorized_keys" || printf '%s\n' "$KEY_LINE" >> "$home/.ssh/authorized_keys"
-chown "$RUN_USER:$RUN_USER" "$home/.ssh/authorized_keys"
-chmod 600 "$home/.ssh/authorized_keys"
+# The account writes its own key file, never root: after a first run the account owns ~/.ssh, and a
+# root write there could be steered through a link it planted into a system file.
+runuser -u "$RUN_USER" -- sh -c '
+  set -e
+  cd /
+  umask 077
+  mkdir -p "$1"
+  chmod 700 "$1"
+  printf "%s\n" "$2" > "$1/authorized_keys.new"
+  mv -f "$1/authorized_keys.new" "$1/authorized_keys"
+' sh "$home/.ssh" "$KEY_LINE"
+echo "$home/.ssh/authorized_keys holds exactly this one key."
 if [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != root ]]; then
   usermod -aG render,video "$SUDO_USER"
 fi
-groups_now=" $(id -nG "$RUN_USER") "
-echo "$RUN_USER is in:$groups_now"
-if [[ "$groups_now" == *" sudo "* || "$groups_now" == *" admin "* ]]; then
-  echo "WARNING: $RUN_USER is an administrator; it should be a standard account."
-fi
+echo "$RUN_USER is in: $(id -nG "$RUN_USER")"
+check_sshd "$RUN_USER"
 
 # ---- 3. GPU memory ----------------------------------------------------------------------------
 step "3. GPU memory: up to 112 GB shared ($GPU_ARGS)"
@@ -203,24 +255,37 @@ wait_for_apt
 wait_for_apt
 "${APT[@]}" install python3.12-venv python3-pip git curl ca-certificates tmux build-essential pciutils \
   vulkan-tools mesa-vulkan-drivers libvulkan1 nvtop
-newest="$({ dpkg-query -W -f='${db:Status-Abbrev} ${Version}\n' 'linux-image-[0-9]*-generic' 2>/dev/null || true; } \
-  | awk '$1 == "ii" {print $2}' | sort -V | tail -n 1)"
-if [[ -n "$newest" ]] && dpkg --compare-versions "$newest" ge "$AMD_MIN_HWE_KERNEL"; then
-  echo "Newest kernel installed: $newest (AMD's minimum for this chip: $AMD_MIN_HWE_KERNEL). Good."
+generic="$(newest_kernel generic)"
+oem="$(newest_kernel oem)"
+if [[ -n "$generic" ]] && dpkg --compare-versions "$generic" ge "$AMD_MIN_HWE_KERNEL"; then
+  echo "Newest kernel installed: $generic (AMD's minimum for this chip: $AMD_MIN_HWE_KERNEL). Good."
+elif [[ -n "$oem" ]] && dpkg --compare-versions "$oem" ge "$AMD_MIN_OEM_KERNEL"; then
+  echo "Newest OEM kernel installed: $oem (AMD's minimum for this chip: $AMD_MIN_OEM_KERNEL). Good."
 else
-  echo "WARNING: the newest kernel installed is ${newest:-unknown}; AMD needs $AMD_MIN_HWE_KERNEL or newer."
+  fail 1 "$LINENO" "the newest kernel installed is ${generic:-none}${oem:+, OEM $oem}; AMD needs $AMD_MIN_HWE_KERNEL or newer"
 fi
 
 # ---- 6. ROCm 7.2.1 ----------------------------------------------------------------------------
 step "6. AMD ROCm 7.2.1 (AMD's installer, inbox driver)"
-if [[ "$(dpkg-query -W -f='${Status}' amdgpu-install 2>/dev/null || true)" != "install ok installed" ]]; then
-  curl -fL --retry 3 -o "$WORK/$ROCM_DEB" "$ROCM_URL"
+if [[ "$(dpkg-query -W -f='${Status} ${Version}' amdgpu-install 2>/dev/null || true)" != "install ok installed $ROCM_DEB_VERSION" ]]; then
+  curl -fL --retry 3 -o "$WORK/$ROCM_DEB.part" "$ROCM_URL"
+  if ! echo "$ROCM_DEB_SHA256  $WORK/$ROCM_DEB.part" | sha256sum -c --status -; then
+    rm -f "$WORK/$ROCM_DEB.part"
+    fail 1 "$LINENO" "$ROCM_DEB from repo.radeon.com doesn't match the SHA-256 pinned in this script"
+  fi
+  mv -f "$WORK/$ROCM_DEB.part" "$WORK/$ROCM_DEB"
+  echo "$ROCM_DEB matches its pinned SHA-256."
   wait_for_apt
-  "${APT[@]}" install "$WORK/$ROCM_DEB"
+  "${APT[@]}" install --allow-downgrades "$WORK/$ROCM_DEB"
 fi
 apt_update   # reads AMD's package lists, which the amdgpu-install package just added
 wait_for_apt
 amdgpu-install -y --usecase=rocm --no-dkms
+rocm_version="$(dpkg-query -W -f='${Version}' rocm-core 2>/dev/null || true)"
+if [[ "$rocm_version" != 7.2.1.* ]]; then
+  fail 1 "$LINENO" "ROCm got installed as version ${rocm_version:-none}, not 7.2.1"
+fi
+echo "ROCm installed: rocm-core $rocm_version."
 if [[ "$(dpkg-query -W -f='${Status}' amdgpu-dkms 2>/dev/null || true)" == "install ok installed" ]]; then
   echo "WARNING: amdgpu-dkms is installed; AMD says Ryzen needs the inbox driver (apt autoremove amdgpu-dkms dkms)."
 fi

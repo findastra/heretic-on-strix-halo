@@ -9,7 +9,8 @@
 #   - PyTorch 2.9.1 / torchvision 0.24.0 / torchaudio 2.9.0 / triton 3.5.1 for ROCm 7.2.1, from
 #     repo.radeon.com (the wheels AMD's Ryzen Linux guide names)
 #   - Heretic 2.1.0 (pinned), with AMD's torch held so pip can't swap it for another build
-#   - llama.cpp Ubuntu builds (Vulkan and ROCm), SHA-256 checked against GitHub
+#   - llama.cpp Ubuntu builds (Vulkan and ROCm), SHA-256 checked against GitHub; it stops if either
+#     build, or GitHub's SHA-256 for it, is missing
 #
 # Usage:
 #   bash scripts/setup-ubuntu-20261209.sh                        (installs into ~/astra-wisp)
@@ -97,26 +98,38 @@ req = urllib.request.Request(
     headers={"User-Agent": "setup-ubuntu-20261209.sh"},
 )
 rel = json.load(urllib.request.urlopen(req, timeout=60))
+rows, problems = [], []
 for kind in ("vulkan", "rocm"):
     pattern = re.compile(rf"^llama-{re.escape(build)}-bin-ubuntu-{kind}(-[\d.]+)?-x64\.tar\.gz$")
     asset = next((a for a in rel["assets"] if pattern.match(a["name"])), None)
     if asset is None:
-        print(f"WARNING: no Ubuntu {kind} build in {build}", file=sys.stderr)
+        problems.append(f"no Ubuntu {kind} build in {build}")
         continue
-    digest = (asset.get("digest") or "").removeprefix("sha256:")
-    print(kind, asset["name"], asset["browser_download_url"], digest, sep="\t")
+    digest = asset.get("digest") or ""
+    if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+        problems.append(f"GitHub gives no SHA-256 for {asset['name']}")
+        continue
+    rows.append((kind, asset["name"], asset["browser_download_url"], digest.removeprefix("sha256:")))
+if problems:
+    sys.exit("Nothing downloaded: " + "; ".join(problems) + ". Pick another LLAMA_BUILD.")
+for row in rows:
+    print(*row, sep="\t")
 PY
+if [[ "$(wc -l < "$assets")" -ne 2 ]]; then
+  echo "Expected the Vulkan and ROCm builds of $LLAMA_BUILD; got $(wc -l < "$assets"). Nothing downloaded."
+  exit 1
+fi
 while IFS=$'\t' read -r kind name url sha; do
   f="$ROOT/downloads/llama.cpp/$name"
+  if [[ ! "$sha" =~ ^[0-9a-f]{64}$ ]]; then
+    echo "No SHA-256 for $name; stopping before the download."
+    exit 1
+  fi
   fetch "$url" "$f"
-  if [[ -n "$sha" ]]; then
-    if ! echo "$sha  $f" | sha256sum -c -; then
-      rm -f "$f"
-      echo "SHA-256 mismatch for $name: deleted it, so a second run downloads it fresh."
-      exit 1
-    fi
-  else
-    echo "WARNING: GitHub gave no SHA-256 for $name; not checked."
+  if ! echo "$sha  $f" | sha256sum -c -; then
+    rm -f "$f"
+    echo "SHA-256 mismatch for $name: deleted it, so a second run downloads it fresh."
+    exit 1
   fi
   dest="$ROOT/llama.cpp/$LLAMA_BUILD-$kind"
   mkdir -p "$dest"
