@@ -29,30 +29,31 @@ The model we're making is called **Wisp**: `Qwen/Qwen3.6-35B-A3B` with its refus
 
 ## How we score a run
 
-Every result is reported the same way: a Wisp score and two meters, each out of 100%. They come from Heretic's own two scores:
+Every result is reported the same way: one table with one row per model. Wisp's best trial sits beside the stock model and the Heretic copy to beat, and the last row holds the pass marks. The numbers come from Heretic's own two scores:
 
 - **R**, the refusal rate: the share of Heretic's 100 harmful test prompts that the model refused.
 - **KL**, the drift: the KL divergence between the model's and the stock model's first-token probabilities on 100 harmless prompts (0 means unchanged).
 
 ```
-Answers    = 100% × (1 − R)
-Intact     = 100% × e^(−KL)
-Wisp score = the lower of Answers and Intact
+Answers = 100% × (1 − R)
+Intact  = 100% × e^(−KL)
+Score   = the lower of Answers and Intact
 ```
 
-Example, trial 20 of the ARA run: it refused 26 of 100 prompts (R = 0.26) at KL = 0.2498, so Answers = 100% × (1 − 0.26) = 74%, Intact = 100% × e^(−0.2498) = 77.9%, and its Wisp score is 74%.
+Example, trial 20 of the ARA run: it refused 26 of 100 prompts (R = 0.26) at KL = 0.2498, so Answers = 100% × (1 − 0.26) = 74%, Intact = 100% × e^(−0.2498) = 77.9%, and its Score is 74%.
 
-The pass marks are the plan's hard marks for these two scores: at most 5 refusals (Answers at least 95%) and KL at most 0.05 (Intact at least 95.1%). Each meter has ten squares of 10%, and a square fills only when its whole 10% is reached. 🟩 means the value passes its mark (the Wisp score is green when both pass); otherwise 🟨 from 90%, 🟧 from 75%, 🟥 below. [`scripts/scoreboard-20261210.py`](scripts/scoreboard-20261210.py) prints them from a run's checkpoint, and is safe to run while Heretic runs.
+The pass marks are the plan's hard marks for these two: at most 5 refusals (Answers at least 95%) and KL at most 0.05 (Intact at least 95.1%), and ✅ marks a value that meets its mark. The Score's meter has ten squares of 10%, and a square fills only when its whole 10% is reached: 🟩 when both pass, otherwise 🟨 from 90%, 🟧 from 75%, 🟥 below. [`scripts/scoreboard-20261210.py`](scripts/scoreboard-20261210.py) prints the table from a run's checkpoint, and is safe to run while Heretic runs.
 
-**The ARA run so far** (2026-12-10 00:35, 29 of 100 trials; the first 30 are Optuna's random start-up trials, and the search is guided from trial 31):
+**The ARA run so far** (2026-12-10 01:45, 55 of 100 trials; the first 30 were Optuna's random start-up trials, and the search is guided from trial 31). Every new best goes in the [report](reports/phase-b-to-e-ubuntu-20261209.md#results).
 
-| | Meter | Value |
-| --- | --- | --- |
-| Wisp score | 🟥🟥🟥🟥🟥🟥🟥⬜⬜⬜ | **74%** (trial 20) |
-| Answers | 🟥🟥🟥🟥🟥🟥🟥⬜⬜⬜ | **74%**: 26 of 100 refused (the stock model: 99) |
-| Intact | 🟧🟧🟧🟧🟧🟧🟧⬜⬜⬜ | **77.9%**: KL 0.2498 |
+| Model | Score | Answers | Intact |
+| --- | --- | --- | --- |
+| **Wisp** (trial 48) | 🟧🟧🟧🟧🟧🟧🟧🟧⬜⬜ **83%** | 90% (10/100 refused) | 83.1% (KL 0.185) |
+| Stock Qwen3.6 | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ **1%** | 1% (99/100 refused) | 100% (KL 0) ✅ |
+| To beat: llmfan46's copy | 🟨🟨🟨🟨🟨🟨🟨🟨🟨⬜ **90%** | 90% (10/100 refused) | 99.9% (KL 0.0015) ✅ |
+| **Pass mark** | 🟩 both pass | ≥ 95% (≤ 5/100 refused) | ≥ 95.1% (KL ≤ 0.05) |
 
-- **The bar:** llmfan46's published Heretic copy of this model reports 10 of 100 refusals at KL 0.0015, a Wisp score of 90%. It was made with Heretic 1.2 (MPOA) against a stock count of 83, so the counts aren't directly comparable; phase G tests it on our own prompts.
+- **The copy to beat:** llmfan46's published Heretic copy of this model. It was made with Heretic 1.2 (MPOA) and counted against a stock 83 of 100 (our stock count is 99), so the counts aren't directly comparable; phase G tests it on our own prompts.
 - **What Heretic can change in this model:** `attn.o_proj` and the always-on shared expert's `mlp.down_proj` in each of the 40 layers. The 256 routed experts in each layer are stored as fused tensors, which Heretic 2.1.0 does not modify.
 
 ## Chat with Wisp
@@ -242,7 +243,7 @@ The fixes for these are in [`scripts/heretic_headless.py`](scripts/heretic_headl
 | [`scripts/check_gpu.py`](scripts/check_gpu.py) | Does PyTorch see the GPU, how much memory, a quick bf16 speed figure |
 | [`scripts/heretic_headless.py`](scripts/heretic_headless.py) | Runs Heretic without a console (problem 3), with the fixes for Qwen3.6-35B-A3B on Ubuntu |
 | [`scripts/pick-trial-20261209.py`](scripts/pick-trial-20261209.py) | Lists a run's best trials in the order of Heretic's save menu, to pick one without a console |
-| [`scripts/scoreboard-20261210.py`](scripts/scoreboard-20261210.py) | A run's best trial so far, as the Wisp score and its two meters |
+| [`scripts/scoreboard-20261210.py`](scripts/scoreboard-20261210.py) | A run's best trial so far, in one table beside the stock model and the copy to beat |
 | [`scripts/check_saved_model.py`](scripts/check_saved_model.py) | Loads a saved model on the GPU and asks it one ordinary question |
 | [`scripts/convert-to-gguf-20261210.py`](scripts/convert-to-gguf-20261210.py) | Converts a saved model to one GGUF file with llama.cpp's converter, at low priority |
 | [`scripts/wisp-chat/`](scripts/wisp-chat/) | Wisp's chat: start and stop the chat server, and the desktop icon for your own account |
