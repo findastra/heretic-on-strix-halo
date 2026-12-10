@@ -5,6 +5,8 @@
 # the same prompts (Heretic's defaults), seed, answer length and batch size.
 # Every question Heretic would ask is answered here except which trial to keep, so the run stops at
 # that menu on purpose. The chosen trial is saved in a short second run with trial_index set.
+# Start it in its own new folder (~/astra-wisp/runs/wisp-mpoa-20261210), never in run 1's: with
+# checkpoint_action = "continue", Heretic carries on the record it finds in that folder's checkpoints/.
 # By Astra.
 
 model = "/home/wisp/astra-wisp/models/qwen3.6-35b-a3b-345d467-20261209"

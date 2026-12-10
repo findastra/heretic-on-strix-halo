@@ -15,8 +15,8 @@ import urllib.request
 URL = "http://127.0.0.1:9931/"
 MESSAGES = {
     "loading": "Wisp is waking up (loading into memory). Try again in a minute.",
-    "down": "Wisp's chat isn't running right now. It runs whenever this computer isn't busy making a new "
-            "version of Wisp. Ask Claude if you expected it to be on.",
+    "down": "Wisp's chat isn't running right now. It is started by hand, and never while this computer is "
+            "making a new version of Wisp. Ask Claude to start it.",
     "error": "Wisp's chat answered with an error. Ask Claude to look at it.",
 }
 

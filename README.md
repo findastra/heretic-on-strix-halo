@@ -57,7 +57,7 @@ The pass marks are the plan's hard marks for these two scores: at most 5 refusal
 
 ## Chat with Wisp
 
-Wisp runs on the GEEKOM in llama.cpp's own chat page, at http://127.0.0.1:9931/ on that computer only. It runs whenever no Heretic run is using the memory: the chat and the runs share one lock file, so they never load at the same time.
+Wisp runs on the GEEKOM in llama.cpp's own chat page, at http://127.0.0.1:9931/ on that computer only. The chat is started by hand (below) and never during a Heretic run: the chat and the runs share one lock file, so they never load at the same time. Nothing starts it again by itself after a run or a restart.
 
 **The desktop icon, once.** On the GEEKOM, signed in to your own account, open Terminal and run:
 
@@ -73,9 +73,13 @@ Then double-click **Wisp chat** on the desktop, or press the Super key and type 
 | Step | Command |
 | --- | --- |
 | Make a GGUF (Q8_0 unless `--outtype` says otherwise) | `python3 scripts/convert-to-gguf-20261210.py MODEL_FOLDER OUTFILE.gguf` |
-| Point the chat at it | `ln -sfn OUTFILE.gguf ~/astra-wisp/models/gguf/wisp-current.gguf` |
+| Point the chat at it | `ln -sfn "$(realpath -e OUTFILE.gguf)" ~/astra-wisp/models/gguf/wisp-current.gguf` |
 | Start, stop or check the chat | `python3 scripts/wisp-chat/wisp-chat-server-20261210.py start` (or `stop`, `status`) |
-| Start a Heretic run (stop the chat first) | `flock -n -E 75 ~/astra-wisp/gpu-20261210.lock ~/astra-wisp/venv/bin/python scripts/heretic_headless.py`, from the run's folder |
+| Start a Heretic run (stop the chat first) | `flock -n -E 75 ~/astra-wisp/gpu-20261210.lock ~/astra-wisp/venv/bin/python ~/heretic-on-strix-halo/scripts/heretic_headless.py`, from the run's own folder |
+
+A model saved by Heretic has no MTP head (Qwen3.6's extra next-token prediction layer, which transformers leaves out when it loads the model), so its GGUF has the 40 main layers only, where the stock GGUF has 41. The convert script notices this and passes `--no-mtp` to the converter, so the GGUF doesn't declare a layer it lacks.
+
+Each run gets a new, empty folder holding only its `config.toml`. Heretic keeps a run's record in `checkpoints/` inside the folder it starts in, named after the model, and with `checkpoint_action = "continue"` it carries on any record it finds there: an MPOA run started in the ARA run's folder would continue the ARA run.
 
 ## Ubuntu setup, in short
 

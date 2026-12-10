@@ -4,9 +4,9 @@
 Usage: python3 wisp-chat-server-20261210.py start [GGUF] | stop | status
 
 start   Starts llama-server for GGUF and waits until the model is loaded. GGUF defaults to the link
-        wisp-current.gguf beside the GGUF files, so a newer Wisp only needs that link moved. It refuses
-        while a Heretic run is going, while another program holds the GPU lock, or when free memory or
-        free GPU memory looks short.
+        wisp-current.gguf beside the GGUF files, so a newer Wisp only needs that link moved. It doesn't
+        start while a Heretic run is going, while another program holds the GPU lock or port 9931, or
+        when free memory or free GPU memory looks short; nothing retries later, so start it again then.
 stop    Stops this account's llama-server on port 9931, and nothing else.
 status  Says whether the chat is ready.
 
@@ -15,7 +15,9 @@ Exit codes: 0 ready (for stop: stopped or not running), 1 failed or not running,
 
 The chat and Heretic never hold the GPU's memory at the same time: both start under `flock -n` on the same
 lock file (GPU_LOCK; the README's run commands use it too). A run started without the lock is caught by the
-process check instead. Anyone with an account on this computer can open the chat page; nothing outside it can.
+process check instead, but only at the chat's start. The chat counts as ready only while every socket
+listening on port 9931 belongs to the server this script started. Anyone with an account on this computer
+can open the chat page (or, while the chat is off, listen on its port); nothing outside it can.
 
 By Astra.
 """
@@ -87,6 +89,50 @@ def server_pids():
     return found
 
 
+def _parent_pid(pid):
+    with open(f"/proc/{pid}/stat", "rb") as f:
+        return int(f.read().rsplit(b")", 1)[1].split()[1])  # the field after the state, past the (name)
+
+
+def listening_inodes():
+    """Inodes of the sockets listening on TCP port PORT, at any address, IPv4 or IPv6, whoever owns them."""
+    found = set()
+    for table in ("/proc/net/tcp", "/proc/net/tcp6"):
+        try:
+            with open(table) as f:
+                rows = f.read().splitlines()[1:]
+        except OSError:
+            continue
+        for row in rows:
+            fields = row.split()
+            if len(fields) > 9 and fields[3] == "0A" and int(fields[1].rsplit(":", 1)[1], 16) == PORT:  # 0A = LISTEN
+                found.add(fields[9])
+    return found
+
+
+def _socket_inodes(pid):
+    inodes = set()
+    for fd in os.listdir(f"/proc/{pid}/fd"):
+        try:
+            target = os.readlink(f"/proc/{pid}/fd/{fd}")
+        except OSError:
+            continue
+        if target.startswith("socket:[") and target.endswith("]"):
+            inodes.add(target[8:-1])
+    return inodes
+
+
+def port_held_by(pids):
+    """True when something listens on PORT and every socket listening there belongs to one of pids."""
+    listening, ours = listening_inodes(), set()
+    for pid in pids:
+        try:
+            ours |= _socket_inodes(pid)
+        except OSError:
+            pass
+    return bool(listening) and listening <= ours
+
+
 def heretic_running():
     """True when any process runs Heretic: the headless wrapper, or Heretic's own command."""
     for entry in os.listdir("/proc"):
@@ -147,7 +193,10 @@ def start(gguf):
         print("already running")
         return status()
     if heretic_running():
-        print("a Heretic run is going; the chat waits until it ends")
+        print("a Heretic run is going, so the chat isn't started; start it again after the run ends")
+        return 1
+    if listening_inodes():
+        print(f"another program is listening on port {PORT}, so the chat isn't started")
         return 1
     need = os.stat(gguf).st_size / 1073741824 + HEADROOM_GIB
     try:
@@ -172,12 +221,20 @@ def start(gguf):
         time.sleep(1)
         code = proc.poll()
         if code == LOCK_BUSY:
-            print("another program holds the GPU lock (a Heretic run?); the chat waits")
+            print("another program holds the GPU lock (a Heretic run?), so the chat isn't started; start it again once that ends")
             return LOCK_BUSY
         if code is not None:
             print(f"llama-server stopped while starting (exit {code}). The end of {LOG}:\n{log_tail()}")
             return 1
-        if health() == "ready":
+        # flock runs the server as its child; only that server's own listening socket may answer.
+        mine = []
+        for pid in server_pids():
+            try:
+                if _parent_pid(pid) == proc.pid:
+                    mine.append(pid)
+            except (OSError, ValueError, IndexError):
+                pass
+        if mine and port_held_by(mine) and health() == "ready" and proc.poll() is None and port_held_by(mine):
             print(f"ready: {URL}")
             return 0
     print(f"still loading after {LOAD_TIMEOUT_S} s; it keeps going. Check again with: status")
@@ -231,8 +288,11 @@ def status():
     if not pids:
         print("not running")
         return 1
-    state = health()
     shown = ", ".join(map(str, pids))
+    if listening_inodes() and not port_held_by(pids):
+        print(f"running (pid {shown}), but another program is listening on port {PORT}")
+        return 1
+    state = health()
     if state == "ready":
         print(f"ready (pid {shown}): {URL}")
         return 0
