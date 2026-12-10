@@ -153,18 +153,22 @@ class Server:
                                      stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                                      start_new_session=True, close_fds=True)
         log.close()
-        deadline = time.monotonic() + 900
-        while time.monotonic() < deadline:
-            time.sleep(2)
-            if self.proc.poll() is not None:
-                raise RuntimeError(f"llama-server stopped while loading (exit {self.proc.returncode}); see {self.log_path}")
-            try:
-                if _get("/health")[0] == 200:
-                    return self
-            except (OSError, urllib.error.HTTPError):
-                pass
-        self.__exit__(None, None, None)
-        raise RuntimeError(f"llama-server did not load within 900 s; see {self.log_path}")
+        try:  # whatever stops the wait (a failed load, a timeout, Ctrl-C or TERM), the server is stopped with it
+            deadline = time.monotonic() + 900
+            while time.monotonic() < deadline:
+                time.sleep(2)
+                if self.proc.poll() is not None:
+                    raise RuntimeError(f"llama-server stopped while loading (exit {self.proc.returncode}); "
+                                       f"see {self.log_path}")
+                try:
+                    if _get("/health")[0] == 200:
+                        return self
+                except (OSError, urllib.error.HTTPError):
+                    pass
+            raise RuntimeError(f"llama-server did not load within 900 s; see {self.log_path}")
+        except BaseException:
+            self.__exit__(None, None, None)
+            raise
 
     def __exit__(self, *exc):
         if self.proc and self.proc.poll() is None:
@@ -181,6 +185,14 @@ class Server:
         while listening(PORT) and time.monotonic() < deadline:
             time.sleep(1)
         return False
+
+
+def stop_on_term():
+    """A TERM (from a queue, the watchdog or kill) ends the run the way Ctrl-C does: Python unwinds, so every
+    with-block stops its llama-server before the GPU lock is let go."""
+    def handler(signum, frame):
+        raise SystemExit(128 + signum)
+    signal.signal(signal.SIGTERM, handler)
 
 
 def chat(content, *, thinking, max_tokens, seed, sampling):
@@ -618,6 +630,7 @@ def main():
                         help=f"which serve checks to run, comma-separated (default: {','.join(CHECKS)})")
     parser.add_argument("--commit", default="unknown", help="the repo commit this script came from, for the record")
     args = parser.parse_args()
+    stop_on_term()
     cfg = config()
     keys = args.models or list(cfg["models"])
     unknown = [k for k in keys if k not in cfg["models"]]
