@@ -11,18 +11,19 @@
 # It copies itself and the key to /root/setup-ubuntu-root-20261209 and runs from there, so the stick can
 # come out. To run it again later: sudo bash /root/setup-ubuntu-root-20261209/setup-ubuntu-root-20261209.sh
 # Naming a key file on a later run changes the key, and the copy in /root keeps the new one.
-# Everything it prints also goes to /var/log/setup-ubuntu-root-20261209.log, and a copy of that log goes
-# to the new account's home so the rest of the setup can read it over SSH.
+# Once it starts changing things, everything it prints also goes to /var/log/setup-ubuntu-root-20261209.log,
+# and a copy of that log goes to the new account's home so the rest of the setup can read it over SSH.
 #
 # What it does, in order (every step is safe to run again):
 #   1. SSH server on, keys only: no password logins over the network, no root login, and keys only from
-#      each account's ~/.ssh/authorized_keys. The settings go in before the server is installed, the
-#      install may not start it, and it starts only once sshd's own report of the settings it will really
-#      apply (sshd -T) agrees. If it doesn't, SSH stays off and the setup stops.
+#      each account's ~/.ssh/authorized_keys. SSH is off while this step runs: a server from an earlier
+#      run is stopped, the settings go in before the server is installed, the install may not start it,
+#      and it starts only once sshd's own report of the settings it will really apply (sshd -T) agrees.
+#      If it doesn't, SSH stays off and the setup stops.
 #   2. A standard account "wisp" (not an administrator) that can only log in with that key: its
-#      authorized_keys holds exactly that key. If a "wisp" account already exists and isn't a standard
-#      account (an administrator group, or any sudo rights), it stops before changing anything. It and
-#      the account that ran sudo join the render and video groups (GPU access).
+#      authorized_keys holds exactly that key. If a "wisp" account already exists and isn't a usable
+#      standard account (an administrator group, any sudo rights, or no login shell), it stops before
+#      changing anything. It and the account that ran sudo join the render and video groups (GPU access).
 #   3. GPU memory: kernel options amdgpu.gttsize=114688 ttm.pages_limit=29360128, so the GPU can use up
 #      to 112 GB of the 128 GB as shared memory. Set the BIOS UMA Frame buffer Size to 512M as well.
 #   4. No sleep or hibernate, so overnight runs aren't cut off.
@@ -30,7 +31,8 @@
 #      or newer (or OEM 6.14.0-1018 or newer) on 24.04 for this chip; it stops if the newest kernel is
 #      older. Services restart as the updates need (needrestart, automatic).
 #   6. AMD ROCm 7.2.1 with AMD's own installer (its SHA-256 is pinned below) and the inbox kernel driver
-#      (--no-dkms), as AMD's Ryzen guide says, then a check that 7.2.1 is what got installed. The
+#      (--no-dkms), as AMD's Ryzen guide says, then a check that 7.2.1 is what got installed. If AMD's
+#      own driver package (amdgpu-dkms) is already installed, it stops before changing anything. The
 #      installer's apt sources (repo.radeon.com) stay set up for ROCm updates.
 #   7. Restarts the computer after 60 seconds. If any step fails, it stops there, says which, and doesn't
 #      restart the computer.
@@ -70,13 +72,17 @@ copy_log() {  # written by the account itself, so nothing it controls in its hom
   runuser -u "$RUN_USER" -- sh -c 'cd / && cat > "$1"' sh "$home/$NAME.log" < "$LOG" || true
 }
 
+LOGGING=0
 fail() {
   trap - ERR
   echo
   echo "STOPPED: line $2 failed (exit $1): $3"
-  echo "Setup stopped here, and the computer won't restart. The whole log is $LOG"
-  sleep 1
-  copy_log
+  echo "Setup stopped here, and the computer won't restart."
+  if (( LOGGING )); then
+    echo "The whole log is $LOG"
+    sleep 1
+    copy_log
+  fi
   exit "$1"
 }
 
@@ -152,6 +158,7 @@ if [[ $EUID -ne 0 ]]; then
   echo "Run it with sudo:  sudo bash $0"
   exit 1
 fi
+trap 'fail $? $LINENO "$BASH_COMMAND"' ERR
 . /etc/os-release
 if [[ "${ID:-}" != ubuntu || "${VERSION_ID:-}" != 24.04 ]]; then
   echo "This is for Ubuntu 24.04; this computer runs ${PRETTY_NAME:-something else}. Nothing changed."
@@ -159,6 +166,11 @@ if [[ "${ID:-}" != ubuntu || "${VERSION_ID:-}" != 24.04 ]]; then
 fi
 if ! grep -qi 'Ryzen AI Max' /proc/cpuinfo; then
   echo "This is for a Ryzen AI Max (Strix Halo) box; this CPU is different. Nothing changed."
+  exit 1
+fi
+if [[ "$(dpkg-query -W -f='${Status}' amdgpu-dkms 2>/dev/null || true)" == "install ok installed" ]]; then
+  echo "AMD's own kernel driver (amdgpu-dkms) is installed, but AMD says Ryzen needs Ubuntu's inbox driver."
+  echo "Remove it first (sudo apt autoremove --purge amdgpu-dkms dkms), then run this again. Nothing changed."
   exit 1
 fi
 
@@ -190,8 +202,13 @@ if id -u "$RUN_USER" >/dev/null 2>&1; then
   if [[ "$(LC_ALL=C sudo -n -l -U "$RUN_USER" 2>&1 || true)" != *"is not allowed to run sudo"* ]]; then
     why="sudo lets it run commands"
   fi
+  shell="$(getent passwd "$RUN_USER" | cut -d: -f7)"
+  shell="${shell:-/bin/sh}"
+  if [[ "$shell" == */nologin || "$shell" == */false ]] || ! grep -qxF -- "$shell" /etc/shells; then
+    why="its login shell is $shell, which can't log in"
+  fi
   if [[ -n "$why" ]]; then
-    echo "An account named $RUN_USER already exists, and $why, so it isn't a standard account."
+    echo "An account named $RUN_USER already exists, but $why, so this script won't use it."
     echo "Nothing changed. If you named your own account $RUN_USER when installing Ubuntu, that's the clash."
     exit 1
   fi
@@ -208,9 +225,9 @@ if [[ "$SELF" != "$WORK/$NAME.sh" && -z "${SETUP_FROM_COPY:-}" ]]; then
   exec env SETUP_FROM_COPY=1 bash "$WORK/$NAME.sh" "$WORK/key.pub"
 fi
 
-# From here on: everything is logged, nothing waits for the keyboard, and any error stops the run.
+# From here on, everything is logged and nothing waits for the keyboard.
 exec > >(tee -a "$LOG") 2>&1 </dev/null
-trap 'fail $? $LINENO "$BASH_COMMAND"' ERR
+LOGGING=1
 
 step "Running from $WORK. You can take the stick out now."
 echo "Key: $(ssh-keygen -l -f <(printf '%s\n' "$KEY_LINE") | awk '{print $1, $2, $NF}')"
@@ -220,7 +237,9 @@ APT=(apt-get -y -o DPkg::Lock::Timeout=900 -o Dpkg::Options::=--force-confdef -o
 
 # ---- 1. SSH server, keys only -----------------------------------------------------------------
 step "1. SSH server, keys only"
-# The settings go in first, the install may not start the server, and it starts only after the checks.
+# SSH is off for this whole step: a server from an earlier run is stopped, the settings go in, the install
+# may not start the server, and it starts only after the checks.
+stop_ssh
 mkdir -p /etc/ssh/sshd_config.d
 cat > "$SSHD_DROPIN" <<'EOF'
 # setup-ubuntu-root-20261209.sh: SSH logins with keys only, from ~/.ssh/authorized_keys only.
@@ -250,14 +269,15 @@ if grep -HnsiE '^[[:space:]]*Match[[:space:]]' /etc/ssh/sshd_config /etc/ssh/ssh
 fi
 check_sshd root
 if [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != root ]]; then check_sshd "$SUDO_USER"; fi
-systemctl try-restart ssh.service   # a server left running by an earlier run picks up the checked settings
-if [[ -z "$(ss -Hltn 'sport = :22')" ]]; then
-  systemctl start ssh.socket 2>/dev/null || systemctl start ssh.service
-fi
+systemctl start ssh.socket 2>/dev/null || systemctl start ssh.service
 if ! systemctl is-enabled --quiet ssh.socket && ! systemctl is-enabled --quiet ssh.service; then
   systemctl enable ssh.socket   # so SSH is back after the restart
 fi
-echo "SSH listening on: $(ss -Hltn 'sport = :22' | awk '{print $4}' | paste -sd' ' -)"
+listening="$(ss -Hltn 'sport = :22' | awk '{print $4}' | paste -sd' ' -)"
+if [[ -z "$listening" ]]; then
+  fail 1 "$LINENO" "SSH started but nothing listens on port 22"
+fi
+echo "SSH listening on: $listening"
 
 # ---- 2. The run account: standard user, key only ----------------------------------------------
 step "2. Account $RUN_USER: standard user, logs in with the key only"
@@ -345,7 +365,7 @@ if [[ "$rocm_version" != 7.2.1.* ]]; then
 fi
 echo "ROCm installed: rocm-core $rocm_version."
 if [[ "$(dpkg-query -W -f='${Status}' amdgpu-dkms 2>/dev/null || true)" == "install ok installed" ]]; then
-  echo "WARNING: amdgpu-dkms is installed; AMD says Ryzen needs the inbox driver (apt autoremove amdgpu-dkms dkms)."
+  fail 1 "$LINENO" "amdgpu-dkms got installed, but AMD says Ryzen needs the inbox driver (sudo apt autoremove --purge amdgpu-dkms dkms)"
 fi
 
 # ---- 7. Checks, then restart ------------------------------------------------------------------

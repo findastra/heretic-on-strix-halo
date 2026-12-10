@@ -71,6 +71,11 @@ mkdir -p "$ROOT"/{downloads/wheels,downloads/llama.cpp,logs,llama.cpp}
 step "Python virtual environment in $ROOT/venv"
 [[ -x "$ROOT/venv/bin/python" ]] || python3.12 -m venv "$ROOT/venv"
 PY="$ROOT/venv/bin/python"
+if ! "$PY" -c 'import sys; sys.exit(sys.version_info[:2] != (3, 12))'; then
+  echo "$ROOT/venv runs Python $("$PY" -c 'import platform; print(platform.python_version())' 2>/dev/null || echo '(unknown)'),"
+  echo "but AMD's wheels need 3.12. Move that folder aside (or pick another ROOT) and run this again."
+  exit 1
+fi
 "$PY" -m pip install --no-cache-dir --upgrade pip wheel > "$ROOT/logs/01-pip-upgrade.log" 2>&1
 
 # ---- PyTorch on ROCm --------------------------------------------------------------------------
