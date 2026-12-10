@@ -146,8 +146,8 @@ def _keep_answers_on_resume():
     resumed = {}
 
     def model_validate_init_only(cls, values, current):
+        resumed.clear()  # every validation starts afresh, even one that then fails
         settings = original(values, current)
-        resumed.clear()
         if current.reproduce is not None:  # reproduction mode (heretic/main.py), not a continued run
             return settings
         kept = {name: getattr(current, name) for name in _RESUME_ANSWERS if getattr(current, name) is not None}

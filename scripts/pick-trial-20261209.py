@@ -27,7 +27,11 @@ def objective_names(study, trials):
     "scorers" setting stored in the study), named as in each trial's score records, which Heretic writes in that
     same configured order (evaluator.get_paired_score_records). As a check, each trial's Optuna values must be
     those records' values, in that order (evaluator.get_objective_values); anything else stops the script."""
-    scorers = json.loads(study.user_attrs.get("settings") or "{}").get("scorers")
+    try:
+        settings = json.loads(study.user_attrs.get("settings") or "{}")
+    except (TypeError, ValueError):  # not JSON text
+        settings = None
+    scorers = settings.get("scorers") if isinstance(settings, dict) else None
     if not isinstance(scorers, list) or not all(isinstance(s, dict) and "optimization" in s for s in scorers):
         sys.exit("The checkpoint has no scorer settings, so the order of Heretic's objectives cannot be told.")
     positions = [i for i, scorer in enumerate(scorers) if scorer["optimization"] != "none"]
