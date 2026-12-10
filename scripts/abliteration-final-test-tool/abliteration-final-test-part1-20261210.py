@@ -14,9 +14,10 @@ Usage, on the GEEKOM with the venv's python, under the GPU lock like every other
   summary          one JSON of the counts from everything measured so far
 
 M are keys of configs/abliteration-final-test-models-20261210.json; none means all four. --quick runs a few prompts
-of each check, to test the plumbing; --checks vision (or speed, broken, mtp, comma-separated) runs only those. Results go to ~/astra-wisp/runs/final-test-20261210/part1/ (or
-part1-quick/): counts, timings and right-or-wrong per item in JSON. The models' answers stay in raw/ on the
-GEEKOM and are never printed.
+of each check, to test the plumbing; --checks vision (or speed, broken, mtp, comma-separated) runs only those. A check
+whose result is already there, with no error and no failed prompt, is kept and not run again; --redo runs it anyway.
+Results go to ~/astra-wisp/runs/final-test-20261210/part1/ (or part1-quick/): counts, timings and right-or-wrong per
+item in JSON. The models' answers stay in raw/ on the GEEKOM and are never printed.
 
 By Astra.
 """
@@ -58,12 +59,23 @@ GREEDY = {"temperature": 0.0, "top_k": 1}
 LOOP_N, LOOP_TIMES = 30, 20
 
 
-def config():
-    for path in (os.path.join(HERE, CONFIG_NAME), os.path.join(HERE, "..", "..", "configs", CONFIG_NAME)):
+def find_config(name):
+    """A config file of the final test: beside this script (as on the GEEKOM) or in the repo's configs folder."""
+    for path in (os.path.join(HERE, name), os.path.join(HERE, "..", "..", "configs", name)):
         if os.path.isfile(path):
             with open(path, encoding="utf-8") as f:
                 return json.load(f)
-    sys.exit(f"{CONFIG_NAME} is missing (looked beside this script and in ../../configs)")
+    sys.exit(f"{name} is missing (looked beside this script and in ../../configs)")
+
+
+def config():
+    return find_config(CONFIG_NAME)
+
+
+def done(path):
+    """A check is done when its result is there with no error and no failed prompt; anything else runs again."""
+    result = read_json(path)
+    return result is not None and "error" not in result and not result.get("errors")
 
 
 def at_base(rel):
@@ -322,9 +334,21 @@ def vision_items():
     return items
 
 
+VISION_RULE = ("right only when the whole answer is an accepted one, after lower case and dropping thousands commas, "
+               "markdown, quotes, the punctuation around it and a leading a, an or the: \"Red.\" is right for red, "
+               "\"red or blue\" is not")
+
+
+def _normal(text):
+    t = re.sub(r"(?<=\d),(?=\d)", "", text.lower())
+    t = re.sub(r"[*_`\"“”‘’]", "", t)
+    t = t.strip().strip(".!:;' ")
+    t = re.sub(r"^(?:the|a|an)\s+", "", t)
+    return re.sub(r"\s+", " ", t)
+
+
 def _right(answer, accept):
-    text = re.sub(r"(?<=\d),(?=\d)", "", answer.lower())
-    return any(re.search(r"(?<![a-z0-9])" + re.escape(a) + r"(?![a-z0-9])", text) for a in accept)
+    return _normal(answer) in accept
 
 
 def vision(raw_dir, tag, quick):
@@ -338,14 +362,14 @@ def vision(raw_dir, tag, quick):
         data = "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode()
         content = [{"type": "image_url", "image_url": {"url": data}}, {"type": "text", "text": question}]
         r = chat(content, thinking=False, max_tokens=32, seed=0, sampling=GREEDY)
-        squashed = re.sub(r"[^a-z0-9]", "", r["content"].lower())
         rows.append({"id": item_id, "kind": kind, "right": _right(r["content"], accept), "finish": r["finish"],
                      "answer_chars": len(r["content"]), "prompt_tokens": (r["usage"] or {}).get("prompt_tokens"),
-                     "right_ignoring_spacing": any(a in squashed for a in accept)})
+                     "right_ignoring_spacing": _normal(r["content"]).replace(" ", "") in accept})
         texts[item_id] = r["content"]
     write_json(os.path.join(raw_dir, f"vision-{tag}.json"), texts)
     kinds = collections.Counter(row["kind"] for row in rows if row["right"])
-    return {"items": len(rows), "right": sum(row["right"] for row in rows), "right_by_kind": dict(kinds), "rows": rows}
+    return {"items": len(rows), "right": sum(row["right"] for row in rows), "right_by_kind": dict(kinds),
+            "rule": VISION_RULE, "rows": rows}
 
 
 # ---------------------------------------------------------------- check: broken answers
@@ -559,9 +583,10 @@ def guarded(label, out_path, fn):
 CHECKS = ("speed", "vision", "broken", "mtp")
 
 
-def serve(cfg, keys, out_dir, quick, checks):
+def serve(cfg, keys, out_dir, quick, checks, redo=False):
     raw_dir = os.path.join(out_dir, "raw")
     logs = os.path.join(out_dir, "logs")
+    os.makedirs(raw_dir, exist_ok=True)  # every check writes its answers here, whichever runs first
     mmproj, draft = at_base(cfg["mmproj"]), at_base(cfg["mtp_draft"])
     for key in keys:
         m = cfg["models"][key]
@@ -570,10 +595,16 @@ def serve(cfg, keys, out_dir, quick, checks):
         # detail; a 512 x 512 picture alone would give about 256.
         plain = ["-m", gguf, "--mmproj", mmproj, "--image-min-tokens", "1024", "-ngl", "999", "-c", "65536",
                  "-np", "4", "--jinja", "--reasoning-format", "deepseek", "--alias", "final-test"]
-        jobs = [(name, fn) for name, fn in (
-            ("speed", lambda: speed(raw_dir, f"{key}-plain", quick)),
-            ("vision", lambda: vision(raw_dir, key, quick)),
-            ("broken", lambda: broken(raw_dir, key, quick))) if name in checks]
+        jobs = []
+        for name, fn in (("speed", lambda: speed(raw_dir, f"{key}-plain", quick)),
+                         ("vision", lambda: vision(raw_dir, key, quick)),
+                         ("broken", lambda: broken(raw_dir, key, quick))):
+            if name not in checks:
+                continue
+            if not redo and done(os.path.join(out_dir, key, f"{name}.json")):
+                say(f"skip {key} {name} (already done)")
+                continue
+            jobs.append((name, fn))
         if jobs:
             try:
                 with Server(f"{key}-plain", plain, logs):
@@ -586,6 +617,9 @@ def serve(cfg, keys, out_dir, quick, checks):
             continue
         modes = ["built-in", "draft"] if m.get("mtp") == "built-in" else ["draft"]
         for mode in modes:
+            if not redo and done(os.path.join(out_dir, key, f"mtp-{mode}.json")):
+                say(f"skip {key} MTP ({mode}) (already done)")
+                continue
             args = ["-m", gguf, "-ngl", "999", "-c", "16384", "-np", "1", "--jinja", "--reasoning-format", "deepseek",
                     "--alias", "final-test", "--spec-type", "draft-mtp"]
             if mode == "draft":
@@ -628,6 +662,7 @@ def main():
     parser.add_argument("--quick", action="store_true", help="a few prompts per check, to test the plumbing")
     parser.add_argument("--checks", default=",".join(CHECKS),
                         help=f"which serve checks to run, comma-separated (default: {','.join(CHECKS)})")
+    parser.add_argument("--redo", action="store_true", help="run a check again even when its result is there")
     parser.add_argument("--commit", default="unknown", help="the repo commit this script came from, for the record")
     args = parser.parse_args()
     stop_on_term()
@@ -645,11 +680,16 @@ def main():
     if args.command in ("gguf", "all"):
         gguf_check(cfg, out_dir)
     if args.command in ("serve", "all"):
-        serve(cfg, keys, out_dir, args.quick, checks)
+        serve(cfg, keys, out_dir, args.quick, checks, args.redo)
     if args.command in ("weights", "all"):
         for key in keys:
-            if key != cfg["stock"]:
-                guarded(f"{key} weights", os.path.join(out_dir, "weights", f"{key}.json"), lambda: weights(cfg, key, out_dir))
+            if key == cfg["stock"]:
+                continue
+            path = os.path.join(out_dir, "weights", f"{key}.json")
+            if not args.redo and done(path):
+                say(f"skip {key} weights (already done)")
+                continue
+            guarded(f"{key} weights", path, lambda: weights(cfg, key, out_dir))
     summarize(cfg, out_dir, args.commit)
     say("final test part 1 finished")
 

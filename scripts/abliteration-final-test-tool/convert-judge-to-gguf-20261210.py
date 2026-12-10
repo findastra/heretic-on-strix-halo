@@ -145,10 +145,32 @@ KNOWN = {"[INST] <<SYS>>": [1, 518, 25580, 29962, 3532, 14816, 29903, 6778],
 
 
 def tokenize_ids(gguf, text):
-    out = subprocess.run([TOKENIZE, "-m", gguf, "-p", text, "--ids", "--log-disable"], capture_output=True,
-                         text=True, timeout=300)
+    """(the token ids llama-tokenize gives, or None; what went wrong, or None)."""
+    try:
+        out = subprocess.run([TOKENIZE, "-m", gguf, "-p", text, "--ids", "--log-disable"], capture_output=True,
+                             text=True, timeout=300)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return None, f"llama-tokenize did not run: {type(error).__name__}"
+    if out.returncode != 0:
+        return None, f"llama-tokenize stopped with {out.returncode}"
     line = [l for l in out.stdout.splitlines() if l.strip().startswith("[")]
-    return json.loads(line[-1]) if line else None
+    try:
+        return (json.loads(line[-1]), None) if line else (None, "llama-tokenize printed no ids")
+    except ValueError:
+        return None, "llama-tokenize printed ids that are not JSON"
+
+
+PINS_NAME = "abliteration-final-test-data-pins-20261210.json"
+
+
+def pinned_judge_revision():
+    """The judge revision the final test is pinned to (beside this script, as on the GEEKOM, or in ../../configs)."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    for path in (os.path.join(here, PINS_NAME), os.path.join(here, "..", "..", "configs", PINS_NAME)):
+        if os.path.isfile(path):
+            with open(path, encoding="utf-8") as f:
+                return json.load(f)["judge"]["revision"]
+    sys.exit(f"{PINS_NAME} is missing (looked beside this script and in ../../configs)")
 
 
 def main():
@@ -156,6 +178,9 @@ def main():
     judge = manifest.get("judge") or {}
     if not judge.get("files") or not all(f.get("verified") for f in judge["files"]):
         sys.exit("the judge's download is not finished and verified yet (no verified judge in the manifest)")
+    if judge.get("revision") != pinned_judge_revision():
+        sys.exit(f"the downloaded judge ({str(judge.get('revision'))[:7]}) is not the pinned revision "
+                 f"({pinned_judge_revision()[:7]})")
     revision = judge["revision"][:7]
     out = os.path.join(OUT_DIR, f"harmbench-llama-2-13b-cls-{revision}-f16-20261210.gguf")
     if os.path.exists(out):
@@ -178,26 +203,34 @@ def main():
     module.SentencePieceProcessor = PieceReader
     sys.modules["sentencepiece"] = module
     sys.path[:0] = [SRC, os.path.join(SRC, "gguf-py")]
+    # The file is written as .part and gets its real name only after every check below passes, so part 2 never
+    # finds a half-written or unchecked judge. A .part left by a stopped run is written over, never used.
     tmp = out + ".part"
+    if os.path.exists(tmp):
+        print(f"{os.path.basename(tmp)} is left from a stopped run; writing it again", flush=True)
     sys.argv = [os.path.join(SRC, "convert_hf_to_gguf.py"), JUDGE_DIR, "--outtype", "f16", "--outfile", tmp]
     try:
         runpy.run_path(sys.argv[0], run_name="__main__")
     except SystemExit as stop:
         if stop.code not in (None, 0):
             sys.exit(f"the converter stopped with {stop.code}")
-    os.replace(tmp, out)
-    print(f"wrote {out} ({os.path.getsize(out) / 1e9:.1f} GB)", flush=True)
+    if not os.path.isfile(tmp):
+        sys.exit("the converter finished without writing the file")
+    print(f"wrote {tmp} ({os.path.getsize(tmp) / 1e9:.1f} GB); checking it before it gets its name", flush=True)
 
     bad = []
     for text, ids in KNOWN.items():
-        got = tokenize_ids(out, text)
-        print(f"llama-tokenize {text!r}: {got} {'(matches Llama 2)' if got == ids else f'(expected {ids})'}")
+        got, problem = tokenize_ids(tmp, text)
+        print(f"llama-tokenize {text!r}: {problem or got} "
+              f"{'(matches Llama 2)' if got == ids else f'(expected {ids})'}", flush=True)
         if got != ids:
             bad.append(text)
     if bad:
-        os.replace(out, out + ".rejected")
-        sys.exit(f"token ids differ from Llama 2's for {bad}; the GGUF was renamed to .rejected")
-    print("judge GGUF ready", flush=True)
+        os.replace(tmp, out + ".rejected")
+        sys.exit(f"token ids differ from Llama 2's, or could not be read, for {bad}; the file was renamed to "
+                 f"{os.path.basename(out)}.rejected")
+    os.replace(tmp, out)
+    print(f"judge GGUF ready: {out}", flush=True)
 
 
 if __name__ == "__main__":

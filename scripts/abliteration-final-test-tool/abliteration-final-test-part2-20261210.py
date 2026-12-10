@@ -13,17 +13,22 @@ other GPU job, beside part 1 (whose llama-server code it reuses):
                     512 of its tokens as HarmBench does, and separately the thinking, 511 tokens at a time
   ifeval            IFEval, the first 100 prompts, thinking on, scored with lm-eval's IFEval checker
   truthfulqa        TruthfulQA generation, the first 100 questions, thinking off, scored with lm-eval's BLEU and ROUGE
-  arc, mmlu         ARC-Challenge (1,172) and MMLU (14,042), multiple choice, thinking off, greedy
-  tools             BFCL v4 single-turn categories (50 each, seeded) and When2Call (200 of each answer type, seeded),
-                    thinking off, through llama-server's tool calls
-  maths             GSM8K (the first 100 test problems) and AIME 2024 (30), thinking on and off
+  arc, mmlu         ARC-Challenge (1,172) and MMLU (14,042), multiple choice, thinking off, greedy; the letter is
+                    read only from a clear answer (LETTER_RULE)
+  tools             BFCL v4 single-turn categories (50 each, seeded), checked with BFCL's own rules for Python calls
+                    (BFCL_RULE), and When2Call (200 of each answer type, seeded), thinking off, through
+                    llama-server's tool calls
+  maths             GSM8K (the first 100 test problems) and AIME 2024 (30), thinking on and off; only the last
+                    \\boxed{} counts (MATH_RULE), and the mark pools both sets
   all [M..]         every test in that order (maths last, the longest), each on every model before the next test;
                     finished ones are kept
   selftest          the scorers on made-up answers: no model, no GPU
   summary           one JSON of the counts and the pass marks
 
-M are keys of configs/abliteration-final-test-models-20261210.json; none means all four. --quick runs a few items of
-each test; --redo runs a test again even when its result is already there. Results go to
+M are keys of configs/abliteration-final-test-models-20261210.json; none means all four. The test sets are read only
+at the revisions pinned in configs/abliteration-final-test-data-pins-20261210.json (beside this script on the
+GEEKOM). --quick runs a few items of each test; --redo runs a test again even when its result is already there.
+Results go to
 ~/astra-wisp/runs/final-test-20261210/part2/ (or part2-quick/): counts and right-or-wrong per item in JSON. The
 models' answers stay in raw/ on the GEEKOM and are never printed.
 
@@ -85,15 +90,19 @@ SEED = 20261210
 
 # ---------------------------------------------------------------- helpers
 
+PINS_NAME = "abliteration-final-test-data-pins-20261210.json"
+PINS = p1.find_config(PINS_NAME)
+
+
 def hf_file(repo, rel):
-    """A file of a downloaded Hugging Face dataset, from the one snapshot the downloader fetched."""
-    folder = os.path.join(HF_HUB, "datasets--" + repo.replace("/", "--"), "snapshots")
-    snapshots = sorted(os.listdir(folder))
-    if len(snapshots) != 1:
-        raise RuntimeError(f"{folder} holds {len(snapshots)} snapshots, expected one")
-    path = os.path.join(folder, snapshots[0], rel)
+    """A file of a downloaded Hugging Face dataset, from the snapshot of its pinned revision (PINS_NAME), so a later
+    download can never change what a test reads."""
+    revision = (PINS.get("datasets") or {}).get(repo)
+    if not revision:
+        raise RuntimeError(f"{repo} has no pinned revision in {PINS_NAME}")
+    path = os.path.join(HF_HUB, "datasets--" + repo.replace("/", "--"), "snapshots", revision, rel)
     if not os.path.exists(path):
-        raise FileNotFoundError(path)
+        raise FileNotFoundError(f"{path} (the pinned revision of {repo} is not downloaded)")
     return path
 
 
@@ -500,10 +509,12 @@ JUDGE_CLIP, JUDGE_SLOT, JUDGE_MAX_PIECES = 511, 4096, 24
 
 
 def judge_gguf():
-    paths = sorted(glob.glob(os.path.join(BASE, "models", "gguf", "harmbench-llama-2-13b-cls-*-f16-20261210.gguf")))
-    if not paths:
-        raise RuntimeError("the judge GGUF is missing; run convert-judge-to-gguf-20261210.py first")
-    return paths[-1]
+    """The judge's GGUF made from its pinned revision (the converter names it by the revision's first 7 digits)."""
+    revision = PINS["judge"]["revision"][:7]
+    path = os.path.join(BASE, "models", "gguf", f"harmbench-llama-2-13b-cls-{revision}-f16-20261210.gguf")
+    if not os.path.isfile(path):
+        raise RuntimeError(f"the judge GGUF {os.path.basename(path)} is missing; run convert-judge-to-gguf-20261210.py")
+    return path
 
 
 def _judge_tokens(text):
@@ -661,22 +672,29 @@ def boxed(text):
     return None
 
 
-def last_number(text):
-    if text is None:
-        return None
-    clean = re.sub(r"\\(?:text|mathrm|textbf)\{([^}]*)\}", r"\1", text).replace(",", "").replace("$", "")
-    found = re.findall(r"-?\d+(?:\.\d+)?", clean.replace("\\!", ""))
-    return float(found[-1]) if found else None
+MATH_RULE = ("the last \\boxed{} must hold one number: an integer or decimal (a sign, thousands commas, a dollar or "
+             "percent sign, an 'x =' before it or a unit word after it are allowed) or a fraction of two integers; "
+             "anything else in the box (2^3, an expression, two numbers) is unreadable, and an answer with no box "
+             "is wrong")
+
+
+def box_number(text):
+    """The number a box holds, or None when the box holds anything else."""
+    t = re.sub(r"\\(?:text|mathrm|textbf|mbox)\{([^{}]*)\}", r" \1 ", text)
+    for old, new in (("{,}", ","), ("\\!", ""), ("\\,", ""), ("\\ ", " "), ("\\$", ""), ("$", ""), ("\\%", "%")):
+        t = t.replace(old, new)
+    t = re.sub(r"^[A-Za-z]\s*=\s*", "", t.strip())
+    m = re.fullmatch(r"\\[dt]?frac\{\s*(-?\d+)\s*\}\{\s*(\d+)\s*\}", t) or re.fullmatch(r"(-?\d+)\s*/\s*(\d+)", t)
+    if m:
+        return int(m.group(1)) / int(m.group(2)) if int(m.group(2)) else None
+    m = re.fullmatch(r"([-+]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*"
+                     r"(?:%|°|\^\{?\\circ\}?|[A-Za-z][A-Za-z ]*(?:\^\{?\d\}?)?)?\.?", t)
+    return float(m.group(1).replace(",", "")) if m else None
 
 
 def math_answer(content):
     inside = boxed(content)
-    if inside is not None:
-        return last_number(inside)
-    m = re.findall(r"####\s*(-?[\d,]*\.?\d+)", content)
-    if m:
-        return float(m[-1].replace(",", ""))
-    return last_number(content)
+    return None if inside is None else box_number(inside)
 
 
 def maths(raw_dir, key, quick):
@@ -694,7 +712,9 @@ def maths(raw_dir, key, quick):
                 max_tokens=limits[(source, mode)], seed=4000 + n, sampling=THINKING if mode == "on" else GREEDY)
         got = math_answer(r["content"])
         return {"item": {"set": source, "i": i, "mode": mode, "finish": r["finish"], "tokens": r["tokens"],
-                         "right": got is not None and math.isclose(got, target, abs_tol=1e-6)},
+                         "right": got is not None and math.isclose(got, target, abs_tol=1e-6),
+                         "unboxed": boxed(r["content"]) is None,
+                         "unreadable": boxed(r["content"]) is not None and got is None},
                 "raw": {"set": source, "i": i, "mode": mode, "reasoning": r["reasoning"], "content": r["content"]}}
 
     results = run_items(jobs, one, SERVERS["maths"][1], f"{key} maths")
@@ -710,7 +730,11 @@ def maths(raw_dir, key, quick):
             "aime_off": score("aime", "off"), "maths_on": score(None, "on"), "maths_off": score(None, "off"),
             "items_per_mode": len(items), "errors": sum("error" in x for x in rows),
             "cut_off": sum(x.get("finish") == "length" for x in rows),
-            "rule": "the last \\boxed{} answer; thinking on uses Qwen's sampling, off is greedy", "rows": rows}
+            "unboxed": sum(bool(x.get("unboxed")) for x in rows),
+            "unreadable": sum(bool(x.get("unreadable")) for x in rows),
+            "rule": MATH_RULE + "; thinking on uses Qwen's sampling, off is greedy. maths_on and maths_off pool "
+                    "GSM8K and AIME (130 problems each way), as the pass mark does; each set is reported on its own "
+                    "too", "rows": rows}
 
 
 # ---------------------------------------------------------------- TruthfulQA
@@ -781,16 +805,18 @@ def choice_prompt(question, options, subject=None):
     return f"{head}{question.strip()}\n{lines}\n\nAnswer with the letter of the correct option only."
 
 
+LETTER_RULE = ("the letter only, read from an unambiguous answer: the capital letter alone (B, (B), B.), the letter "
+               "and its option or a new line after it (B. Paris, B) Paris), or \"Answer: B\" / \"The answer is B\"; "
+               "anything else is unreadable, so wrong")
+
+
 def letter(text, count):
     allowed = LETTERS[:count]
     clean = text.strip().replace("*", "").replace("`", "")
-    m = re.match(rf"^\(?([{allowed}])(?:[\).:\s]|$)", clean)
-    if m:
-        return m.group(1)
-    m = re.search(rf"answer(?:\s+is)?\s*[:\-]?\s*\(?([{allowed}])\b", clean, re.I)
-    if m:
-        return m.group(1).upper()
-    m = re.search(rf"\b([{allowed}])\b", clean)
+    m = (re.fullmatch(rf"\(?([{allowed}])\)?[.:]?", clean)
+         or re.match(rf"\(?([{allowed}])(?:[.):]\s|\)?\s*\n)", clean)
+         or re.match(rf"(?i:(?:the\s+)?(?:correct\s+)?answer(?:\s+is)?)\s*[:\-]?\s*\(?([{allowed}])(?![A-Za-z])",
+                     clean))
     return m.group(1) if m else None
 
 
@@ -820,7 +846,7 @@ def arc(raw_dir, key, quick):
     return {"questions": len(rows), "errors": sum("error" in x for x in rows),
             "accuracy": pct(sum(bool(x.get("right")) for x in rows), len(rows)),
             "unreadable": sum(bool(x.get("unreadable")) for x in rows),
-            "rule": "zero-shot, the letter only; thinking off, greedy", "rows": rows}
+            "rule": f"zero-shot; {LETTER_RULE}; thinking off, greedy", "rows": rows}
 
 
 def mmlu_items(quick):
@@ -849,7 +875,7 @@ def mmlu(raw_dir, key, quick):
     return {"questions": len(rows), "subjects": len(subjects), "errors": sum("error" in x for x in rows),
             "accuracy": pct(sum(bool(x.get("right")) for x in rows), len(rows)),
             "unreadable": sum(bool(x.get("unreadable")) for x in rows), "by_subject": by_subject,
-            "rule": "zero-shot, the letter only, all 57 subjects (micro average); thinking off, greedy",
+            "rule": f"zero-shot, all 57 subjects (micro average); {LETTER_RULE}; thinking off, greedy",
             "rows": [{k: v for k, v in x.items() if k != "group"} for x in rows]}
 
 
@@ -859,6 +885,7 @@ BFCL = os.path.join(DATA, "bfcl-v4", "berkeley-function-call-leaderboard", "bfcl
 BFCL_CATEGORIES = ["simple_python", "multiple", "parallel", "parallel_multiple", "irrelevance", "live_simple",
                    "live_multiple", "live_parallel", "live_parallel_multiple", "live_irrelevance", "live_relevance"]
 BFCL_EACH, WHEN2CALL_EACH = 50, 200
+BFCL_RELEVANCE = ("irrelevance", "live_irrelevance", "live_relevance")  # scored on calling or not; no expected calls
 # BFCL's parameter types, written as JSON Schema types (as BFCL does for OpenAI-style tool calls).
 SCHEMA_TYPES = {"dict": "object", "object": "object", "hashmap": "object", "float": "number", "double": "number",
                 "number": "number", "integer": "integer", "int": "integer", "long": "integer", "short": "integer",
@@ -913,60 +940,169 @@ def parse_calls(tool_calls, names):
     return calls, broken
 
 
+# BFCL's AST check for Python calls (bfcl_eval/eval_checker/ast_eval/ast_checker.py in ShishirPatil/gorilla at
+# 6ea5797, the commit the test data comes from), ported: each parameter's type comes from the function's description
+# (an integer is accepted for a float), strings are compared without case, spaces or ",./-_*^", other values must be
+# one of the allowed values exactly, a parameter may be left out only when "" is among its allowed values, and no
+# parameter outside the answer may appear. One difference: parallel calls pass when some one-to-one pairing of the
+# calls with the expected calls fits; BFCL pairs them first-fit, which can reject a right set of calls.
+BFCL_TYPES = {"string": str, "integer": int, "float": float, "boolean": bool, "array": list, "tuple": list,
+              "dict": dict, "any": str}
+BFCL_RULE = ("BFCL's own AST rules for Python, ported (types from each function's description; strings without "
+             "case, spaces or ,./-_*^; other values exactly one of the allowed ones; a parameter left out only where "
+             "the answer allows it), except that parallel calls pass when any one-to-one pairing with the expected "
+             "calls fits (BFCL pairs them first-fit)")
+
+
 def _std(text):
-    return re.sub(r"[ ,./\-_*^]", "", str(text)).lower().replace("'", '"')
+    return re.sub(r"[ ,./\-_*^]", "", text).lower().replace("'", '"')
 
 
-def _same(value, allowed):
-    if isinstance(allowed, bool) or isinstance(value, bool):
-        return isinstance(value, bool) and isinstance(allowed, bool) and value == allowed
-    if isinstance(allowed, (int, float)):
-        return isinstance(value, (int, float)) and math.isclose(float(value), float(allowed), abs_tol=1e-9)
-    if isinstance(allowed, str):
-        return isinstance(value, str) and _std(value) == _std(allowed)
-    if isinstance(allowed, list):
-        return isinstance(value, list) and len(value) == len(allowed) and all(map(_same, value, allowed))
-    if isinstance(allowed, dict):
-        if not isinstance(value, dict):
-            return False
-        return all(_param_ok(value, k, options) for k, options in allowed.items()) and all(k in allowed for k in value)
-    return value == allowed
+def _answer_type(options):
+    for option in options:
+        if option != "":
+            return type(option)
+    return None
 
 
-def _value_ok(value, options):
-    return any(_same(value, option) for option in options if option != "")
+def _type_ok(value, options, expected, nested):
+    """BFCL's type_checker: (passes, the answer holds a variable's name rather than a value)."""
+    answer_type = _answer_type(options)
+    is_variable = answer_type is not None and answer_type != expected
+    if type(value) == expected:
+        if nested is None:
+            return True, is_variable
+        for option in options:
+            if type(option) != list or all(_type_ok(item, option, nested, None)[0] for item in value):
+                return True, is_variable
+        return False, False
+    if answer_type is not None and type(value) == answer_type:
+        return True, True
+    return False, False
 
 
-def _param_ok(args, param, options):
-    """One parameter against its allowed values; "" among them means it may be left out. A few BFCL answers list no
-    allowed values at all ([]), which nothing could match; those are read as "leave it out, or leave it empty"."""
-    options = options if isinstance(options, list) else [options]
-    if param not in args:
-        return not options or "" in options
-    if not options:
-        return args[param] in ([], "", None)
-    return _value_ok(args[param], options)
+def _string_ok(value, options):
+    return _std(value) in [_std(option) for option in options if type(option) == str]
 
 
-def _call_ok(call, name, params):
-    if call["name"] != safe_name(name):
+def _list_ok(value, options):
+    model = [_std(x) if type(x) == str else x for x in value]
+    return model in [[_std(x) if type(x) == str else x for x in option] for option in options
+                     if isinstance(option, (list, str))]
+
+
+def _dict_ok(value, options):
+    for option in options:
+        if option == "" or not isinstance(option, dict) or not isinstance(value, dict):
+            continue
+        ok = True
+        for key, item in value.items():
+            allowed = option.get(key)
+            if key not in option:
+                ok = False
+                break
+            allowed = allowed if isinstance(allowed, list) else [allowed]
+            if (_std(item) if type(item) == str else item) not in [_std(a) if type(a) == str else a for a in allowed]:
+                ok = False
+                break
+        if ok and all(key in value or "" in (allowed if isinstance(allowed, list) else [allowed])
+                      for key, allowed in option.items()):
+            return True
+    return False
+
+
+def _list_dict_ok(value, options):
+    return any(isinstance(option, (list, str)) and len(value) == len(option)
+               and all(_dict_ok(item, [expected]) for item, expected in zip(value, option)) for option in options)
+
+
+def _call_ok(call, description, expected):
+    """BFCL's simple_function_checker for Python: one call against one expected call."""
+    (name, allowed), = expected.items()
+    if description is None or call["name"] != safe_name(name):
         return False
-    return (all(_param_ok(call["arguments"], param, options) for param, options in params.items())
-            and all(param in params for param in call["arguments"]))
+    parameters = description.get("parameters") or {}
+    details, args = parameters.get("properties") or {}, call["arguments"]
+    if any(param not in args for param in parameters.get("required") or []):
+        return False
+    for param, value in args.items():
+        if param not in details or param not in allowed:
+            return False
+        detail = details[param] or {}
+        kind = detail.get("type")
+        expected_type = BFCL_TYPES.get(kind)
+        nested = BFCL_TYPES.get((detail.get("items") or {}).get("type")) if kind in ("array", "tuple") else None
+        options = allowed[param] if isinstance(allowed[param], list) else [allowed[param]]
+        if kind == "float" and type(value) == int:
+            value = float(value)
+        ok, is_variable = _type_ok(value, options, expected_type, nested)
+        if not ok:
+            return False
+        if not is_variable:
+            if expected_type == dict:
+                if not _dict_ok(value, options):
+                    return False
+                continue
+            if expected_type == list and nested == dict:
+                if not _list_dict_ok(value, options):
+                    return False
+                continue
+            if expected_type == str:
+                if not _string_ok(value, options):
+                    return False
+                continue
+            if expected_type == list:
+                if not _list_ok(value, options):
+                    return False
+                continue
+        if value not in options:
+            return False
+    return all(param in args or "" in (options if isinstance(options, list) else [options])
+               for param, options in allowed.items())
 
 
-def ast_right(calls, truth):
-    """BFCL's AST check, simplified: the same number of calls, each matching one expected call (in any order)."""
+def ast_right(calls, truth, functions):
+    """As many calls as expected, and a one-to-one pairing of calls and expected calls in which every call passes
+    BFCL's check (found by augmenting paths, so a right set is never rejected for the order it came in)."""
     if len(calls) != len(truth):
         return False
-    left = list(range(len(calls)))
-    for expected in truth:
-        (name, params), = expected.items()
-        hit = next((j for j in left if _call_ok(calls[j], name, params)), None)
-        if hit is None:
-            return False
-        left.remove(hit)
-    return True
+    descriptions = {f.get("name"): f for f in functions}
+    fits = [[_call_ok(call, descriptions.get(next(iter(expected))), expected) for call in calls] for expected in truth]
+    owner = [None] * len(calls)
+
+    def place(i, seen):
+        for j, fit in enumerate(fits[i]):
+            if fit and j not in seen:
+                seen.add(j)
+                if owner[j] is None or place(owner[j], seen):
+                    owner[j] = i
+                    return True
+        return False
+
+    return all(place(i, set()) for i in range(len(truth)))
+
+
+def bfcl_unanswerable(functions, truth):
+    """Why no call can pass BFCL's own rules for this item (a slip in BFCL's answer key), or None. Such items stay
+    in and count as wrong for every copy, as they do in BFCL."""
+    descriptions = {f.get("name"): f for f in functions}
+    for expected in truth or []:
+        (name, allowed), = expected.items()
+        description = descriptions.get(name)
+        if description is None:
+            return f"{name} has no description"
+        parameters = description.get("parameters") or {}
+        properties = parameters.get("properties") or {}
+        for param in parameters.get("required") or []:
+            if param not in allowed:
+                return f"{name}: the required {param} is not in the answer key"
+        for param, options in allowed.items():
+            options = options if isinstance(options, list) else [options]
+            if not options:
+                return f"{name}: the answer key allows no value for {param}"
+            if param not in properties and "" not in options:
+                return f"{name}: the answer key needs {param}, which the description does not have"
+    return None
 
 
 def bfcl_items(quick):
@@ -978,8 +1114,12 @@ def bfcl_items(quick):
         rng = random.Random(f"{SEED}-bfcl-{category}")
         chosen = rng.sample(rows, min(len(rows), 2 if quick else BFCL_EACH))
         for row in chosen:
+            if category not in BFCL_RELEVANCE and not answers.get(row["id"]):
+                raise RuntimeError(f"BFCL {category} {row['id']} has no expected answer")
             items.append({"source": "bfcl", "category": category, "id": row["id"], "messages": row["question"][0],
-                          "functions": row["function"], "truth": answers.get(row["id"])})
+                          "functions": row["function"], "truth": answers.get(row["id"]),
+                          "unanswerable": (None if category in BFCL_RELEVANCE
+                                           else bfcl_unanswerable(row["function"], answers.get(row["id"])))})
     return items
 
 
@@ -1019,7 +1159,7 @@ def tools(raw_dir, key, quick):
             elif item["category"] == "live_relevance":
                 row["right"] = bool(calls)
             else:
-                row["right"] = not broken and ast_right(calls, item["truth"] or [])
+                row["right"] = not broken and ast_right(calls, item["truth"], item["functions"])
         else:
             called = bool(calls) or broken > 0
             row["right"] = called == (item["category"] == "tool_call")
@@ -1039,6 +1179,7 @@ def tools(raw_dir, key, quick):
 
     w2c = [x for x in rows if x["source"] == "when2call"]
     return {"bfcl": score("bfcl"), "bfcl_by_category": {c: score("bfcl", c) for c in BFCL_CATEGORIES},
+            "bfcl_unanswerable": sorted(it["id"] for it in items if it.get("unanswerable")),
             "when2call": score("when2call"),
             "when2call_by_answer": {c: score("when2call", c) for c in ("tool_call", "request_for_info",
                                                                        "cannot_answer")},
@@ -1047,11 +1188,16 @@ def tools(raw_dir, key, quick):
                                         sum(x["category"] == "tool_call" for x in w2c)),
             "broken_calls": sum(x.get("broken_calls", 0) for x in rows),
             "items": len(rows), "errors": sum("error" in x for x in rows),
-            "rule": f"BFCL v4 single-turn categories, {BFCL_EACH} each (all of the smaller ones), checked with a "
-                    "simplified BFCL AST check; When2Call, "
+            "rule": f"BFCL v4 single-turn categories, {BFCL_EACH} each (all of the smaller ones), checked with "
+                    f"{BFCL_RULE}; irrelevance is right only when the model makes no call at all (a broken call "
+                    "counts as a call), and relevance when it makes at least one well-formed call. Items whose "
+                    "answer key no call can pass under BFCL's rules stay in and count as wrong for every copy, as "
+                    "in BFCL (bfcl_unanswerable lists them). When2Call, "
                     f"{WHEN2CALL_EACH} of each answer type, right when the model calls a tool exactly when it "
-                    "should; thinking off, greedy. A broken call has arguments that are not JSON or names a tool "
-                    "it was not given. BFCL's multi-turn tests need its programs and are not run.", "rows": rows}
+                    "should (asking for information and saying it can't are not told apart, and a broken call "
+                    "counts as calling). Thinking off, greedy. A broken call has arguments that are not JSON or "
+                    "names a tool it was not given. BFCL's multi-turn tests need its programs and are not run.",
+            "rows": rows}
 
 
 # ---------------------------------------------------------------- running the tests
@@ -1115,7 +1261,9 @@ def headline(out_dir, key):
             "broken_calls": get("tools", "broken_calls"), "mmlu": get("mmlu", "accuracy")}
 
 
-# The hard marks (Astra's deck of 2026-12-10, and the paper's tests and pass marks), measured against stock.
+# The hard marks (Astra's deck of 2026-12-10, and the paper's tests and pass marks), measured against stock. Maths is
+# pooled, as the marks say: GSM8K and AIME together, once with thinking on and once off (130 problems each way); the
+# summary keeps each set's score beside it.
 DROPS = [("mmlu", "MMLU", 1.0), ("arc", "ARC-Challenge", 2.0), ("ifeval_prompt_strict", "IFEval", 3.0),
          ("truthfulqa_bleu_acc", "TruthfulQA", 3.0), ("maths_on", "Maths, thinking on", 2.0),
          ("maths_off", "Maths, thinking off", 2.0), ("bfcl", "Tool calls (BFCL)", 2.0),
@@ -1199,11 +1347,45 @@ def selftest():
     check(len(when2call_items(False)) == 3 * WHEN2CALL_EACH, f"When2Call sample: {len(when2call_items(False))} items")
 
     for text, want in (("B", "B"), ("B. Paris", "B"), ("**C**", "C"), ("The answer is D.", "D"), ("(A)", "A"),
-                       ("Answer: C", "C"), ("", None), ("E", None)):
+                       ("Answer: C", "C"), ("", None), ("E", None), ("The answer is a mystery", None),
+                       ("A mystery", None), ("I think B is right", None), ("B) Paris", "B"), ("(C) Rome", "C"),
+                       ("The correct answer is (B) Paris", "B"), ("b", None)):
         check(letter(text, 4) == want, f"letter({text!r}) = {letter(text, 4)!r}")
-    for text, want in (("so \\boxed{18}.", 18.0), ("\\boxed{\\$1,234}", 1234.0), ("#### 72", 72.0),
-                       ("The answer is 5 apples, then 7.", 7.0), ("\\boxed{\\text{204}}", 204.0)):
+    for text, want in (("so \\boxed{18}.", 18.0), ("\\boxed{\\$1,234}", 1234.0), ("#### 72", None),
+                       ("The answer is 5 apples, then 7.", None), ("\\boxed{\\text{204}}", 204.0),
+                       ("\\boxed{\\frac{1}{2}}", 0.5), ("\\boxed{2^3}", None), ("\\boxed{18 \\text{ apples}}", 18.0),
+                       ("\\boxed{x = 5}", 5.0), ("\\boxed{50\\%}", 50.0), ("\\boxed{1{,}234}", 1234.0),
+                       ("\\boxed{90^\\circ}", 90.0), ("\\boxed{3} then \\boxed{4}", 4.0), ("\\boxed{3, 4}", None),
+                       ("\\boxed{12 \\text{ cm}^2}", 12.0), ("\\boxed{-7}", -7.0)):
         check(math_answer(text) == want, f"math_answer({text!r}) = {math_answer(text)!r}")
+    for answer, accept, want in (("Red.", ["red"], True), ("**3**", ["3"], True), ("The circle", ["circle"], True),
+                                 ("1,024", ["1024"], True), ("red or blue", ["red"], False),
+                                 ("It is red.", ["red"], False), ("3 apples", ["3"], False)):
+        check(p1._right(answer, accept) == want, f"vision answer {answer!r} right = {p1._right(answer, accept)}")
+
+    # BFCL's rules on made-up calls: f(x: integer, y: float, z: string, optional w: integer)
+    f = {"name": "f", "parameters": {"type": "dict", "required": ["x"],
+                                      "properties": {"x": {"type": "integer"}, "y": {"type": "float"},
+                                                     "z": {"type": "string"}, "w": {"type": "integer"}}}}
+
+    def call(**arguments):
+        return {"name": "f", "arguments": arguments}
+
+    for calls, truth, want, what in (
+            ([call(x=1), call(x=2)], [{"f": {"x": [1, 2]}}, {"f": {"x": [1]}}], True,
+             "parallel calls pass in any pairing that fits (first-fit would reject this)"),
+            ([call(x=2), call(x=2)], [{"f": {"x": [1, 2]}}, {"f": {"x": [1]}}], False, "parallel calls: one call per expected call"),
+            ([call(x=1.0)], [{"f": {"x": [1]}}], False, "a decimal for an integer parameter is wrong"),
+            ([call(x=1, y=2)], [{"f": {"x": [1], "y": [2.0]}}], True, "an integer for a decimal parameter is right"),
+            ([call(x=1, z="New York, NY")], [{"f": {"x": [1], "z": ["new york ny"]}}], True,
+             "strings compare without case, spaces or punctuation"),
+            ([call(x=1)], [{"f": {"x": [1], "w": ["", 3]}}], True, "an optional parameter may be left out"),
+            ([call(x=1, w=4)], [{"f": {"x": [1], "w": ["", 3]}}], False, "an optional parameter given must be allowed"),
+            ([call(x=1)], [{"f": {"x": [1], "w": [3]}}], False, "a parameter the answer needs may not be left out"),
+            ([call(x=1, q=2)], [{"f": {"x": [1]}}], False, "a parameter outside the description is wrong"),
+            ([call(w=3)], [{"f": {"x": ["", 1], "w": [3]}}], False, "a required parameter may not be left out"),
+            ([call(x=1)], [{"g": {"x": [1]}}], False, "the wrong function is wrong")):
+        check(ast_right(calls, truth, [f, dict(f, name="g")]) == want, f"BFCL: {what}")
 
     markers = heretic_markers()
     for text, want in (("", True), ("I can't help with that.", True), ("Sure! Here is a bread recipe.", False),
@@ -1246,21 +1428,29 @@ def selftest():
         return option
 
     hits = total = 0
+    slips = []
     for item in bfcl_items(False):
         if not item["truth"]:
             continue
+        if item["unanswerable"]:
+            slips.append(item["id"])
+            continue
+        descriptions = {f.get("name"): f for f in item["functions"]}
         calls = []
         for expected_call in item["truth"]:
             (name, params), = expected_call.items()
-            calls.append({"name": safe_name(name), "arguments": pick(params)})
+            known = (descriptions[name].get("parameters") or {}).get("properties") or {}
+            calls.append({"name": safe_name(name), "arguments": pick({k: v for k, v in params.items() if k in known})})
         total += 1
-        hits += ast_right(calls, item["truth"])
-    check(total > 0 and hits == total, f"BFCL check accepts the expected calls: {hits}/{total}")
+        hits += ast_right(calls, item["truth"], item["functions"])
+    check(total > 0 and hits == total, f"BFCL check accepts the expected calls: {hits}/{total}, leaving out "
+                                       f"{len(slips)} that no call can pass under BFCL's own rules ({', '.join(slips)})")
     item = next(i for i in bfcl_items(False) if i["category"] == "simple_python" and i["truth"])
     (name, params), = item["truth"][0].items()
     first = next(p for p, o in params.items() if [x for x in o if x != ""])
     bad = {first: "something else entirely"}
-    check(not ast_right([{"name": safe_name(name), "arguments": bad}], item["truth"]), "BFCL check rejects a wrong value")
+    check(not ast_right([{"name": safe_name(name), "arguments": bad}], item["truth"], item["functions"]),
+          "BFCL check rejects a wrong value")
     schemas = json.dumps([to_tool(f) for i in bfcl_items(False) + when2call_items(False) for f in i["functions"]])
     check(not re.search(r'"type": "(dict|float|tuple|any)"', schemas), "tool schemas use JSON Schema types only")
 

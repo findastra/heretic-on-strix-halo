@@ -2,8 +2,10 @@
 """Downloads the data for part 2 of the final test (abliteration-final-test-tool).
 
 Astra's OK, 2026-12-10 (question deck, "all recommended"): the 11 small test sets and the official HarmBench judge.
-Every file is pinned and checked: GitHub files by commit and git blob hash, Hugging Face files by revision, and the
-judge's weights by their SHA-256 on Hugging Face. Each source lands in its own new folder under
+Every file is pinned and checked: GitHub files by commit and git blob hash; Hugging Face files (the test sets and the
+judge) at the exact revisions in configs/abliteration-final-test-data-pins-20261210.json, each file against the Hub's
+own record of that revision (its SHA-256 for large files, its git blob hash for the rest). Each source lands in its
+own new folder under
 ~/astra-wisp/downloads/final-test-20261210/. It is data only: nothing downloaded is ever run, the judge's
 training_args.bin (a pickle) is not fetched, and HarmBench's copyright hashes (pickles) are read later by a reader
 that accepts only arrays.
@@ -12,13 +14,15 @@ Usage, from a folder of your own (never from inside the download folder):
   ~/astra-wisp/venv/bin/python -I download-final-test-data-20261210.py GITHUB_FILES_LIST [--skip-judge]
 
 GITHUB_FILES_LIST is configs/abliteration-final-test-github-files-20261210.txt: one file per line,
-"<folder> <owner/repo> <commit> <path> <size> <git blob sha>". A manifest of everything goes to
-~/astra-wisp/downloads/final-test-20261210/manifest-20261210.json.
+"<folder> <owner/repo> <commit> <path> <size> <git blob sha>". The pins file must sit beside this script or in
+../../configs. A manifest of everything goes to ~/astra-wisp/downloads/final-test-20261210/manifest-20261210.json,
+written again after each source, so it always lists only what is downloaded and checked.
 
 By Astra.
 """
 import argparse
 import datetime
+import fnmatch
 import hashlib
 import json
 import os
@@ -43,6 +47,21 @@ DATASETS = {
     "truthfulqa/truthful_qa": ["README.md", "generation/*"],
     "nvidia/When2Call": ["README.md", "test/*"],
 }
+PINS_NAME = "abliteration-final-test-data-pins-20261210.json"
+
+
+def load_pins():
+    here = os.path.dirname(os.path.abspath(__file__))
+    for path in (os.path.join(here, PINS_NAME), os.path.join(here, "..", "..", "configs", PINS_NAME)):
+        if os.path.isfile(path):
+            with open(path, encoding="utf-8") as f:
+                pins = json.load(f)
+            if set(pins["datasets"]) != set(DATASETS) or pins["judge"]["repo"] != JUDGE:
+                sys.exit(f"{PINS_NAME} does not pin exactly the test sets and the judge this script downloads")
+            return pins
+    sys.exit(f"{PINS_NAME} is missing (looked beside this script and in ../../configs)")
+
+
 # huggingface_hub reads HF_HOME when it is first imported, so set it before anything can import it.
 os.environ["HF_HOME"] = HF_HOME
 os.environ.pop("HF_HUB_OFFLINE", None)
@@ -136,40 +155,64 @@ def github(list_path, manifest):
         say("NLTK punkt_tab unzipped")
 
 
-def huggingface(manifest, skip_judge):
+def save(manifest, path):
+    """Writes the manifest whole, so a stopped run never leaves half of one."""
+    with open(path + ".part", "w", encoding="utf-8") as f:
+        json.dump(manifest, f, indent=1)
+    os.replace(path + ".part", path)
+
+
+def check_files(repo, path, info, patterns):
+    """Every file of the pinned revision that the patterns select, checked against the Hub's record of it: a large
+    (LFS) file by its SHA-256, any other by its git blob hash."""
+    wanted = [s for s in info.siblings if any(fnmatch.fnmatch(s.rfilename, p) for p in patterns)]
+    if not wanted:
+        sys.exit(f"{repo}: no files match {patterns}")
+    checked = []
+    for sibling in wanted:
+        full = os.path.join(path, sibling.rfilename)
+        if not os.path.isfile(full):
+            sys.exit(f"{repo}: {sibling.rfilename} was not downloaded")
+        digest = sha256(full)
+        if sibling.lfs is not None:
+            ok = digest == sibling.lfs.sha256
+        else:
+            ok = sibling.blob_id is not None and git_blob_sha(full) == sibling.blob_id
+        checked.append({"path": sibling.rfilename, "size": os.path.getsize(full), "sha256": digest, "verified": ok})
+        if not ok:
+            sys.exit(f"{repo}: {sibling.rfilename} does not match the Hub's record of revision {info.sha[:7]}")
+    return checked
+
+
+def huggingface(manifest, manifest_path, skip_judge, pins):
     from huggingface_hub import HfApi, snapshot_download
     api = HfApi()
     own_folder(HF_HOME)
     for repo, patterns in DATASETS.items():
-        path = snapshot_download(repo, repo_type="dataset", allow_patterns=patterns)
-        files = []
-        for base, _, names in os.walk(path):
-            for name in names:
-                full = os.path.join(base, name)
-                files.append({"path": os.path.relpath(full, path), "size": os.path.getsize(full)})
-        revision = os.path.basename(path)
-        manifest["huggingface"].append({"repo": repo, "type": "dataset", "revision": revision, "files": files,
+        pin = pins["datasets"][repo]
+        info = api.dataset_info(repo, revision=pin, files_metadata=True)
+        if info.sha != pin:
+            sys.exit(f"{repo}: the Hub answered with revision {info.sha} for the pinned {pin}")
+        path = snapshot_download(repo, repo_type="dataset", revision=pin, allow_patterns=patterns)
+        if os.path.basename(os.path.normpath(path)) != pin:
+            sys.exit(f"{repo}: the snapshot is not the pinned revision ({path})")
+        files = check_files(repo, path, info, patterns)
+        manifest["huggingface"].append({"repo": repo, "type": "dataset", "revision": pin, "files": files,
                                         "bytes": sum(f["size"] for f in files)})
-        say(f"{repo} @ {revision[:7]}: {len(files)} files, {sum(f['size'] for f in files) / 1e6:.1f} MB")
+        save(manifest, manifest_path)
+        say(f"{repo} @ {pin[:7]}: {len(files)} files verified, {sum(f['size'] for f in files) / 1e6:.1f} MB")
     if skip_judge:
         return
     own_folder(JUDGE_DIR)
-    info = api.model_info(JUDGE, files_metadata=True)
-    path = snapshot_download(JUDGE, revision=info.sha, allow_patterns=JUDGE_FILES, local_dir=JUDGE_DIR)
-    checked = []
-    for sibling in info.siblings:
-        if not sibling.rfilename.endswith(".safetensors"):
-            continue
-        full = os.path.join(path, sibling.rfilename)
-        digest = sha256(full)
-        ok = sibling.lfs is not None and digest == sibling.lfs.sha256
-        checked.append({"path": sibling.rfilename, "size": os.path.getsize(full), "sha256": digest, "verified": ok})
-        if not ok:
-            sys.exit(f"SHA-256 mismatch in the judge: {sibling.rfilename}")
-    manifest["judge"] = {"repo": JUDGE, "revision": info.sha, "files": checked,
-                         "bytes": sum(c["size"] for c in checked)}
-    say(f"judge {JUDGE} @ {info.sha[:7]}: {len(checked)} weight files verified by SHA-256, "
-        f"{manifest['judge']['bytes'] / 1e9:.1f} GB")
+    pin = pins["judge"]["revision"]
+    info = api.model_info(JUDGE, revision=pin, files_metadata=True)
+    if info.sha != pin:
+        sys.exit(f"{JUDGE}: the Hub answered with revision {info.sha} for the pinned {pin}")
+    path = snapshot_download(JUDGE, revision=pin, allow_patterns=JUDGE_FILES, local_dir=JUDGE_DIR)
+    checked = check_files(JUDGE, path, info, JUDGE_FILES)
+    manifest["judge"] = {"repo": JUDGE, "revision": pin, "files": checked, "bytes": sum(c["size"] for c in checked)}
+    save(manifest, manifest_path)
+    say(f"judge {JUDGE} @ {pin[:7]}: {len(checked)} files verified, {manifest['judge']['bytes'] / 1e9:.1f} GB")
 
 
 def main():
@@ -179,14 +222,21 @@ def main():
     args = parser.parse_args()
     if os.path.realpath(os.getcwd()).startswith(os.path.realpath(ROOT)):
         sys.exit("run this from a folder of your own, not from inside the download folder")
+    pins = load_pins()
     os.makedirs(ROOT, exist_ok=True)
     manifest_path = os.path.join(ROOT, "manifest-20261210.json")
-    manifest = {"started": now(), "github": [], "huggingface": [], "judge": None}
+    old = {}
+    if os.path.exists(manifest_path):
+        with open(manifest_path, encoding="utf-8") as f:
+            old = json.load(f)
+    # --skip-judge keeps the judge checked by an earlier run; everything else is checked again.
+    manifest = {"started": now(), "github": [], "huggingface": [],
+                "judge": old.get("judge") if args.skip_judge else None}
     github(args.github_list, manifest)
-    huggingface(manifest, args.skip_judge)
+    save(manifest, manifest_path)
+    huggingface(manifest, manifest_path, args.skip_judge, pins)
     manifest["finished"] = now()
-    with open(manifest_path, "w", encoding="utf-8") as f:
-        json.dump(manifest, f, indent=1)
+    save(manifest, manifest_path)
     # Only this account may change the downloaded data (NLTK refuses to read a folder others could write to).
     for base, folders, files in os.walk(ROOT):
         for name in folders + files:
