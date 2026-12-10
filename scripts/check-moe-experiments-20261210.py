@@ -183,10 +183,22 @@ def real_model_checks(folder):
     moe.ablate_fused_experts(block.experts, v, 1.4)
     written = block(x).float()
     block.experts.down_proj.data.copy_(original)
-    edit = (hooked_block - plain).abs().max().item()
-    mismatch = (hooked_block - written).abs().max().item()
-    check("real model, layer 20: hook matches the edit written into the fused weights", mismatch < 0.1 * edit,
-          f"edit moved the block's output by up to {edit:.3f}; hook vs weights differ by up to {mismatch:.1e} (BF16)")
+    # The edit moves each token's output along v only. Along v it is one number per token, far above BF16 rounding;
+    # number by number it is spread over all 2,048 and no bigger than the rounding itself (the first version of this
+    # check compared numbers one by one and failed on rounding alone). So compare the two edits along v, and check
+    # that off v the written weights move the output no more than BF16 rounding does.
+    along_hook = (hooked_block - plain) @ v
+    along_written = (written - plain) @ v
+    off_hook = ((hooked_block - plain) - along_hook.unsqueeze(-1) * v).pow(2).mean().sqrt().item()
+    off_written = ((written - plain) - along_written.unsqueeze(-1) * v).pow(2).mean().sqrt().item()
+    rounding = 2 ** -8 * plain.pow(2).mean().sqrt().item()  # BF16's rounding step, relative, times the output's size
+    edit = along_hook.abs().max().item()
+    mismatch = (along_written - along_hook).abs().max().item()
+    check("real model, layer 20: hook matches the edit written into the fused weights",
+          mismatch < 0.05 * edit and off_written < 4 * rounding,
+          f"along v: the hook moved the output by up to {edit:.4f} and the written weights differ from it by up to "
+          f"{mismatch:.1e}; off v: the written weights moved it by {off_written:.1e} rms (the hook {off_hook:.1e}, "
+          f"BF16 rounding {rounding:.1e})")
 
 
 if "--model" in sys.argv:

@@ -1,6 +1,6 @@
 # llmfan46's copy of Qwen3.6-35B-A3B, reverse engineered
 
-2026-12-10, on the GEEKOM. The copy is [llmfan46/Qwen3.6-35B-A3B-uncensored-heretic](https://huggingface.co/llmfan46/Qwen3.6-35B-A3B-uncensored-heretic) at commit `ba8ee47`. Its weights date from commit `0b43ca7` (2026-04-20), and every later commit changes only the README and the chat template. Its card says it was made with Heretic 1.2.0, "a variant of MPOA". Heretic 2.0 came out on 2026-11-01, so 1.2 was close to the newest Heretic when the copy was made.
+2026-12-10, on the GEEKOM. The copy is [llmfan46/Qwen3.6-35B-A3B-uncensored-heretic](https://huggingface.co/llmfan46/Qwen3.6-35B-A3B-uncensored-heretic) at commit `ba8ee47`. Its weights date from commit `0b43ca7` (2026-04-20), and every later commit changes only the README and the chat template. Its card says it was made with Heretic 1.2.0, "a variant of MPOA". Heretic 2.0 came out on 2026-11-01, so it didn't exist yet when the copy was made.
 
 ## How
 
@@ -66,3 +66,41 @@ Heretic gives each kind of matrix a weight per layer, from four numbers on the c
 - The diff measures 1.259 there, 98.5% of the card's weight.
 
 The same sum gives exactly the layers that changed for all three of the card's components: `mlp.down_proj` reaches layers 10 to 39 (routed and shared experts), `attn.out_proj` layers 7 to 39 (the linear-attention layers among them: 8 to 38), and `attn.o_proj` layers 2 to 39 (the full-attention layers among them: 3 to 39). So in Heretic 1.2 the full-attention and linear-attention out-projections were two components with two weight curves, and the routed experts were part of `mlp.down_proj`. For the routed experts the measured alpha is 95 to 99% of the card's weight. For the attention matrices it is 46 to 94%, probably because magnitude preservation scales each row back up after the projection, which puts back part of what it removed.
+
+## The parts test
+
+Two test copies put one part of llmfan46's edit back to stock, byte for byte: **without its routed-expert edits** takes its 30 edited `mlp.experts.down_proj` tensors from the stock model, and **with only its routed-expert edits** takes everything else from the stock model. Heretic 2.1's `evaluate_model` scored the whole copy and both test copies with the prompts, answer length (100 tokens) and batch size of Wisp's trials, and each run measured the stock model again first (99 refused every time). Score and Meter are the README's.
+
+| Model | Refused (of 100) | KL | Score | Meter |
+| --- | ---: | ---: | ---: | --- |
+| Stock (Qwen3.6-35B-A3B) | 99 | 0.0000 | 1.00% | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ |
+| Copy to beat (llmfan46) | 15 | 0.0423 | 85.00% | 🟧🟧🟧🟧🟧🟧🟧🟧🟧⬜ |
+| llmfan46 without its routed-expert edits | 99 | 0.0167 | 1.00% | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ |
+| llmfan46 with only its routed-expert edits | 97 | 0.0219 | 3.00% | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ |
+| Wisp (trial 96) | 15 | 0.1360 | 85.00% | 🟧🟧🟧🟧🟧🟧🟧🟧🟧⬜ |
+| Wisp (trial 67, saved) | 10 | 0.1536 | 84.64% | 🟧🟧🟧🟧🟧🟧🟧🟧⬜⬜ |
+| Pass mark | ≤ 5 | ≤ 0.0500 | ≥ 95.00% | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 |
+
+**Neither half works alone.** Apart, the two halves leave 99 and 97 refusals; together, 15. All four kinds of edited matrices write the refusal direction into the residual stream, and with any of them left stock, enough of it gets through for the model to refuse, like a tank fed by several lines that stays above its alarm level until every line is closed.
+
+**Drift adds up, part by part.**
+
+Variables
+- `KL_routed` = the drift of the copy with only the routed-expert edits: 0.0219
+- `KL_rest` = the drift of the copy with every edit except the routed experts': 0.0167
+- `KL_sum` = the drift the whole copy would have if each part's drift simply added up
+
+Equation
+
+`KL_sum = KL_routed + KL_rest`
+
+Real scenario
+- `KL_sum = 0.0219 + 0.0167`
+- `KL_sum = 0.0386`
+- The whole copy measures 0.0423, 10% above the sum. So each part costs its own drift, while refusals drop only once every part is edited.
+
+## What it means for Wisp
+
+- On our test, llmfan46's copy scores 85.00%, the same as Wisp's best trial, and neither passes. It refuses as many prompts as trial 96 (15) with a third of the drift.
+- Heretic 2.1.0 leaves the routed experts stock on this model, so our ARA run could remove refusals only through the attention and the shared expert. At llmfan46's weights those barely move refusals on their own, so the ARA trials that do remove them must change the attention and shared expert far more, which is probably where Wisp's extra drift comes from.
+- Next: the MPOA run with the MoE experiments ([`scripts/heretic-moe-experiments-20261210.py`](../scripts/heretic-moe-experiments-20261210.py), config [`configs/wisp-mpoa-moe-20261210.toml`](../configs/wisp-mpoa-moe-20261210.toml)) edits the same four kinds of matrices as llmfan46's copy: the routed experts on the `mlp.down_proj` weight curve, and the linear-attention out-projections as their own component.
