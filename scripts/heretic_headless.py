@@ -1,4 +1,4 @@
-"""Run Heretic headless (from a script, or over SSH with output to a log), with five fixes.
+"""Run Heretic headless (from a script, or over SSH with output to a log), with six fixes.
 
 1. No console needed. Heretic 2.1.0 builds its questionary menus even when config.toml presets the
    answer, and prompt_toolkit then raises NoConsoleScreenBufferError on Windows when stdout is not a
@@ -36,6 +36,15 @@
    finished run could not be reopened headless to save a chosen trial: trial_index came back unset
    and the trial menu asked again. The wrapper puts back each answer that config.toml sets; the
    settings that shape the optimization itself still come from the checkpoint.
+
+6. ARA can record the shared expert of Qwen3.5 and 3.6 MoE layers. Before its first trial, ARA
+   records what goes into and comes out of every module it may change, at the last position of
+   each prompt, from tensors shaped (prompt, position, feature). Qwen3.5 and 3.6 MoE layers hand
+   their shared expert the tokens flattened to (token, feature), so ARA stopped with "IndexError:
+   too many indices for tensor of dimension 2" (Qwen3.6-35B-A3B, GEEKOM, 2026-12-09). While Heretic
+   records (and only then), the wrapper hands such a shared expert its tokens as (prompt, position,
+   feature) and flattens what comes out again. The expert works token by token, so its results
+   do not change.
 
 Importing this file changes nothing: install() applies the fixes, and running the file as a script
 does that and then starts Heretic.
@@ -132,8 +141,65 @@ def _keep_answers_on_resume():
     Settings.model_validate_init_only = classmethod(model_validate_init_only)
 
 
+def _unflatten_tokens(block, expert):
+    """Hooks that hand `expert` its tokens as (prompt, position, feature) when `block` got them that
+    way and flattened them to (token, feature) for the expert, and flatten the expert's output again."""
+    state = {}
+
+    def remember_shape(module, args):
+        hidden = args[0] if args else None
+        state["leading"] = hidden.shape[:-1] if isinstance(hidden, torch.Tensor) and hidden.dim() == 3 else None
+
+    def unflatten(module, args):
+        leading, tokens = state.get("leading"), (args[0] if args else None)
+        state["unflattened"] = (
+            leading is not None
+            and isinstance(tokens, torch.Tensor)
+            and tokens.dim() == 2
+            and tokens.shape[0] == leading.numel()
+        )
+        if state["unflattened"]:
+            _note_once("recording module I/O: shared experts get (prompt, position, feature) tensors")
+            return (tokens.reshape(*leading, tokens.shape[-1]), *args[1:])
+        return None
+
+    def flatten(module, args, output):
+        if state.pop("unflattened", False):
+            return output.reshape(-1, output.shape[-1])
+        return None
+
+    return [
+        block.register_forward_pre_hook(remember_shape),
+        expert.register_forward_pre_hook(unflatten),
+        expert.register_forward_hook(flatten),
+    ]
+
+
+def _shared_experts_get_prompts():
+    """Fix 6: while Heretic records module I/O, shared experts get (prompt, position, feature) tensors."""
+    from heretic.model import Model
+
+    original = Model.get_module_io
+
+    def get_module_io(self, prompts):
+        handles = []
+        for layer in self.get_layers():
+            block = getattr(layer, "mlp", None)
+            for name in ("shared_expert", "shared_experts"):  # the two names Heretic looks for
+                expert = getattr(block, name, None)
+                if isinstance(expert, torch.nn.Module):
+                    handles += _unflatten_tokens(block, expert)
+        try:
+            return original(self, prompts)
+        finally:
+            for handle in handles:
+                handle.remove()
+
+    Model.get_module_io = get_module_io
+
+
 def install():
-    """Apply the five fixes. Safe to call more than once."""
+    """Apply the six fixes. Safe to call more than once."""
     global _INSTALLED
     if _INSTALLED:
         return
@@ -144,6 +210,7 @@ def install():
         importlib.import_module(module).safe_open = _safe_open_pread
     _keep_grouped_mm_while_generating()
     _keep_answers_on_resume()
+    _shared_experts_get_prompts()
     if torch.version.hip is not None:
         torch.backends.cudnn.enabled = False
         _note_once("MIOpen off; convolutions use PyTorch's own kernels")
