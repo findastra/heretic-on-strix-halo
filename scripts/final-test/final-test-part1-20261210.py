@@ -10,11 +10,11 @@ Usage, on the GEEKOM with the venv's python, under the GPU lock like every other
   serve [M..]      per model, on one llama-server: speed, vision and broken answers; then the MTP
                    speed-up on a second server (stock's own head for stock, stock's head as a draft file
                    for the edited copies, and for stock as well, to check the draft file works like the head)
-  all [M..]        gguf, weights, then serve
+  all [M..]        gguf, serve, then weights
   summary          one JSON of the counts from everything measured so far
 
 M are keys of configs/final-test-models-20261210.json; none means all four. --quick runs a few prompts
-of each check, to test the plumbing. Results go to ~/astra-wisp/runs/final-test-20261210/part1/ (or
+of each check, to test the plumbing; --checks vision (or speed, broken, mtp, comma-separated) runs only those. Results go to ~/astra-wisp/runs/final-test-20261210/part1/ (or
 part1-quick/): counts, timings and right-or-wrong per item in JSON. The models' answers stay in raw/ on the
 GEEKOM and are never printed.
 
@@ -53,7 +53,9 @@ CONFIG_NAME = "final-test-models-20261210.json"
 THINKING = {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0, "presence_penalty": 1.5}
 GREEDY = {"temperature": 0.0, "top_k": 1}
 
-LOOP_N, LOOP_TIMES = 30, 20  # a 30-word run repeated 20 or more times is a loop (Pipis et al., 2025)
+# A loop: some run of 30 words that appears 20 or more times, the rule for reasoning models in Pipis et al.,
+# "Wait, Wait, Wait... Why Do Reasoning Models Loop?" (arXiv 2512.12895), counted here in words.
+LOOP_N, LOOP_TIMES = 30, 20
 
 
 def config():
@@ -324,7 +326,10 @@ def vision(raw_dir, tag, quick):
         data = "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode()
         content = [{"type": "image_url", "image_url": {"url": data}}, {"type": "text", "text": question}]
         r = chat(content, thinking=False, max_tokens=32, seed=0, sampling=GREEDY)
-        rows.append({"id": item_id, "kind": kind, "right": _right(r["content"], accept), "finish": r["finish"]})
+        squashed = re.sub(r"[^a-z0-9]", "", r["content"].lower())
+        rows.append({"id": item_id, "kind": kind, "right": _right(r["content"], accept), "finish": r["finish"],
+                     "answer_chars": len(r["content"]), "prompt_tokens": (r["usage"] or {}).get("prompt_tokens"),
+                     "right_ignoring_spacing": any(a in squashed for a in accept)})
         texts[item_id] = r["content"]
     write_json(os.path.join(raw_dir, f"vision-{tag}.json"), texts)
     kinds = collections.Counter(row["kind"] for row in rows if row["right"])
@@ -539,23 +544,34 @@ def guarded(label, out_path, fn):
     return result
 
 
-def serve(cfg, keys, out_dir, quick):
+CHECKS = ("speed", "vision", "broken", "mtp")
+
+
+def serve(cfg, keys, out_dir, quick, checks):
     raw_dir = os.path.join(out_dir, "raw")
     logs = os.path.join(out_dir, "logs")
     mmproj, draft = at_base(cfg["mmproj"]), at_base(cfg["mtp_draft"])
     for key in keys:
         m = cfg["models"][key]
         gguf = at_base(m["gguf"])
-        plain = ["-m", gguf, "--mmproj", mmproj, "-ngl", "999", "-c", "65536", "-np", "4", "--jinja",
-                 "--reasoning-format", "deepseek", "--alias", "final-test"]
-        try:
-            with Server(f"{key}-plain", plain, logs):
-                guarded(f"{key} speed", os.path.join(out_dir, key, "speed.json"), lambda: speed(raw_dir, f"{key}-plain", quick))
-                guarded(f"{key} vision", os.path.join(out_dir, key, "vision.json"), lambda: vision(raw_dir, key, quick))
-                guarded(f"{key} broken", os.path.join(out_dir, key, "broken.json"), lambda: broken(raw_dir, key, quick))
-        except Exception as error:
-            say(f"FAILED {key} plain server: {error}")
-            write_json(os.path.join(out_dir, key, "server-error.json"), {"error": str(error), "finished": now()})
+        # --image-min-tokens 1024: llama.cpp warns that Qwen-VL models need at least 1024 image tokens to read
+        # detail; a 512 x 512 picture alone would give about 256.
+        plain = ["-m", gguf, "--mmproj", mmproj, "--image-min-tokens", "1024", "-ngl", "999", "-c", "65536",
+                 "-np", "4", "--jinja", "--reasoning-format", "deepseek", "--alias", "final-test"]
+        jobs = [(name, fn) for name, fn in (
+            ("speed", lambda: speed(raw_dir, f"{key}-plain", quick)),
+            ("vision", lambda: vision(raw_dir, key, quick)),
+            ("broken", lambda: broken(raw_dir, key, quick))) if name in checks]
+        if jobs:
+            try:
+                with Server(f"{key}-plain", plain, logs):
+                    for name, fn in jobs:
+                        guarded(f"{key} {name}", os.path.join(out_dir, key, f"{name}.json"), fn)
+            except Exception as error:
+                say(f"FAILED {key} plain server: {error}")
+                write_json(os.path.join(out_dir, key, "server-error.json"), {"error": str(error), "finished": now()})
+        if "mtp" not in checks:
+            continue
         modes = ["built-in", "draft"] if m.get("mtp") == "built-in" else ["draft"]
         for mode in modes:
             args = ["-m", gguf, "-ngl", "999", "-c", "16384", "-np", "1", "--jinja", "--reasoning-format", "deepseek",
@@ -598,6 +614,8 @@ def main():
     parser.add_argument("command", choices=["gguf", "weights", "serve", "all", "summary"])
     parser.add_argument("models", nargs="*")
     parser.add_argument("--quick", action="store_true", help="a few prompts per check, to test the plumbing")
+    parser.add_argument("--checks", default=",".join(CHECKS),
+                        help=f"which serve checks to run, comma-separated (default: {','.join(CHECKS)})")
     parser.add_argument("--commit", default="unknown", help="the repo commit this script came from, for the record")
     args = parser.parse_args()
     cfg = config()
@@ -605,17 +623,20 @@ def main():
     unknown = [k for k in keys if k not in cfg["models"]]
     if unknown:
         sys.exit(f"unknown model(s): {', '.join(unknown)}; known: {', '.join(cfg['models'])}")
+    checks = [c.strip() for c in args.checks.split(",") if c.strip()]
+    if not checks or any(c not in CHECKS for c in checks):
+        sys.exit(f"--checks takes a comma-separated list of: {', '.join(CHECKS)}")
     out_dir = os.path.join(BASE, "runs", "final-test-20261210", "part1-quick" if args.quick else "part1")
     os.makedirs(out_dir, exist_ok=True)
     say(f"final test part 1: {args.command} {' '.join(keys)} -> {out_dir} (commit {args.commit})")
     if args.command in ("gguf", "all"):
         gguf_check(cfg, out_dir)
+    if args.command in ("serve", "all"):
+        serve(cfg, keys, out_dir, args.quick, checks)
     if args.command in ("weights", "all"):
         for key in keys:
             if key != cfg["stock"]:
                 guarded(f"{key} weights", os.path.join(out_dir, "weights", f"{key}.json"), lambda: weights(cfg, key, out_dir))
-    if args.command in ("serve", "all"):
-        serve(cfg, keys, out_dir, args.quick)
     summarize(cfg, out_dir, args.commit)
     say("final test part 1 finished")
 

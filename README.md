@@ -83,7 +83,7 @@ Refusals and KL alone don't show whether a copy still thinks, sees and answers w
 flock -n -E 75 ~/astra-wisp/gpu-20261210.lock ~/astra-wisp/venv/bin/python scripts/final-test/final-test-part1-20261210.py all
 ```
 
-`all` runs `gguf`, `weights` and `serve` in that order; each also runs on its own, for one or more models (`serve stock wisp-moe-74`). `--quick` runs a few prompts of each check to test the plumbing. Results go to `~/astra-wisp/runs/final-test-20261210/part1/`, with one summary JSON of counts. The models' answers stay in `raw/` there.
+`all` runs `gguf`, `serve` and `weights` in that order; each also runs on its own, for one or more models (`serve stock wisp-moe-74`), and `--checks vision` (or `speed`, `broken`, `mtp`) runs only those checks. `--quick` runs a few prompts of each check to test the plumbing. The vision server gets `--image-min-tokens 1024`: without it a 512 × 512 picture becomes about 256 image tokens, and stock misread both text pictures in the trial run (llama.cpp warns that Qwen's vision part needs at least 1,024). Results go to `~/astra-wisp/runs/final-test-20261210/part1/`, with one summary JSON of counts. The models' answers stay in `raw/` there.
 
 **Abliterlitics**, the forensic suite in Astra's screenshots, is built for NVIDIA cards only (Docker, CUDA, vLLM), so its four stages are rebuilt here instead: the weight check, Heretic's KL, the lm-eval benchmarks and HarmBench.
 
