@@ -13,6 +13,8 @@ around "flat", the best of those: attn.o_proj flat too, crossed with the longest
   flat-reach            "flat", with every component reaching as far as Heretic allows (min_weight_distance = 23.4,
                         0.6 x the last layer's index): the routed and shared experts from layer 5, not 10
   flat-all-reach        both
+Any variant with a global direction also takes "@" and a layer for the direction, for a sweep: flat@23.5 is "flat"
+with direction_index 23.5 (Heretic's range on this model: 15.6 to 35.1).
 
 The running Heretic process runs waiting trials next, in the order added, with its own refusal directions, on its own
 test. It uses Heretic's own lock on the journal file, so the two processes never write at the same time. A variant whose
@@ -38,7 +40,9 @@ VARIANTS = ("card", "card-per-layer", "flat", "flat-per-layer", "flat-all", "fla
 
 
 def settings(variant):
-    params = {"direction_scope": "per layer" if variant.endswith("per-layer") else "global", "direction_index": 19.93}
+    variant, _, layer = variant.partition("@")
+    params = {"direction_scope": "per layer" if variant.endswith("per-layer") else "global",
+              "direction_index": float(layer) if layer else 19.93}
     for component, (top, position, bottom, distance) in CARD.items():
         if variant.startswith("flat-all") or (variant.startswith("flat") and component in FLAT):
             bottom = top
@@ -53,7 +57,16 @@ def settings(variant):
 
 def main():
     variants = sys.argv[2:]
-    if len(sys.argv) < 3 or any(v not in VARIANTS for v in variants):
+    def valid(v):
+        name, at, layer = v.partition("@")
+        if name not in VARIANTS or (at and name.endswith("per-layer")):
+            return False
+        try:
+            return not at or 15.6 <= float(layer) <= 35.1
+        except ValueError:
+            return False
+
+    if len(sys.argv) < 3 or not all(valid(v) for v in variants):
         sys.exit(__doc__)
     path = sys.argv[1]
     optuna.logging.set_verbosity(optuna.logging.WARNING)
