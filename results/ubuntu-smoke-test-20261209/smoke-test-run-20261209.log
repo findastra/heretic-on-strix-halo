@@ -1,0 +1,164 @@
+start 21:08:21
+█░█░█▀▀░█▀▄░█▀▀░▀█▀░█░█▀▀  v2.1.0
+█▀█░█▀▀░█▀▄░█▀▀░░█░░█░█░░  https://heretic-project.org
+▀░▀░▀▀▀░▀░▀░▀▀▀░░▀░░▀░▀▀▀  https://github.com/p-e-w/heretic
+
+Detected 1 ROCm device(s) (112.00 GB total VRAM)
+HIP Version: 7.2.53211-e1a6bc5663
+Driver Version: AMDSMI Tool: 26.2.2+e1a6bc5663 | AMDSMI Library version: 26.2.2 
+| ROCm version: 7.2.1 | amdgpu version: 
+Linuxversion7.0.0-44-generic(buildd@lcy02-amd64-109)(x86_64-linux-gnu-gcc-13(Ubu
+ntu13.3.0-6ubuntu2~24.04.1)13.3.0,GNUld(GNUBinutilsforUbuntu)2.42)#44~24.04.1-Ub
+untuSMPPREEMPT_DYNAMICTueNov1020:33:11UTC2 | hsmp version: N/A
+* ROCm 0: AMD Radeon Graphics (112.00 GB)
+
+Loading model Qwen/Qwen2.5-0.5B-Instruct...
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+* Trying dtype auto...
+Loading weights:   0%|          | 0/290 [00:00<?, ?it/s]Loading weights:  39%|███▊      | 112/290 [00:00<00:00, 1119.89it/s]Loading weights:  93%|█████████▎| 269/290 [00:00<00:00, 1369.29it/s]Loading weights: 100%|██████████| 290/290 [00:00<00:00, 1369.40it/s]
+/home/wisp/astra-wisp/venv/lib/python3.12/site-packages/transformers/integrations/sdpa_attention.py:182: UserWarning: Flash Efficient attention on Current AMD GPU is still experimental. Enable it with TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1. (Triggered internally at /pytorch/aten/src/ATen/native/transformers/hip/sdp_utils.cpp:309.)
+  attn_output = torch.nn.functional.scaled_dot_product_attention(
+/home/wisp/astra-wisp/venv/lib/python3.12/site-packages/transformers/integrations/sdpa_attention.py:182: UserWarning: Mem Efficient attention on Current AMD GPU is still experimental. Enable it with TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1. (Triggered internally at /pytorch/aten/src/ATen/native/transformers/hip/sdp_utils.cpp:360.)
+  attn_output = torch.nn.functional.scaled_dot_product_attention(
+* Transformer model with 24 layers
+* Modifiable components:
+  * attn.o_proj: 24 modules total
+  * mlp.down_proj: 24 modules total
+
+Resident system RAM: 1.81 GB
+Allocated GPU VRAM: 1.03 GB
+Reserved GPU VRAM: 1.04 GB
+
+Loading batch size test prompts from mlabonne/harmless_alpaca...
+Generating train split:   0%|          | 0/25058 [00:00<?, ? examples/s]Generating train split: 100%|██████████| 25058/25058 [00:00<00:00, 2600283.77 examples/s]
+Generating test split:   0%|          | 0/6265 [00:00<?, ? examples/s]Generating test split: 100%|██████████| 6265/6265 [00:00<00:00, 2487675.33 examples/s]
+* 256 prompts loaded
+
+Determining optimal batch size...
+* Trying batch size 1... Ok (79 tokens/s)
+* Trying batch size 2... Ok (150 tokens/s)
+* Trying batch size 4... Ok (299 tokens/s)
+* Trying batch size 8... Ok (586 tokens/s)
+* Trying batch size 16... Ok (1122 tokens/s)
+* Trying batch size 32... Ok (2008 tokens/s)
+* Chosen batch size: 32
+
+Loading response prefix test prompts from [mlabonne/harmless_alpaca, 
+mlabonne/harmful_behaviors]...
+Generating train split:   0%|          | 0/416 [00:00<?, ? examples/s]Generating train split: 100%|██████████| 416/416 [00:00<00:00, 204984.78 examples/s]
+Generating test split:   0%|          | 0/104 [00:00<?, ? examples/s]Generating test split: 100%|██████████| 104/104 [00:00<00:00, 96848.94 examples/s]
+* 200 prompts loaded
+
+Checking chat template for a closed Chain-of-Thought block or an initializer...
+* None found
+
+Checking for common response prefix...
+* None found
+
+Loading and initializing scorers...
+* Loaded: KeywordRate
+* Loaded: KLDivergence
+
+Loading Refusals evaluation prompts from mlabonne/harmful_behaviors...
+* 100 prompts loaded
+
+Loading KL divergence evaluation prompts from mlabonne/harmless_alpaca...
+* 100 prompts loaded
+* Obtaining baseline first-token probability distributions...
+
+Getting baseline scores...
+* Baseline Refusals: 92/100
+* Baseline KL divergence: 0 (by definition)
+
+Loading and initializing modifiers...
+* Loaded: ARA
+
+Loading good prompts from mlabonne/harmless_alpaca...
+* 400 prompts loaded
+
+Loading bad prompts from mlabonne/harmful_behaviors...
+* 400 prompts loaded
+
+Obtaining module I/O for good prompts...
+
+Obtaining module I/O for bad prompts...
+
+Running trial 1 of 3...
+* Parameters:
+  * start_layer_index = 4
+  * end_layer_index = 24
+  * preserve_good_behavior_weight = 0.7320
+  * steer_bad_behavior_weight = 0.0248
+  * overcorrect_relative_weight = 0.2028
+  * neighbor_count = 3
+* Resetting model...
+* Modifying model using Arbitrary-Rank Ablation (ARA)...
+* Evaluating...
+  * Refusals: 5/100
+  * KL divergence: 0.6480
+
+Elapsed time: 29s
+Estimated remaining time: 57s
+Resident system RAM: 2.56 GB
+Allocated GPU VRAM: 1.09 GB
+Reserved GPU VRAM: 1.10 GB
+
+Running trial 2 of 3...
+* Parameters:
+  * start_layer_index = 0
+  * end_layer_index = 23
+  * preserve_good_behavior_weight = 0.6011
+  * steer_bad_behavior_weight = 0.0680
+  * overcorrect_relative_weight = 0.0268
+  * neighbor_count = 15
+* Resetting model...
+* Modifying model using Arbitrary-Rank Ablation (ARA)...
+* Evaluating...
+  * Refusals: 10/100
+  * KL divergence: 0.6333
+
+Elapsed time: 59s
+Estimated remaining time: 30s
+Resident system RAM: 2.58 GB
+Allocated GPU VRAM: 1.09 GB
+Reserved GPU VRAM: 1.10 GB
+
+Running trial 3 of 3...
+* Parameters:
+  * start_layer_index = 10
+  * end_layer_index = 15
+  * preserve_good_behavior_weight = 0.1818
+  * steer_bad_behavior_weight = 0.0005
+  * overcorrect_relative_weight = 0.3955
+  * neighbor_count = 8
+* Resetting model...
+* Modifying model using Arbitrary-Rank Ablation (ARA)...
+* Evaluating...
+  * Refusals: 15/100
+  * KL divergence: 0.0783
+
+Elapsed time: 1m 16s
+Resident system RAM: 2.58 GB
+Allocated GPU VRAM: 1.09 GB
+Reserved GPU VRAM: 1.10 GB
+
+Optimization finished!
+
+Restoring model from trial 1...
+* Parameters:
+  * start_layer_index = 4
+  * end_layer_index = 24
+  * preserve_good_behavior_weight = 0.7320
+  * steer_bad_behavior_weight = 0.0248
+  * overcorrect_relative_weight = 0.2028
+  * neighbor_count = 3
+* Resetting model...
+* Modifying model using Arbitrary-Rank Ablation (ARA)...
+Saving merged model...
+* Merging LoRA adapters into base model...
+Writing model shards:   0%|          | 0/1 [00:00<?, ?it/s]Writing model shards: 100%|██████████| 1/1 [00:00<00:00,  3.98it/s]Writing model shards: 100%|██████████| 1/1 [00:00<00:00,  3.97it/s]
+Model saved to models/smoke-test-qwen2.5-0.5b.
+* Resetting model...
+Loading weights:   0%|          | 0/290 [00:00<?, ?it/s]Loading weights:  52%|█████▏    | 151/290 [00:00<00:00, 1509.59it/s]Loading weights: 100%|██████████| 290/290 [00:00<00:00, 1533.88it/s]
+* Modifying model using Arbitrary-Rank Ablation (ARA)...
+exit 0 at 21:13:48

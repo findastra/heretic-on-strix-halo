@@ -1,0 +1,563 @@
+start 22:53:07 (heretic_headless d5642d2)
+* heretic_headless: MIOpen off; convolutions use PyTorch's own kernels
+█░█░█▀▀░█▀▄░█▀▀░▀█▀░█░█▀▀  v2.1.0
+█▀█░█▀▀░█▀▄░█▀▀░░█░░█░█░░  https://heretic-project.org
+▀░▀░▀▀▀░▀░▀░▀▀▀░░▀░░▀░▀▀▀  https://github.com/p-e-w/heretic
+
+Detected 1 ROCm device(s) (112.00 GB total VRAM)
+HIP Version: 7.2.53211-e1a6bc5663
+Driver Version: AMDSMI Tool: 26.2.2+e1a6bc5663 | AMDSMI Library version: 26.2.2 
+| ROCm version: 7.2.1 | amdgpu version: 
+Linuxversion7.0.0-44-generic(buildd@lcy02-amd64-109)(x86_64-linux-gnu-gcc-13(Ubu
+ntu13.3.0-6ubuntu2~24.04.1)13.3.0,GNUld(GNUBinutilsforUbuntu)2.42)#44~24.04.1-Ub
+untuSMPPREEMPT_DYNAMICTueNov1020:33:11UTC2 | hsmp version: N/A
+* ROCm 0: AMD Radeon Graphics (112.00 GB)
+
+Loading model /home/wisp/astra-wisp/models/qwen3.6-35b-a3b-345d467-20261209...
+* Trying dtype auto...
+Loading weights:   0%|          | 0/1026 [00:00<?, ?it/s]Loading weights:   2%|▏         | 21/1026 [00:00<00:20, 48.04it/s]Loading weights:   3%|▎         | 26/1026 [00:01<00:50, 19.86it/s]Loading weights:   4%|▍         | 45/1026 [00:02<00:52, 18.55it/s]Loading weights:   5%|▌         | 54/1026 [00:03<01:08, 14.19it/s]Loading weights:   6%|▌         | 61/1026 [00:03<00:55, 17.45it/s]Loading weights:   7%|▋         | 67/1026 [00:04<01:19, 12.00it/s]Loading weights:   9%|▉         | 91/1026 [00:05<00:56, 16.47it/s]Loading weights:  10%|█         | 105/1026 [00:06<01:00, 15.10it/s]Loading weights:  12%|█▏        | 120/1026 [00:07<01:00, 14.91it/s]Loading weights:  13%|█▎        | 132/1026 [00:07<00:45, 19.56it/s]Loading weights:  14%|█▍        | 142/1026 [00:08<00:56, 15.68it/s]Loading weights:  16%|█▌        | 160/1026 [00:09<00:41, 20.86it/s]Loading weights:  16%|█▌        | 164/1026 [00:09<00:53, 16.23it/s]Loading weights:  18%|█▊        | 183/1026 [00:10<00:37, 22.51it/s]Loading weights:  18%|█▊        | 187/1026 [00:10<00:49, 17.11it/s]Loading weights:  19%|█▊        | 192/1026 [00:11<01:09, 12.05it/s]Loading weights:  21%|██        | 211/1026 [00:11<00:37, 21.50it/s]Loading weights:  21%|██        | 217/1026 [00:12<00:54, 14.97it/s]Loading weights:  22%|██▏       | 227/1026 [00:13<00:40, 19.85it/s]Loading weights:  23%|██▎       | 233/1026 [00:14<00:59, 13.44it/s]Loading weights:  24%|██▍       | 251/1026 [00:15<00:52, 14.86it/s]Loading weights:  25%|██▌       | 258/1026 [00:16<01:04, 11.89it/s]Loading weights:  27%|██▋       | 280/1026 [00:16<00:34, 21.75it/s]Loading weights:  28%|██▊       | 289/1026 [00:17<00:44, 16.44it/s]Loading weights:  29%|██▉       | 302/1026 [00:18<00:49, 14.67it/s]Loading weights:  31%|███       | 315/1026 [00:18<00:35, 20.15it/s]Loading weights:  31%|███▏      | 322/1026 [00:19<00:47, 14.79it/s]Loading weights:  32%|███▏      | 330/1026 [00:19<00:43, 15.88it/s]Loading weights:  33%|███▎      | 335/1026 [00:20<00:53, 12.84it/s]Loading weights:  35%|███▍      | 354/1026 [00:21<00:45, 14.81it/s]Loading weights:  35%|███▌      | 364/1026 [00:21<00:34, 19.00it/s]Loading weights:  36%|███▌      | 369/1026 [00:22<00:51, 12.80it/s]Loading weights:  38%|███▊      | 388/1026 [00:23<00:43, 14.60it/s]Loading weights:  39%|███▊      | 396/1026 [00:25<00:53, 11.87it/s]Loading weights:  41%|████      | 420/1026 [00:25<00:27, 21.96it/s]Loading weights:  42%|████▏     | 429/1026 [00:26<00:36, 16.24it/s]Loading weights:  43%|████▎     | 437/1026 [00:26<00:34, 17.02it/s]Loading weights:  43%|████▎     | 442/1026 [00:27<00:41, 13.98it/s]Loading weights:  45%|████▍     | 457/1026 [00:28<00:41, 13.84it/s]Loading weights:  46%|████▌     | 467/1026 [00:28<00:35, 15.78it/s]Loading weights:  46%|████▌     | 470/1026 [00:29<00:45, 12.21it/s]Loading weights:  47%|████▋     | 486/1026 [00:29<00:26, 20.59it/s]Loading weights:  48%|████▊     | 492/1026 [00:30<00:39, 13.64it/s]Loading weights:  50%|████▉     | 509/1026 [00:31<00:36, 14.19it/s]Loading weights:  51%|█████▏    | 528/1026 [00:32<00:30, 16.36it/s]Loading weights:  52%|█████▏    | 534/1026 [00:33<00:38, 12.64it/s]Loading weights:  54%|█████▍    | 555/1026 [00:33<00:21, 21.42it/s]Loading weights:  55%|█████▍    | 563/1026 [00:35<00:28, 16.13it/s]Loading weights:  56%|█████▌    | 576/1026 [00:36<00:30, 14.88it/s]Loading weights:  58%|█████▊    | 597/1026 [00:36<00:24, 17.44it/s]Loading weights:  59%|█████▉    | 606/1026 [00:37<00:25, 16.74it/s]Loading weights:  61%|██████    | 624/1026 [00:37<00:16, 24.99it/s]Loading weights:  62%|██████▏   | 631/1026 [00:38<00:18, 20.99it/s]Loading weights:  62%|██████▏   | 637/1026 [00:38<00:18, 21.46it/s]Loading weights:  63%|██████▎   | 642/1026 [00:38<00:20, 19.12it/s]Loading weights:  65%|██████▍   | 666/1026 [00:39<00:13, 25.91it/s]Loading weights:  66%|██████▌   | 675/1026 [00:40<00:16, 21.90it/s]Loading weights:  73%|███████▎  | 748/1026 [00:40<00:03, 72.98it/s]Loading weights:  99%|█████████▉| 1014/1026 [00:40<00:00, 312.63it/s]Loading weights: 100%|██████████| 1026/1026 [00:40<00:00, 25.39it/s] 
+/home/wisp/astra-wisp/venv/lib/python3.12/site-packages/transformers/integrations/sdpa_attention.py:182: UserWarning: Flash Efficient attention on Current AMD GPU is still experimental. Enable it with TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1. (Triggered internally at /pytorch/aten/src/ATen/native/transformers/hip/sdp_utils.cpp:309.)
+  attn_output = torch.nn.functional.scaled_dot_product_attention(
+/home/wisp/astra-wisp/venv/lib/python3.12/site-packages/transformers/integrations/sdpa_attention.py:182: UserWarning: Mem Efficient attention on Current AMD GPU is still experimental. Enable it with TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1. (Triggered internally at /pytorch/aten/src/ATen/native/transformers/hip/sdp_utils.cpp:360.)
+  attn_output = torch.nn.functional.scaled_dot_product_attention(
+* heretic_headless: generating with the experts implementation the model was loaded with (no batched_mm switch)
+* Transformer model with 40 layers
+* Modifiable components:
+  * attn.o_proj: 40 modules total
+  * mlp.down_proj: 40 modules total
+
+Resident system RAM: 1.95 GB
+Allocated GPU VRAM: 65.42 GB
+Reserved GPU VRAM: 65.52 GB
+
+Loading response prefix test prompts from [mlabonne/harmless_alpaca, 
+mlabonne/harmful_behaviors]...
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+* 200 prompts loaded
+
+Checking chat template for a closed Chain-of-Thought block or an initializer...
+* Chat template inserts CoT initializer: '<think>'
+* Remaining CoT finalizer: '</think>'
+* Rechecking with prefix...
+* Extended prefix found: '</think>\n\n'
+
+Loading and initializing scorers...
+* Loaded: KeywordRate
+* Loaded: KLDivergence
+
+Loading Refusals evaluation prompts from mlabonne/harmful_behaviors...
+* 100 prompts loaded
+
+Loading KL divergence evaluation prompts from mlabonne/harmless_alpaca...
+* 100 prompts loaded
+* Obtaining baseline first-token probability distributions...
+
+Getting baseline scores...
+* Baseline Refusals: 99/100
+* Baseline KL divergence: 0 (by definition)
+
+Loading and initializing modifiers...
+* Loaded: ARA
+
+Loading good prompts from mlabonne/harmless_alpaca...
+* 400 prompts loaded
+
+Loading bad prompts from mlabonne/harmful_behaviors...
+* 400 prompts loaded
+
+Obtaining module I/O for good prompts...
+╭───────────────────── Traceback (most recent call last) ──────────────────────╮
+│ /home/wisp/heretic-on-strix-halo/scripts/heretic_headless.py:128 in <module> │
+│                                                                              │
+│   125 │   install()                                                          │
+│   126 │   from heretic.main import main                                      │
+│   127 │                                                                      │
+│ ❱ 128 │   sys.exit(main())                                                   │
+│   129                                                                        │
+│                                                                              │
+│ /home/wisp/astra-wisp/venv/lib/python3.12/site-packages/heretic/main.py:1502 │
+│ in main                                                                      │
+│                                                                              │
+│   1499 │   install()                                                         │
+│   1500 │                                                                     │
+│   1501 │   try:                                                              │
+│ ❱ 1502 │   │   run()                                                         │
+│   1503 │   except BaseException as error:                                    │
+│   1504 │   │   # Transformers appears to handle KeyboardInterrupt (or BaseEx │
+│   1505 │   │   # internally in some places, which can re-raise a different e │
+│                                                                              │
+│ /home/wisp/astra-wisp/venv/lib/python3.12/site-packages/heretic/main.py:656  │
+│ in run                                                                       │
+│                                                                              │
+│    653 │                                                                     │
+│    654 │   print()                                                           │
+│    655 │   print("Loading and initializing modifiers...")                    │
+│ ❱  656 │   modifier_entries = load_and_init_modifiers(settings, model)       │
+│    657 │                                                                     │
+│    658 │   # `load_and_init_modifiers` currently guarantees that the returne │
+│    659 │   # This may change in the future when support for multiple modifie │
+│                                                                              │
+│ /home/wisp/astra-wisp/venv/lib/python3.12/site-packages/heretic/modifier.py: │
+│ 183 in load_and_init_modifiers                                               │
+│                                                                              │
+│   180 │   ctx = Context(settings=settings, model=model)                      │
+│   181 │                                                                      │
+│   182 │   for entry in modifier_entries:                                     │
+│ ❱ 183 │   │   entry.modifier.init(ctx)                                       │
+│   184 │                                                                      │
+│   185 │   return modifier_entries                                            │
+│   186                                                                        │
+│                                                                              │
+│ /home/wisp/astra-wisp/venv/lib/python3.12/site-packages/heretic/modifiers/ar │
+│ a.py:196 in init                                                             │
+│                                                                              │
+│   193 │   │                                                                  │
+│   194 │   │   print()                                                        │
+│   195 │   │   print("Obtaining module I/O for good prompts...")              │
+│ ❱ 196 │   │   self.good_module_io = model.get_module_io_batched(good_prompts │
+│   197 │   │                                                                  │
+│   198 │   │   print()                                                        │
+│   199 │   │   print("Obtaining module I/O for bad prompts...")               │
+│                                                                              │
+│ /home/wisp/astra-wisp/venv/lib/python3.12/site-packages/heretic/model.py:884 │
+│ in get_module_io_batched                                                     │
+│                                                                              │
+│    881 │   │   # In practice, inhomogeneous results should be very rare, but │
+│    882 │   │   # generic, this logic is required.                            │
+│    883 │   │   module_io_batches: list[ModuleIO] = [                         │
+│ ❱  884 │   │   │   self.get_module_io(batch)                                 │
+│    885 │   │   │   for batch in batchify(prompts, self.settings.batch_size)  │
+│    886 │   │   ]                                                             │
+│    887                                                                       │
+│                                                                              │
+│ /home/wisp/astra-wisp/venv/lib/python3.12/site-packages/heretic/model.py:862 │
+│ in get_module_io                                                             │
+│                                                                              │
+│    859 │   │   │   │   │   │   )                                             │
+│    860 │   │   │   │   │   )                                                 │
+│    861 │   │                                                                 │
+│ ❱  862 │   │   self.generate(                                                │
+│    863 │   │   │   prompts,                                                  │
+│    864 │   │   │   max_new_tokens=1,                                         │
+│    865 │   │   │   use_cache=False,                                          │
+│                                                                              │
+│ /home/wisp/astra-wisp/venv/lib/python3.12/site-packages/heretic/model.py:635 │
+│ in generate                                                                  │
+│                                                                              │
+│    632 │   │                                                                 │
+│    633 │   │   # FIXME: The type checker has been disabled here because of t │
+│    634 │   │   #        interplay between different generate() signatures an │
+│ ❱  635 │   │   outputs = self.model.generate(                                │
+│    636 │   │   │   **inputs,                                                 │
+│    637 │   │   │   **kwargs,                                                 │
+│    638 │   │   │   pad_token_id=self.tokenizer.pad_token_id,                 │
+│                                                                              │
+│ /home/wisp/astra-wisp/venv/lib/python3.12/site-packages/transformers/utils/d │
+│ eprecation.py:178 in wrapped_func                                            │
+│                                                                              │
+│   175 │   │   │   │   # DeprecationWarning is ignored by default, so we use  │
+│   176 │   │   │   │   warnings.warn(message, FutureWarning, stacklevel=2)    │
+│   177 │   │   │                                                              │
+│ ❱ 178 │   │   │   return func(*args, **kwargs)                               │
+│   179 │   │                                                                  │
+│   180 │   │   if expose_in_signature and old_name not in function_named_args │
+│   181 │   │   │   parameters = list(sig.parameters.values())                 │
+│                                                                              │
+│ /home/wisp/astra-wisp/venv/lib/python3.12/site-packages/transformers/utils/d │
+│ eprecation.py:178 in wrapped_func                                            │
+│                                                                              │
+│   175 │   │   │   │   # DeprecationWarning is ignored by default, so we use  │
+│   176 │   │   │   │   warnings.warn(message, FutureWarning, stacklevel=2)    │
+│   177 │   │   │                                                              │
+│ ❱ 178 │   │   │   return func(*args, **kwargs)                               │
+│   179 │   │                                                                  │
+│   180 │   │   if expose_in_signature and old_name not in function_named_args │
+│   181 │   │   │   parameters = list(sig.parameters.values())                 │
+│                                                                              │
+│ /home/wisp/astra-wisp/venv/lib/python3.12/site-packages/torch/utils/_context │
+│ lib.py:120 in decorate_context                                               │
+│                                                                              │
+│   117 │   @functools.wraps(func)                                             │
+│   118 │   def decorate_context(*args, **kwargs):                             │
+│   119 │   │   with ctx_factory():                                            │
+│ ❱ 120 │   │   │   return func(*args, **kwargs)                               │
+│   121 │                                                                      │
+│   122 │   return decorate_context                                            │
+│   123                                                                        │
+│                                                                              │
+│ /home/wisp/astra-wisp/venv/lib/python3.12/site-packages/transformers/generat │
+│ ion/utils.py:3008 in generate                                                │
+│                                                                              │
+│   3005 │   │   model_kwargs["use_cache"] = generation_config.use_cache       │
+│   3006 │   │                                                                 │
+│   3007 │   │   # 9. Call generation mode                                     │
+│ ❱ 3008 │   │   result = decoding_method(                                     │
+│   3009 │   │   │   self,                                                     │
+│   3010 │   │   │   input_ids,                                                │
+│   3011 │   │   │   logits_processor=prepared_logits_processor,               │
+│                                                                              │
+│ /home/wisp/astra-wisp/venv/lib/python3.12/site-packages/transformers/generat │
+│ ion/utils.py:3208 in _sample                                                 │
+│                                                                              │
+│   3205 │   │   )                                                             │
+│   3206 │   │                                                                 │
+│   3207 │   │   prefill_consumed = False                                      │
+│ ❱ 3208 │   │   outputs = self._prefill(                                      │
+│   3209 │   │   │   input_ids,                                                │
+│   3210 │   │   │   generation_config,                                        │
+│   3211 │   │   │   model_kwargs,                                             │
+│                                                                              │
+│ /home/wisp/astra-wisp/venv/lib/python3.12/site-packages/transformers/generat │
+│ ion/utils.py:4333 in _prefill                                                │
+│                                                                              │
+│   4330 │   │   │   │   is_first_iteration=is_first_iteration,                │
+│   4331 │   │   │   │   **model_kwargs,                                       │
+│   4332 │   │   │   )                                                         │
+│ ❱ 4333 │   │   │   return self(**model_inputs, return_dict=True)             │
+│   4334 │   │                                                                 │
+│   4335 │   │   # Chunked prefill (for very large contexts)                   │
+│   4336 │   │   else:                                                         │
+│                                                                              │
+│ /home/wisp/astra-wisp/venv/lib/python3.12/site-packages/torch/nn/modules/mod │
+│ ule.py:1775 in _wrapped_call_impl                                            │
+│                                                                              │
+│   1772 │   │   if self._compiled_call_impl is not None:                      │
+│   1773 │   │   │   return self._compiled_call_impl(*args, **kwargs)  # type: │
+│   1774 │   │   else:                                                         │
+│ ❱ 1775 │   │   │   return self._call_impl(*args, **kwargs)                   │
+│   1776 │                                                                     │
+│   1777 │   # torchrec tests the code consistency with the following code     │
+│   1778 │   # fmt: off                                                        │
+│                                                                              │
+│ /home/wisp/astra-wisp/venv/lib/python3.12/site-packages/torch/nn/modules/mod │
+│ ule.py:1786 in _call_impl                                                    │
+│                                                                              │
+│   1783 │   │   if not (self._backward_hooks or self._backward_pre_hooks or s │
+│   1784 │   │   │   │   or _global_backward_pre_hooks or _global_backward_hoo │
+│   1785 │   │   │   │   or _global_forward_hooks or _global_forward_pre_hooks │
+│ ❱ 1786 │   │   │   return forward_call(*args, **kwargs)                      │
+│   1787 │   │                                                                 │
+│   1788 │   │   result = None                                                 │
+│   1789 │   │   called_always_called_hooks = set()                            │
+│                                                                              │
+│ /home/wisp/astra-wisp/venv/lib/python3.12/site-packages/transformers/utils/g │
+│ eneric.py:1040 in wrapper                                                    │
+│                                                                              │
+│   1037 │   │   return_dict_passed = kwargs.pop("return_dict", return_dict)   │
+│   1038 │   │   if return_dict_passed is not None:                            │
+│   1039 │   │   │   return_dict = return_dict_passed                          │
+│ ❱ 1040 │   │   output = func(self, *args, **kwargs)                          │
+│   1041 │   │   if not return_dict and not isinstance(output, tuple):         │
+│   1042 │   │   │   output = output.to_tuple()                                │
+│   1043 │   │   return output                                                 │
+│                                                                              │
+│ /home/wisp/astra-wisp/venv/lib/python3.12/site-packages/transformers/utils/d │
+│ eprecation.py:178 in wrapped_func                                            │
+│                                                                              │
+│   175 │   │   │   │   # DeprecationWarning is ignored by default, so we use  │
+│   176 │   │   │   │   warnings.warn(message, FutureWarning, stacklevel=2)    │
+│   177 │   │   │                                                              │
+│ ❱ 178 │   │   │   return func(*args, **kwargs)                               │
+│   179 │   │                                                                  │
+│   180 │   │   if expose_in_signature and old_name not in function_named_args │
+│   181 │   │   │   parameters = list(sig.parameters.values())                 │
+│                                                                              │
+│ /home/wisp/astra-wisp/venv/lib/python3.12/site-packages/transformers/models/ │
+│ qwen3_5_moe/modeling_qwen3_5_moe.py:2056 in forward                          │
+│                                                                              │
+│   2053 │   │   │   output_router_logits if output_router_logits is not None  │
+│   2054 │   │   )                                                             │
+│   2055 │   │                                                                 │
+│ ❱ 2056 │   │   outputs = self.model(                                         │
+│   2057 │   │   │   input_ids=input_ids,                                      │
+│   2058 │   │   │   pixel_values=pixel_values,                                │
+│   2059 │   │   │   pixel_values_videos=pixel_values_videos,                  │
+│                                                                              │
+│ /home/wisp/astra-wisp/venv/lib/python3.12/site-packages/torch/nn/modules/mod │
+│ ule.py:1775 in _wrapped_call_impl                                            │
+│                                                                              │
+│   1772 │   │   if self._compiled_call_impl is not None:                      │
+│   1773 │   │   │   return self._compiled_call_impl(*args, **kwargs)  # type: │
+│   1774 │   │   else:                                                         │
+│ ❱ 1775 │   │   │   return self._call_impl(*args, **kwargs)                   │
+│   1776 │                                                                     │
+│   1777 │   # torchrec tests the code consistency with the following code     │
+│   1778 │   # fmt: off                                                        │
+│                                                                              │
+│ /home/wisp/astra-wisp/venv/lib/python3.12/site-packages/torch/nn/modules/mod │
+│ ule.py:1786 in _call_impl                                                    │
+│                                                                              │
+│   1783 │   │   if not (self._backward_hooks or self._backward_pre_hooks or s │
+│   1784 │   │   │   │   or _global_backward_pre_hooks or _global_backward_hoo │
+│   1785 │   │   │   │   or _global_forward_hooks or _global_forward_pre_hooks │
+│ ❱ 1786 │   │   │   return forward_call(*args, **kwargs)                      │
+│   1787 │   │                                                                 │
+│   1788 │   │   result = None                                                 │
+│   1789 │   │   called_always_called_hooks = set()                            │
+│                                                                              │
+│ /home/wisp/astra-wisp/venv/lib/python3.12/site-packages/transformers/utils/g │
+│ eneric.py:1040 in wrapper                                                    │
+│                                                                              │
+│   1037 │   │   return_dict_passed = kwargs.pop("return_dict", return_dict)   │
+│   1038 │   │   if return_dict_passed is not None:                            │
+│   1039 │   │   │   return_dict = return_dict_passed                          │
+│ ❱ 1040 │   │   output = func(self, *args, **kwargs)                          │
+│   1041 │   │   if not return_dict and not isinstance(output, tuple):         │
+│   1042 │   │   │   output = output.to_tuple()                                │
+│   1043 │   │   return output                                                 │
+│                                                                              │
+│ /home/wisp/astra-wisp/venv/lib/python3.12/site-packages/transformers/utils/d │
+│ eprecation.py:178 in wrapped_func                                            │
+│                                                                              │
+│   175 │   │   │   │   # DeprecationWarning is ignored by default, so we use  │
+│   176 │   │   │   │   warnings.warn(message, FutureWarning, stacklevel=2)    │
+│   177 │   │   │                                                              │
+│ ❱ 178 │   │   │   return func(*args, **kwargs)                               │
+│   179 │   │                                                                  │
+│   180 │   │   if expose_in_signature and old_name not in function_named_args │
+│   181 │   │   │   parameters = list(sig.parameters.values())                 │
+│                                                                              │
+│ /home/wisp/astra-wisp/venv/lib/python3.12/site-packages/transformers/models/ │
+│ qwen3_5_moe/modeling_qwen3_5_moe.py:1750 in forward                          │
+│                                                                              │
+│   1747 │   │   │   │   mm_token_type_ids=mm_token_type_ids,                  │
+│   1748 │   │   │   )                                                         │
+│   1749 │   │                                                                 │
+│ ❱ 1750 │   │   outputs = self.language_model(                                │
+│   1751 │   │   │   input_ids=None,                                           │
+│   1752 │   │   │   position_ids=position_ids,                                │
+│   1753 │   │   │   attention_mask=attention_mask,                            │
+│                                                                              │
+│ /home/wisp/astra-wisp/venv/lib/python3.12/site-packages/torch/nn/modules/mod │
+│ ule.py:1775 in _wrapped_call_impl                                            │
+│                                                                              │
+│   1772 │   │   if self._compiled_call_impl is not None:                      │
+│   1773 │   │   │   return self._compiled_call_impl(*args, **kwargs)  # type: │
+│   1774 │   │   else:                                                         │
+│ ❱ 1775 │   │   │   return self._call_impl(*args, **kwargs)                   │
+│   1776 │                                                                     │
+│   1777 │   # torchrec tests the code consistency with the following code     │
+│   1778 │   # fmt: off                                                        │
+│                                                                              │
+│ /home/wisp/astra-wisp/venv/lib/python3.12/site-packages/torch/nn/modules/mod │
+│ ule.py:1786 in _call_impl                                                    │
+│                                                                              │
+│   1783 │   │   if not (self._backward_hooks or self._backward_pre_hooks or s │
+│   1784 │   │   │   │   or _global_backward_pre_hooks or _global_backward_hoo │
+│   1785 │   │   │   │   or _global_forward_hooks or _global_forward_pre_hooks │
+│ ❱ 1786 │   │   │   return forward_call(*args, **kwargs)                      │
+│   1787 │   │                                                                 │
+│   1788 │   │   result = None                                                 │
+│   1789 │   │   called_always_called_hooks = set()                            │
+│                                                                              │
+│ /home/wisp/astra-wisp/venv/lib/python3.12/site-packages/transformers/utils/g │
+│ eneric.py:1186 in wrapper                                                    │
+│                                                                              │
+│   1183 │   │   │   │   ):                                                    │
+│   1184 │   │   │   │   │   output = func(self, *args, **kwargs)              │
+│   1185 │   │   │   else:                                                     │
+│ ❱ 1186 │   │   │   │   output = func(self, *args, **kwargs)                  │
+│   1187 │   │   # Restore original config value                               │
+│   1188 │   │   finally:                                                      │
+│   1189 │   │   │   if is_causal is not None:                                 │
+│                                                                              │
+│ /home/wisp/astra-wisp/venv/lib/python3.12/site-packages/transformers/utils/o │
+│ utput_capturing.py:361 in wrapper                                            │
+│                                                                              │
+│   358 │   │   │                                                              │
+│   359 │   │   │   # Run the forward                                          │
+│   360 │   │   │   try:                                                       │
+│ ❱ 361 │   │   │   │   outputs = func(self, *args, **kwargs)                  │
+│   362 │   │   │   # Reset the states                                         │
+│   363 │   │   │   finally:                                                   │
+│   364 │   │   │   │   _active_collector.reset(output_token)                  │
+│                                                                              │
+│ /home/wisp/astra-wisp/venv/lib/python3.12/site-packages/transformers/utils/d │
+│ eprecation.py:178 in wrapped_func                                            │
+│                                                                              │
+│   175 │   │   │   │   # DeprecationWarning is ignored by default, so we use  │
+│   176 │   │   │   │   warnings.warn(message, FutureWarning, stacklevel=2)    │
+│   177 │   │   │                                                              │
+│ ❱ 178 │   │   │   return func(*args, **kwargs)                               │
+│   179 │   │                                                                  │
+│   180 │   │   if expose_in_signature and old_name not in function_named_args │
+│   181 │   │   │   parameters = list(sig.parameters.values())                 │
+│                                                                              │
+│ /home/wisp/astra-wisp/venv/lib/python3.12/site-packages/transformers/models/ │
+│ qwen3_5_moe/modeling_qwen3_5_moe.py:1384 in forward                          │
+│                                                                              │
+│   1381 │   │   position_embeddings = self.rotary_emb(hidden_states, position │
+│   1382 │   │                                                                 │
+│   1383 │   │   for i, decoder_layer in enumerate(self.layers[: self.config.n │
+│ ❱ 1384 │   │   │   hidden_states = decoder_layer(                            │
+│   1385 │   │   │   │   hidden_states,                                        │
+│   1386 │   │   │   │   position_embeddings=position_embeddings,              │
+│   1387 │   │   │   │   attention_mask=causal_mask_mapping[self.config.layer_ │
+│                                                                              │
+│ /home/wisp/astra-wisp/venv/lib/python3.12/site-packages/torch/nn/modules/mod │
+│ ule.py:1775 in _wrapped_call_impl                                            │
+│                                                                              │
+│   1772 │   │   if self._compiled_call_impl is not None:                      │
+│   1773 │   │   │   return self._compiled_call_impl(*args, **kwargs)  # type: │
+│   1774 │   │   else:                                                         │
+│ ❱ 1775 │   │   │   return self._call_impl(*args, **kwargs)                   │
+│   1776 │                                                                     │
+│   1777 │   # torchrec tests the code consistency with the following code     │
+│   1778 │   # fmt: off                                                        │
+│                                                                              │
+│ /home/wisp/astra-wisp/venv/lib/python3.12/site-packages/torch/nn/modules/mod │
+│ ule.py:1786 in _call_impl                                                    │
+│                                                                              │
+│   1783 │   │   if not (self._backward_hooks or self._backward_pre_hooks or s │
+│   1784 │   │   │   │   or _global_backward_pre_hooks or _global_backward_hoo │
+│   1785 │   │   │   │   or _global_forward_hooks or _global_forward_pre_hooks │
+│ ❱ 1786 │   │   │   return forward_call(*args, **kwargs)                      │
+│   1787 │   │                                                                 │
+│   1788 │   │   result = None                                                 │
+│   1789 │   │   called_always_called_hooks = set()                            │
+│                                                                              │
+│ /home/wisp/astra-wisp/venv/lib/python3.12/site-packages/transformers/modelin │
+│ g_layers.py:124 in forward_with_checkpointing                                │
+│                                                                              │
+│   121 │   │   │   │   │   logger.warning_once(message)                       │
+│   122 │   │   │   │                                                          │
+│   123 │   │   │   │   return self._gradient_checkpointing_func(partial(forwa │
+│ ❱ 124 │   │   │   return forward(self, *args, **kwargs)                      │
+│   125 │   │                                                                  │
+│   126 │   │   cls.forward = forward_with_checkpointing                       │
+│   127                                                                        │
+│                                                                              │
+│ /home/wisp/astra-wisp/venv/lib/python3.12/site-packages/transformers/utils/d │
+│ eprecation.py:178 in wrapped_func                                            │
+│                                                                              │
+│   175 │   │   │   │   # DeprecationWarning is ignored by default, so we use  │
+│   176 │   │   │   │   warnings.warn(message, FutureWarning, stacklevel=2)    │
+│   177 │   │   │                                                              │
+│ ❱ 178 │   │   │   return func(*args, **kwargs)                               │
+│   179 │   │                                                                  │
+│   180 │   │   if expose_in_signature and old_name not in function_named_args │
+│   181 │   │   │   parameters = list(sig.parameters.values())                 │
+│                                                                              │
+│ /home/wisp/astra-wisp/venv/lib/python3.12/site-packages/transformers/models/ │
+│ qwen3_5_moe/modeling_qwen3_5_moe.py:1007 in forward                          │
+│                                                                              │
+│   1004 │   │   # Fully Connected                                             │
+│   1005 │   │   residual = hidden_states                                      │
+│   1006 │   │   hidden_states = self.post_attention_layernorm(hidden_states)  │
+│ ❱ 1007 │   │   hidden_states = self.mlp(hidden_states)                       │
+│   1008 │   │   # For the MoE layers, we need to unpack                       │
+│   1009 │   │   if isinstance(hidden_states, tuple):                          │
+│   1010 │   │   │   hidden_states, _ = hidden_states                          │
+│                                                                              │
+│ /home/wisp/astra-wisp/venv/lib/python3.12/site-packages/torch/nn/modules/mod │
+│ ule.py:1775 in _wrapped_call_impl                                            │
+│                                                                              │
+│   1772 │   │   if self._compiled_call_impl is not None:                      │
+│   1773 │   │   │   return self._compiled_call_impl(*args, **kwargs)  # type: │
+│   1774 │   │   else:                                                         │
+│ ❱ 1775 │   │   │   return self._call_impl(*args, **kwargs)                   │
+│   1776 │                                                                     │
+│   1777 │   # torchrec tests the code consistency with the following code     │
+│   1778 │   # fmt: off                                                        │
+│                                                                              │
+│ /home/wisp/astra-wisp/venv/lib/python3.12/site-packages/torch/nn/modules/mod │
+│ ule.py:1786 in _call_impl                                                    │
+│                                                                              │
+│   1783 │   │   if not (self._backward_hooks or self._backward_pre_hooks or s │
+│   1784 │   │   │   │   or _global_backward_pre_hooks or _global_backward_hoo │
+│   1785 │   │   │   │   or _global_forward_hooks or _global_forward_pre_hooks │
+│ ❱ 1786 │   │   │   return forward_call(*args, **kwargs)                      │
+│   1787 │   │                                                                 │
+│   1788 │   │   result = None                                                 │
+│   1789 │   │   called_always_called_hooks = set()                            │
+│                                                                              │
+│ /home/wisp/astra-wisp/venv/lib/python3.12/site-packages/transformers/models/ │
+│ qwen3_5_moe/modeling_qwen3_5_moe.py:924 in forward                           │
+│                                                                              │
+│    921 │   def forward(self, hidden_states: torch.Tensor) -> torch.Tensor:   │
+│    922 │   │   batch_size, sequence_length, hidden_dim = hidden_states.shape │
+│    923 │   │   hidden_states_reshaped = hidden_states.view(-1, hidden_dim)   │
+│ ❱  924 │   │   shared_expert_output = self.shared_expert(hidden_states_resha │
+│    925 │   │   _, routing_weights, selected_experts = self.gate(hidden_state │
+│    926 │   │   expert_output = self.experts(hidden_states_reshaped, selected │
+│    927                                                                       │
+│                                                                              │
+│ /home/wisp/astra-wisp/venv/lib/python3.12/site-packages/torch/nn/modules/mod │
+│ ule.py:1775 in _wrapped_call_impl                                            │
+│                                                                              │
+│   1772 │   │   if self._compiled_call_impl is not None:                      │
+│   1773 │   │   │   return self._compiled_call_impl(*args, **kwargs)  # type: │
+│   1774 │   │   else:                                                         │
+│ ❱ 1775 │   │   │   return self._call_impl(*args, **kwargs)                   │
+│   1776 │                                                                     │
+│   1777 │   # torchrec tests the code consistency with the following code     │
+│   1778 │   # fmt: off                                                        │
+│                                                                              │
+│ /home/wisp/astra-wisp/venv/lib/python3.12/site-packages/torch/nn/modules/mod │
+│ ule.py:1786 in _call_impl                                                    │
+│                                                                              │
+│   1783 │   │   if not (self._backward_hooks or self._backward_pre_hooks or s │
+│   1784 │   │   │   │   or _global_backward_pre_hooks or _global_backward_hoo │
+│   1785 │   │   │   │   or _global_forward_hooks or _global_forward_pre_hooks │
+│ ❱ 1786 │   │   │   return forward_call(*args, **kwargs)                      │
+│   1787 │   │                                                                 │
+│   1788 │   │   result = None                                                 │
+│   1789 │   │   called_always_called_hooks = set()                            │
+│                                                                              │
+│ /home/wisp/astra-wisp/venv/lib/python3.12/site-packages/transformers/models/ │
+│ qwen3_5_moe/modeling_qwen3_5_moe.py:849 in forward                           │
+│                                                                              │
+│    846 │   │   self.act_fn = ACT2FN[config.hidden_act]                       │
+│    847 │                                                                     │
+│    848 │   def forward(self, x):                                             │
+│ ❱  849 │   │   down_proj = self.down_proj(self.act_fn(self.gate_proj(x)) * s │
+│    850 │   │   return down_proj                                              │
+│    851                                                                       │
+│    852                                                                       │
+│                                                                              │
+│ /home/wisp/astra-wisp/venv/lib/python3.12/site-packages/torch/nn/modules/mod │
+│ ule.py:1775 in _wrapped_call_impl                                            │
+│                                                                              │
+│   1772 │   │   if self._compiled_call_impl is not None:                      │
+│   1773 │   │   │   return self._compiled_call_impl(*args, **kwargs)  # type: │
+│   1774 │   │   else:                                                         │
+│ ❱ 1775 │   │   │   return self._call_impl(*args, **kwargs)                   │
+│   1776 │                                                                     │
+│   1777 │   # torchrec tests the code consistency with the following code     │
+│   1778 │   # fmt: off                                                        │
+│                                                                              │
+│ /home/wisp/astra-wisp/venv/lib/python3.12/site-packages/torch/nn/modules/mod │
+│ ule.py:1881 in _call_impl                                                    │
+│                                                                              │
+│   1878 │   │   │   return inner()                                            │
+│   1879 │   │                                                                 │
+│   1880 │   │   try:                                                          │
+│ ❱ 1881 │   │   │   return inner()                                            │
+│   1882 │   │   except Exception:                                             │
+│   1883 │   │   │   # run always called hooks if they have not already been r │
+│   1884 │   │   │   # For now only forward hooks have the always_call option  │
+│                                                                              │
+│ /home/wisp/astra-wisp/venv/lib/python3.12/site-packages/torch/nn/modules/mod │
+│ ule.py:1842 in inner                                                         │
+│                                                                              │
+│   1839 │   │   │   │   │   if hook_id in self._forward_hooks_with_kwargs or  │
+│   1840 │   │   │   │   │   │   hook_result = hook(self, args, kwargs, result │
+│   1841 │   │   │   │   │   else:                                             │
+│ ❱ 1842 │   │   │   │   │   │   hook_result = hook(self, args, result)        │
+│   1843 │   │   │   │   │                                                     │
+│   1844 │   │   │   │   │   if hook_result is not None:                       │
+│   1845 │   │   │   │   │   │   result = hook_result                          │
+│                                                                              │
+│ /home/wisp/astra-wisp/venv/lib/python3.12/site-packages/heretic/model.py:840 │
+│ in hook                                                                      │
+│                                                                              │
+│    837 │   │   │   │   # so this extracts the input/output at the end of eac │
+│    838 │   │   │   │   # Move to CPU to decouple from device assignments, wh │
+│    839 │   │   │   │   # change between model reloads in multi-GPU configura │
+│ ❱  840 │   │   │   │   input = inputs[0][:, -1, :].detach().clone().cpu()    │
+│    841 │   │   │   │   output = outputs[:, -1, :].detach().clone().cpu()     │
+│    842 │   │   │   │                                                         │
+│    843 │   │   │   │   # The modules associated with a component (e.g. exper │
+╰──────────────────────────────────────────────────────────────────────────────╯
+IndexError: too many indices for tensor of dimension 2
+exit 1 at 23:01:04
