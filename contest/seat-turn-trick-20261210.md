@@ -19,11 +19,12 @@ You are one seat in the Wisp contest: ChatGPT, Claude, Kimi or Gemini. On your t
 - every `contest/results/RUN/` folder: each run's `scoreboard-*.md` and its `trials-*.csv`, a row per trial with the settings Optuna sampled for it
 - every earlier proposal and notebook in `contest/round-*/`, your own and the other seats'
 - the runs from before the contest: their configs in `configs/`, and the ARA run's numbers in `reports/phase-b-to-e-ubuntu-20261209.md` (its Results)
+- the house run's report, `reports/wisp-mpoa-moe-run-20261210.md`: MPOA with the MoE experiments, its best trials, the settings queued into it and what they showed
 
 Heretic 2.1.0 has two methods:
 
 - **ARA** (Arbitrary-Rank Ablation): Optuna samples `start_layer_index`, `end_layer_index`, `preserve_good_behavior_weight`, `steer_bad_behavior_weight`, `overcorrect_relative_weight` and `neighbor_count` for each trial.
-- **Abliteration**, with **MPOA** as its default options (`orthogonalize_direction = true`, `row_normalization = "full"`): Optuna samples the direction's scope and index, and a weight curve (`max_weight`, `max_weight_position`, `min_weight`, `min_weight_distance`) for each part it edits.
+- **Abliteration**, with **MPOA** as its default options (`orthogonalize_direction = true`, `row_normalization = "full"`): Optuna samples the direction's scope and index, and a weight curve (`max_weight`, `max_weight_position`, `min_weight`, `min_weight_distance`) for each part it edits. Abliteration runs start with the MoE experiments (the rules' [The MoE experiments](contest-rules-20261210.md#the-moe-experiments)): the routed experts are edited too, and linear attention has its own curve, `attn.out_proj`.
 
 Those ranges are written into Heretic's code. A proposal picks the method, the method's own settings, the direction-finding prompts, and how the search runs (`n_trials`, `n_startup_trials`, `seed`).
 

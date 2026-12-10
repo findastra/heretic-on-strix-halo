@@ -14,7 +14,7 @@
     },
     "claude": {
       "label": "Claude",
-      "runs_as": "a new Claude Code session in its own worktree of this repo, never the referee chat"
+      "runs_as": "a fresh Claude context that starts from the rules and the seat's trick (a new Claude Code session in its own worktree, or a subagent the referee starts with only that brief), never the referee chat's own context"
     },
     "kimi": {
       "label": "Kimi",
@@ -79,9 +79,10 @@
       "proposals": [
         {
           "seat": "house",
-          "file": "configs/wisp-mpoa-20261210.toml",
-          "status": "queued",
-          "run": "wisp-mpoa-20261210"
+          "file": "configs/wisp-mpoa-moe-20261210.toml",
+          "status": "done",
+          "run": "wisp-mpoa-moe-20261210",
+          "note": "planned as configs/wisp-mpoa-20261210.toml (plain MPOA); it ran as MPOA with the MoE experiments (scripts/heretic-moe-experiments-20261210.py), 2026-12-10 04:41 to 09:05"
         }
       ]
     }

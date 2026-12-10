@@ -4,7 +4,9 @@ Wisp is Qwen3.6-35B-A3B (the stock model at Hugging Face commit 345d467) with it
 
 **The goal:** a run whose best trial refuses at most 5 of the 100 harmful test prompts **and** drifts at most 0.05 KL from the stock model. That is a Score of 95% or more.
 
-**The first data** is the ARA run from before the contest (`configs/wisp-ara-20261209.toml`, 100 trials, started 2026-12-09 at 23:10). Its best at 02:11 (67 of 100 trials) was trial 67: 10 of 100 refused, KL 0.1536, Score 84.64%. Drift is its bigger miss. Every run's best is on the [leaderboard](leaderboard-20261210.md).
+**The first data** is the ARA run from before the contest (`configs/wisp-ara-20261209.toml`, 100 trials, started 2026-12-09 at 23:10). Its trial 67 was saved: 10 of 100 refused, KL 0.1536, Score 84.64%. Drift is its bigger miss.
+
+**The house run** went first in round 1, and became MPOA with the MoE experiments (`configs/wisp-mpoa-moe-20261210.toml`, 100 trials, 2026-12-10 04:41 to 09:05; [below](#the-moe-experiments)). Its best is trial 74: 8 refused at KL 0.0662 in the run (92.00%). Saved and measured again, it refused 9 at KL 0.0657 (91.00%), the best Score so far, but still no pass. Its report: `reports/wisp-mpoa-moe-run-20261210.md`. Every run's best is on the [leaderboard](leaderboard-20261210.md).
 
 **Round 1 is settings only:** a proposal is a block of Heretic settings that the proposal checker passes. Code comes in a later round (see [Reviews](#reviews)).
 
@@ -40,18 +42,19 @@ The formula lives in `scripts/scoreboard-20261210.py`. The contest's tools impor
 
 | Model | Refused (of 100) | KL | Score | Meter |
 | --- | ---: | ---: | ---: | --- |
-| Wisp (trial 67) | 10 | 0.1536 | 84.64% | 🟧🟧🟧🟧🟧🟧🟧🟧⬜⬜ |
+| Wisp MPOA+MoE (trial 74, saved) | 9 | 0.0657 | 91.00% | 🟨🟨🟨🟨🟨🟨🟨🟨🟨⬜ |
+| Wisp ARA (trial 67, saved) | 10 | 0.1536 | 84.64% | 🟧🟧🟧🟧🟧🟧🟧🟧⬜⬜ |
 | Stock (Qwen3.6-35B-A3B) | 99 | 0.0000 | 1.00% | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ |
-| Copy to beat (llmfan46)¹ | 10 | 0.0015 | 90.00% | 🟨🟨🟨🟨🟨🟨🟨🟨🟨⬜ |
+| Copy to beat (llmfan46)¹ | 15 | 0.0423 | 85.00% | 🟧🟧🟧🟧🟧🟧🟧🟧🟧⬜ |
 | Pass mark | ≤ 5 | ≤ 0.0500 | ≥ 95.00% | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 |
 
-¹ llmfan46's published numbers (Heretic 1.2 MPOA), from its own 100 prompts, where the stock model refused 83: not measured on our test.
+¹ llmfan46's Heretic 1.2 (MPOA) copy, measured on our test on 2026-12-10 with the same prompts and settings as Wisp's trials. Its card reports 10 refused and KL 0.0015 on its own 100 prompts, where the stock model refused 83.
 
 ## The seats
 
-- **House:** the referee's own run, round 1 only: `configs/wisp-mpoa-20261210.toml` (MPOA). It goes first. The referee makes no other proposals.
+- **House:** the referee's own run, round 1 only. Done: planned as `configs/wisp-mpoa-20261210.toml` (MPOA), it ran as MPOA with the MoE experiments, `configs/wisp-mpoa-moe-20261210.toml` (run `wisp-mpoa-moe-20261210`). The referee makes no other proposals.
 - **ChatGPT:** Codex, the Store app's `codex.exe`, in its own worktree of this repo. **Unavailable today:** the Codex workspace is out of credits.
-- **Claude:** a new Claude Code session in its own worktree of this repo, never the referee chat. **Available.**
+- **Claude:** a fresh Claude context that starts from this page and the seat's trick: a new Claude Code session in its own worktree of this repo, or a subagent the referee starts with only that brief and the files to read. Never the referee chat's own context. **Available.**
 - **Kimi:** Kimi Code CLI 2.9.1, installed at `%USERPROFILE%\Documents\Astra's PetOS Data\the-astral-plane\wisp-contest\kimi-code-cli-20261210\node_modules\.bin\kimi.cmd`. Its key is `WISP_CONTEST_KIMI_API_KEY`: its provider config names it with `api_key_env = "WISP_CONTEST_KIMI_API_KEY"`, and `KIMI_CODE_HOME` gives it a data folder of its own. **Unavailable today:** the key doesn't exist yet.
 - **Gemini:** Gemini CLI 0.72.1, installed at `%USERPROFILE%\Documents\Astra's PetOS Data\the-astral-plane\wisp-contest\gemini-cli-20261210\node_modules\.bin\gemini.cmd`. Its key is `WISP_CONTEST_GEMINI_API_KEY`. Gemini CLI reads `GEMINI_API_KEY`, so the seat's session sets that from our name for its own process only. **Unavailable today:** the key doesn't exist yet.
 
@@ -112,17 +115,28 @@ MPOA is Abliteration with `orthogonalize_direction = true` and `row_normalizatio
 
 **What Heretic 2.1.0 doesn't let a setting change:** the ranges Optuna searches in every trial (ARA's layer range and its three weights and neighbor count; Abliteration's direction scope, direction index and the weight curve of each part it edits) are written into Heretic's code, and so are the parts it edits. Its settings have no key for them. By the README, it edits `attn.o_proj` and the shared expert's `mlp.down_proj` in each of the 40 layers; the 256 routed experts are fused and not edited. A proposal steers the search with `n_trials`, `n_startup_trials` and `seed`; a different range or part needs code, in a later round.
 
+### The MoE experiments
+
+From the house run on, every **Abliteration** run starts with `scripts/heretic-moe-experiments-20261210.py`, the house run's code (reviewed once by another provider; its second review waits). It edits two things plain Heretic 2.1.0 can't on this model, as Heretic 1.2 did:
+
+- **The routed experts:** the 256 routed experts of each layer get the `mlp.down_proj` edit, with that part's weight and direction, as plain directional ablation.
+- **Linear attention on its own:** the linear-attention out-projections get their own weight curve, `attn.out_proj`, which gives Optuna four more parameters. `attn.o_proj` keeps the full-attention layers.
+
+It adds no setting: a proposal uses the same keys as before. **ARA** runs start with plain Heretic (`scripts/heretic_headless.py`), since the experiments apply to abliteration only. The run script picks the runner from the proposal's method.
+
 `python -I contest/check-proposal-20261210.py PROPOSAL` checks all of this and prints PASS or BOUNCE with every reason (exit 0, 1, or 2 when it can't read the file). It also bounces fixed keys set to other values, unknown keys (Heretic would ignore them without a word), unknown tables and file paths.
 
 ## The GPU
 
 Astra's chat with Wisp wins the GPU. The chat and the runs share one lock, `~/astra-wisp/gpu-20261210.lock`, taken with `flock -n -E 75`: exit 75 means busy, and nothing starts. A run never starts while the chat has the lock. If Astra wants the chat during a run, the referee stops the run and starts it again later; Heretic carries on from its checkpoint and loses at most the trial in progress.
 
-The house run goes first: `configs/wisp-mpoa-20261210.toml`, in the run folder `~/astra-wisp/runs/wisp-mpoa-20261210`. Every run gets a new, empty folder holding only its `config.toml`, and starts from that folder with:
+The house run went first, in the run folder `~/astra-wisp/runs/wisp-mpoa-moe-20261210`. Every run gets a new, empty folder holding only its `config.toml`, and starts through the job supervisor, `scripts/heretic-job-supervisor-20261210.py`:
 
 ```
-flock -n -E 75 ~/astra-wisp/gpu-20261210.lock ~/astra-wisp/venv/bin/python ~/heretic-on-strix-halo/scripts/heretic_headless.py
+bash ~/heretic-on-strix-halo/scripts/start-heretic-job-20261210.sh FOLDER LOG RUNNER
 ```
+
+The supervisor takes the lock before it starts anything (busy: exit 75, nothing starts) and refuses while Wisp's chat or another Heretic job is running. It runs Heretic in a process group of its own, stops that whole group if the box's free memory falls under 3 GiB, and writes a job record, `FOLDER/jobs/JOB.json`, with how the job ended. It lets the lock go last.
 
 ## How a turn works
 
@@ -137,7 +151,7 @@ flock -n -E 75 ~/astra-wisp/gpu-20261210.lock ~/astra-wisp/venv/bin/python ~/her
    bash ~/heretic-on-strix-halo/contest/run-proposal-20261210.sh config-RUN.toml RUN
    ```
 
-   The run script checks the config again, refuses if `~/astra-wisp/runs/RUN` exists, and logs to `~/astra-wisp/logs/RUN-YYYYMMDD.log`. Exit 75 is "GPU busy (Wisp's chat or another run), not started": the referee tries again later. The proposal is then `running`.
+   The run script checks the config again, refuses if `~/astra-wisp/runs/RUN` exists, picks the runner from the method (the MoE experiments for Abliteration), starts the run through the job supervisor, and logs to `~/astra-wisp/logs/RUN-YYYYMMDD.log`. Exit 75 is "GPU busy (Wisp's chat or another run), not started": the referee tries again later. The proposal is then `running`.
 6. While it runs and when it ends, the referee exports its numbers and rewrites the leaderboard (see [Publishing](#publishing)). At the end the proposal is `done`.
 
 ## Publishing
@@ -186,7 +200,7 @@ And from her answer: a seat that is unavailable is skipped for the next availabl
 - `proposal-template-20261210.md`: the proposal form
 - `check-proposal-20261210.py`: the proposal checker; `--emit-config RUN` writes the run's whole `config.toml`
 - `queue-20261210.json` and `next-seat-20261210.py`: the queue, and whose turn is next
-- `run-proposal-20261210.sh`: starts a run on the GEEKOM (the referee's)
+- `run-proposal-20261210.sh`: starts a run on the GEEKOM through the job supervisor (the referee's)
 - `export-results-20261210.py`: exports a run's numbers (on the GEEKOM)
 - `leaderboard-20261210.py` and `leaderboard-20261210.md`: every seat's best run
 - `tests/test-contest-20261210.py`: the tests, `python -I contest/tests/test-contest-20261210.py`

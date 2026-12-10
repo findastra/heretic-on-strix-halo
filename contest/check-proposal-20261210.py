@@ -372,6 +372,10 @@ def summary(method, settings):
             f"seed {seed}; [modifier.{method}]: {tuned}")
 
 
+# The script each method's runs start with: the MoE experiments edit the routed experts too, for abliteration only.
+RUNNERS = {"Abliteration": "scripts/heretic-moe-experiments-20261210.py", "ARA": "scripts/heretic_headless.py"}
+
+
 def emit_config(settings, method, run, source):
     """The whole config.toml for a run of a passing proposal."""
     plugin = next(name for name, short in METHODS.items() if short == method)
@@ -381,6 +385,7 @@ def emit_config(settings, method, run, source):
         "# The house's fixed values, then the proposal's settings, then the answers the run script owns.",
         "# trial_index is left unset on purpose: the run stops at Heretic's trial menu, and saving a trial is",
         "# Astra's call (a short second run with trial_index set).",
+        f"# Runner: {RUNNERS[method]} (run-proposal-20261210.sh picks it from the method).",
         "# By Astra.",
         "",
         "# Fixed so runs compare",
