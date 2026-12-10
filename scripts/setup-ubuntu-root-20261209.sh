@@ -15,18 +15,21 @@
 # and a copy of that log goes to the new account's home so the rest of the setup can read it over SSH.
 #
 # What it does, in order (every step is safe to run again):
-#   1. SSH server, keys only: no password logins over the network, no root login, and keys only from
-#      each account's ~/.ssh/authorized_keys. SSH is masked and stopped first (a server from an earlier
-#      run too), the settings go in before the server is installed, and SSH stays off through step 2.
-#      Any sshd setting it can't fully check (a Match block, or an Include of another place, in any of
-#      the forms sshd accepts) stops the setup.
+#   1. SSH server, keys only: no password logins over the network (only publickey is allowed), no root
+#      login, and keys only from each account's ~/.ssh/authorized_keys. SSH is masked and stopped first
+#      (a server from an earlier run too), the settings go in before the server is installed, and SSH
+#      stays off through step 2. Any sshd setting it can't fully check stops the setup: a Match block,
+#      an Include of another place (in any of the forms sshd accepts), or AllowUsers, AllowGroups,
+#      DenyUsers or DenyGroups lists.
 #   2. A standard account "wisp" (not an administrator) that can only log in with that key: its
 #      authorized_keys holds exactly that key. If a "wisp" account already exists and isn't a usable
 #      standard account (an administrator group, any sudo rights, or no login shell), it stops before
-#      changing anything. It and the account that ran sudo join the render and video groups (GPU access).
-#      Only then, and only once sshd's own report of the settings it will really apply (sshd -T) agrees
-#      for root, the sudo account and wisp, is SSH unmasked and started. If anything fails before that,
-#      SSH stays off, even after a restart, and the setup stops.
+#      changing anything. Its account and password are set never to expire, and its home must belong to
+#      it and be writable only by it (sshd ignores keys otherwise), or the setup stops. It and the
+#      account that ran sudo join the render and video groups (GPU access). Only then, and only once
+#      sshd's own report of the settings it will really apply (sshd -T) agrees for root, the sudo account
+#      and wisp, is SSH unmasked and started. If anything fails before that, SSH stays off, even after a
+#      restart, and the setup stops.
 #   3. GPU memory: kernel options amdgpu.gttsize=114688 ttm.pages_limit=29360128, so the GPU can use up
 #      to 112 GB of the 128 GB as shared memory. Set the BIOS UMA Frame buffer Size to 512M as well.
 #   4. No sleep or hibernate, so overnight runs aren't cut off.
@@ -64,6 +67,7 @@ SSHD_MUST=(
   'passwordauthentication no' 'kbdinteractiveauthentication no' 'permitrootlogin no'
   'pubkeyauthentication yes' 'authorizedkeysfile .ssh/authorized_keys' 'authorizedkeyscommand none'
   'authorizedprincipalsfile none' 'trustedusercakeys none' 'hostbasedauthentication no'
+  'authenticationmethods publickey'
 )
 
 step() { printf '\n== %s  %s\n' "$(date +%H:%M:%S)" "$*"; }
@@ -173,6 +177,10 @@ check_sshd() {  # what sshd will really apply to a login as $1, from this box an
     if grep -qx 'gssapiauthentication yes' <<<"$eff"; then
       ssh_off || true
       fail 1 "$LINENO" "sshd would allow GSSAPI logins for $1 from $addr, so SSH is off"
+    fi
+    if grep -qE '^(allowusers|allowgroups|denyusers|denygroups) ' <<<"$eff"; then
+      ssh_off || true
+      fail 1 "$LINENO" "sshd has AllowUsers/AllowGroups/DenyUsers/DenyGroups lists this script doesn't check, so SSH is off"
     fi
   done
   echo "sshd, as it will really run, for $1: keys from ~/.ssh/authorized_keys only, no root login."
@@ -310,6 +318,7 @@ AuthorizedPrincipalsFile none
 TrustedUserCAKeys none
 HostbasedAuthentication no
 GSSAPIAuthentication no
+AuthenticationMethods publickey
 EOF
 apt_update
 wait_for_apt
@@ -342,8 +351,19 @@ if ! id -u "$RUN_USER" >/dev/null 2>&1; then
   useradd --create-home --shell /bin/bash --comment "Heretic runs" "$RUN_USER"
 fi
 usermod --password '*' "$RUN_USER"   # no password at all: the key is the only way in
+# An expired account, or a password that "must be changed", would refuse even a key login.
+chage --lastday "$(date +%F)" --maxdays -1 --inactive -1 --expiredate -1 "$RUN_USER"
 usermod -aG render,video "$RUN_USER"
 home="$(getent passwd "$RUN_USER" | cut -d: -f6)"
+# sshd only reads keys under a home that belongs to the account (or root) and that no one else can write.
+if [[ ! -d "$home" ]]; then
+  fail 1 "$LINENO" "$RUN_USER's home folder $home doesn't exist"
+fi
+home_owner="$(stat -c %u "$home")"
+home_mode="$(stat -c %a "$home")"
+if [[ "$home_owner" != "$(id -u "$RUN_USER")" && "$home_owner" != 0 ]] || (( 8#$home_mode & 8#022 )); then
+  fail 1 "$LINENO" "$home (owner uid $home_owner, mode $home_mode) must belong to $RUN_USER and be writable only by it, or sshd won't use its key"
+fi
 # The account writes its own key file, never root: after a first run the account owns ~/.ssh, and a
 # root write there could be steered through a link it planted into a system file.
 runuser -u "$RUN_USER" -- sh -c '
@@ -355,7 +375,7 @@ runuser -u "$RUN_USER" -- sh -c '
   tmp="$(mktemp "$1/authorized_keys.XXXXXX")"
   printf "%s\n" "$2" > "$tmp"
   chmod 600 "$tmp"
-  mv -f "$tmp" "$1/authorized_keys"
+  mv -fT -- "$tmp" "$1/authorized_keys"   # -T: replace that exact file, or fail (never move into a folder)
 ' sh "$home/.ssh" "$KEY_LINE"
 echo "$home/.ssh/authorized_keys holds exactly this one key, and sshd reads keys from no other file."
 if [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != root ]]; then

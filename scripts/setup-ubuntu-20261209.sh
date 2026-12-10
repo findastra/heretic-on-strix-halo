@@ -77,6 +77,12 @@ if ! "$PY" -c 'import sys; sys.exit(sys.version_info[:2] != (3, 12))'; then
   echo "but AMD's wheels need 3.12. Move that folder aside (or pick another ROOT) and run this again."
   exit 1
 fi
+venv_ok='import sys, pip; sys.exit(sys.prefix == sys.base_prefix)'   # a real venv, with its own pip
+if ! "$PY" -c "$venv_ok" >/dev/null 2>&1; then
+  echo "$ROOT/venv is incomplete (an earlier run cut short?); making it again over the top."
+  python3.12 -m venv "$ROOT/venv"
+  "$PY" -c "$venv_ok"
+fi
 "$PY" -m pip install --no-cache-dir --upgrade pip wheel > "$ROOT/logs/01-pip-upgrade.log" 2>&1
 
 # ---- PyTorch on ROCm --------------------------------------------------------------------------
@@ -138,9 +144,16 @@ while IFS=$'\t' read -r kind name url sha; do
     echo "SHA-256 mismatch for $name: deleted it, so a second run downloads it fresh."
     exit 1
   fi
+  # Unpack into a new folder, then swap it in, so nothing from an earlier copy survives.
   dest="$ROOT/llama.cpp/$LLAMA_BUILD-$kind"
-  mkdir -p "$dest"
-  tar -xzf "$f" -C "$dest"
+  new="$(mktemp -d "$ROOT/llama.cpp/.unpacking-XXXXXX")"
+  if ! tar -xzf "$f" -C "$new"; then
+    rm -rf "$new"
+    echo "Couldn't unpack $name; any earlier copy in $dest is left as it was."
+    exit 1
+  fi
+  rm -rf "$dest"
+  mv -T -- "$new" "$dest"
   cli="$(find "$dest" -type f -name llama-cli -print -quit)"
   if [[ -z "$cli" ]]; then
     problems+=("no llama-cli in $name")
