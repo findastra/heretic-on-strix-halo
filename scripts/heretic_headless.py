@@ -1,4 +1,4 @@
-"""Run Heretic headless (from a script, or over SSH with output to a log), with three fixes.
+"""Run Heretic headless (from a script, or over SSH with output to a log), with four fixes.
 
 1. No console needed. Heretic 2.1.0 builds its questionary menus even when config.toml presets the
    answer, and prompt_toolkit then raises NoConsoleScreenBufferError on Windows when stdout is not a
@@ -14,24 +14,35 @@
    and Macs, frees each tensor once it is on the GPU. Measured on the GEEKOM with the expert tensors of
    10 layers of Qwen3.6-35B-A3B (10 GiB): mmap kept 10.4 GiB of RAM, pread 0.4 GiB.
 
-3. Faster mixture-of-experts decoding (Strix Halo). transformers' default experts path ("grouped_mm")
-   calls torch._grouped_mm, which is slow on gfx1151 for decode-sized batches. For 9 to 256 tokens
-   this wrapper instead pads each expert's tokens into one (experts, capacity, hidden) block and runs
-   the experts as two batched matrix multiplies; up to 8 tokens it uses transformers' "batched_mm",
-   and above 256 (prompt prefills) the original "grouped_mm". The maths is the same; each result
-   matched the per-expert loop within bf16 rounding (relative error 4e-3, the same as grouped_mm's).
-   Measured on the GEEKOM, Qwen3.6-35B-A3B decode steps: batch 32 1250 -> 848 ms, batch 100
-   3511 -> 1382 ms (28.5 -> 72.4 tokens/s). Heretic's own code and the saved weights are unchanged.
+3. Mixture-of-experts layers keep "grouped_mm" while generating (gfx1151). transformers runs the
+   experts of a MoE model with "grouped_mm" (torch._grouped_mm), but while generating it switches to
+   "batched_mm" (GenerationMixin._optimize_model_for_decode), which copies the chosen experts'
+   weights once per token. On gfx1151 that switch makes each generated token 2.6 to 5.5 times
+   slower. Qwen3.6-35B-A3B decode steps on the GEEKOM, batched_mm -> grouped_mm: batch 16
+   583 -> 223 ms, batch 32 1062 -> 302 ms, batch 64 2006 -> 450 ms, batch 128 4080 -> 745 ms, with
+   the same generated tokens. The wrapper skips the switch when the model is on a gfx1151 GPU and
+   leaves it in place everywhere else.
+
+4. Depthwise convolutions without MIOpen (ROCm). The linear-attention layers of Qwen3.5 and 3.6 run a
+   4-tap depthwise convolution in every layer for every token, and causal-conv1d (the kernel
+   transformers would rather use) is not installed. On gfx1151 MIOpen's fastest solver for it takes
+   8.1 ms at batch 128 per decode step, PyTorch's own kernel 0.18 ms; over 30 layers that is about
+   0.25 s per generated token. So on ROCm builds of PyTorch the wrapper turns MIOpen off
+   (torch.backends.cudnn.enabled = False); PyTorch then uses its own kernels for convolutions.
+
+Importing this file changes nothing: install() applies the fixes, and running the file as a script
+does that and then starts Heretic.
 
 Usage: python heretic_headless.py [heretic arguments...]   (run from the folder holding config.toml)
 """
+import contextlib
+import functools
 import importlib
 import sys
 
 import questionary
 import torch
 from safetensors import safe_open as _safe_open
-from transformers.integrations import moe as _moe
 
 
 class _NoConsoleQuestion:
@@ -51,79 +62,67 @@ def _stub(message: str = "", *args, **kwargs):
     return _NoConsoleQuestion(message)
 
 
-for _name in ("select", "rawselect", "checkbox", "text", "path", "password", "confirm", "autocomplete"):
-    setattr(questionary, _name, _stub)
+def _safe_open_pread(filename, framework, device="cpu", *args, **kwargs):
+    """safetensors.safe_open, with CPU reads through pread(2) instead of mmap (fix 2 above).
+    Any other call (another device, a backend given explicitly, extra arguments) passes through as is."""
+    if not args and kwargs.get("backend", "mmap") == "mmap" and str(device) == "cpu":
+        kwargs["backend"] = "pread"
+    return _safe_open(filename, framework, device, *args, **kwargs)
 
 
-def _safe_open_pread(filename, framework, device="cpu", *, backend="mmap"):
-    """safetensors.safe_open, with CPU reads through pread(2) instead of mmap (fix 2 above)."""
-    if backend == "mmap" and str(device) == "cpu":
-        backend = "pread"
-    return _safe_open(filename, framework, device=device, backend=backend)
+@functools.cache
+def _is_gfx1151(device_index: int) -> bool:
+    return torch.version.hip is not None and torch.cuda.get_device_properties(device_index).gcnArchName.startswith("gfx1151")
 
 
-# transformers' loaders hold safe_open as a module attribute, so it is swapped there.
-for _module in ("transformers.modeling_utils", "transformers.modeling_layers"):
-    importlib.import_module(_module).safe_open = _safe_open_pread
+_INSTALLED = False
+_NOTED = set()
 
 
-_GROUPED_MM_EXPERTS = _moe.grouped_mm_experts_forward
-_BATCHED_MM_EXPERTS = _moe.batched_mm_experts_forward
-_PATHS_SEEN = set()
+def _note_once(message: str):
+    if message not in _NOTED:
+        _NOTED.add(message)
+        print(f"* heretic_headless: {message}", flush=True)
 
 
-def _padded_bmm_experts(self, hidden_states, top_k_index, top_k_weights):
-    """All experts as two batched matrix multiplies over a zero-padded (experts, capacity, hidden) block."""
-    num_tokens, hidden_dim = hidden_states.shape
-    num_experts = self.gate_up_proj.shape[0]
-    device = hidden_states.device
-    expert_ids = top_k_index.reshape(-1)
-    weights = top_k_weights.reshape(-1)
-    valid = expert_ids < num_experts  # some routers mark a dropped slot with num_experts
-    weights = torch.where(valid, weights, torch.zeros_like(weights))
-    expert_ids = expert_ids.clamp(max=num_experts - 1)
-    token_ids = torch.arange(num_tokens, device=device).repeat_interleave(top_k_index.size(-1))
-    expert_sorted, order = torch.sort(expert_ids, stable=True)
-    counts = torch.bincount(expert_ids, minlength=num_experts)
-    capacity = int(counts.max())  # the one GPU-to-CPU wait per layer
-    slot = torch.arange(expert_ids.numel(), device=device) - (torch.cumsum(counts, 0) - counts)[expert_sorted]
-    token_sorted = token_ids[order]
-    block = hidden_states.new_zeros(num_experts, capacity, hidden_dim)
-    block[expert_sorted, slot] = hidden_states[token_sorted]
-    gate_up = torch.bmm(block, self.gate_up_proj.transpose(1, 2))  # (experts, capacity, 2 * intermediate)
-    out = torch.bmm(self._apply_gate(gate_up), self.down_proj.transpose(1, 2))  # (experts, capacity, hidden)
-    contributions = out[expert_sorted, slot] * weights[order, None].to(out.dtype)
-    final = torch.zeros_like(hidden_states)
-    final.index_add_(0, token_sorted, contributions.to(final.dtype))
-    return final
+def _keep_grouped_mm_while_generating():
+    """Fix 3: skip transformers' grouped_mm -> batched_mm switch for models on a gfx1151 GPU."""
+    from transformers.generation.utils import GenerationMixin
+
+    original = GenerationMixin._optimize_model_for_decode  # AttributeError if transformers renames it
+
+    @contextlib.contextmanager
+    def optimize_model_for_decode(self):
+        device = self.device
+        if device.type == "cuda" and _is_gfx1151(device.index if device.index is not None else torch.cuda.current_device()):
+            _note_once("generating with the experts implementation the model was loaded with (no batched_mm switch)")
+            yield
+        else:
+            with original(self):
+                yield
+
+    GenerationMixin._optimize_model_for_decode = optimize_model_for_decode
 
 
-def _strix_halo_experts(self, hidden_states, top_k_index, top_k_weights):
-    """Fix 3: pick the fastest experts path on gfx1151 by the number of tokens."""
-    tokens = hidden_states.shape[0]
-    plain_layout = (
-        getattr(self, "is_concatenated", True)
-        and getattr(self, "has_gate", True)
-        and not getattr(self, "is_transposed", False)
-        and not getattr(self, "has_bias", False)
-        and not getattr(self, "has_post_expert_norm", False)
-    )
-    if not plain_layout or tokens > 256:
-        path, forward = "grouped_mm", _GROUPED_MM_EXPERTS
-    elif tokens <= 8:
-        path, forward = "batched_mm", _BATCHED_MM_EXPERTS
-    else:
-        path, forward = "padded bmm", _padded_bmm_experts
-    if path not in _PATHS_SEEN:
-        _PATHS_SEEN.add(path)
-        print(f"* heretic_headless: experts via {path} (first used for {tokens} tokens)", flush=True)
-    return forward(self, hidden_states, top_k_index, top_k_weights)
+def install():
+    """Apply the four fixes. Safe to call more than once."""
+    global _INSTALLED
+    if _INSTALLED:
+        return
+    for name in ("select", "rawselect", "checkbox", "text", "path", "password", "confirm", "autocomplete"):
+        setattr(questionary, name, _stub)
+    # transformers' loaders hold safe_open as a module attribute, so it is swapped there.
+    for module in ("transformers.modeling_utils", "transformers.modeling_layers"):
+        importlib.import_module(module).safe_open = _safe_open_pread
+    _keep_grouped_mm_while_generating()
+    if torch.version.hip is not None:
+        torch.backends.cudnn.enabled = False
+        _note_once("MIOpen off; convolutions use PyTorch's own kernels")
+    _INSTALLED = True
 
-
-# transformers picks "grouped_mm" by default for every experts module, so that entry is the one replaced.
-_moe.ALL_EXPERTS_FUNCTIONS["grouped_mm"] = _strix_halo_experts
-
-from heretic.main import main  # noqa: E402  (import after patching on purpose)
 
 if __name__ == "__main__":
+    install()
+    from heretic.main import main
+
     sys.exit(main())
