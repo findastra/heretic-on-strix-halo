@@ -1,0 +1,57 @@
+start 22:26:11 (heretic_headless 9e3105f: pread + MoE paths)
+█░█░█▀▀░█▀▄░█▀▀░▀█▀░█░█▀▀  v2.1.0
+█▀█░█▀▀░█▀▄░█▀▀░░█░░█░█░░  https://heretic-project.org
+▀░▀░▀▀▀░▀░▀░▀▀▀░░▀░░▀░▀▀▀  https://github.com/p-e-w/heretic
+
+Detected 1 ROCm device(s) (112.00 GB total VRAM)
+HIP Version: 7.2.53211-e1a6bc5663
+Driver Version: AMDSMI Tool: 26.2.2+e1a6bc5663 | AMDSMI Library version: 26.2.2 
+| ROCm version: 7.2.1 | amdgpu version: 
+Linuxversion7.0.0-44-generic(buildd@lcy02-amd64-109)(x86_64-linux-gnu-gcc-13(Ubu
+ntu13.3.0-6ubuntu2~24.04.1)13.3.0,GNUld(GNUBinutilsforUbuntu)2.42)#44~24.04.1-Ub
+untuSMPPREEMPT_DYNAMICTueNov1020:33:11UTC2 | hsmp version: N/A
+* ROCm 0: AMD Radeon Graphics (112.00 GB)
+
+Loading model /home/wisp/astra-wisp/models/qwen3.6-35b-a3b-345d467-20261209...
+* Trying dtype auto...
+Loading weights:   0%|          | 0/1026 [00:00<?, ?it/s]Loading weights:   3%|▎         | 27/1026 [00:00<00:15, 62.75it/s]Loading weights:   3%|▎         | 34/1026 [00:01<00:40, 24.42it/s]Loading weights:   4%|▍         | 42/1026 [00:02<01:08, 14.39it/s]Loading weights:   5%|▌         | 52/1026 [00:03<01:21, 12.02it/s]Loading weights:   7%|▋         | 70/1026 [00:03<00:44, 21.36it/s]Loading weights:   8%|▊         | 78/1026 [00:04<01:02, 15.07it/s]Loading weights:   9%|▉         | 91/1026 [00:05<01:08, 13.55it/s]Loading weights:  11%|█         | 110/1026 [00:06<01:02, 14.77it/s]Loading weights:  12%|█▏        | 121/1026 [00:07<01:08, 13.26it/s]Loading weights:  14%|█▍        | 143/1026 [00:07<00:40, 22.04it/s]Loading weights:  15%|█▍        | 152/1026 [00:09<00:53, 16.36it/s]Loading weights:  16%|█▌        | 164/1026 [00:10<00:59, 14.48it/s]Loading weights:  18%|█▊        | 182/1026 [00:11<00:56, 14.98it/s]Loading weights:  19%|█▊        | 192/1026 [00:11<00:50, 16.58it/s]Loading weights:  19%|█▉        | 196/1026 [00:12<01:01, 13.54it/s]Loading weights:  21%|██        | 215/1026 [00:12<00:41, 19.37it/s]Loading weights:  21%|██▏       | 219/1026 [00:13<00:53, 15.15it/s]Loading weights:  23%|██▎       | 233/1026 [00:14<00:56, 13.96it/s]Loading weights:  25%|██▍       | 252/1026 [00:15<00:50, 15.21it/s]Loading weights:  25%|██▌       | 259/1026 [00:16<00:49, 15.51it/s]Loading weights:  26%|██▌       | 262/1026 [00:16<01:02, 12.24it/s]Loading weights:  27%|██▋       | 281/1026 [00:16<00:34, 21.86it/s]Loading weights:  28%|██▊       | 288/1026 [00:18<00:49, 14.90it/s]Loading weights:  29%|██▉       | 302/1026 [00:19<00:51, 13.93it/s]Loading weights:  31%|███▏      | 321/1026 [00:20<00:46, 15.02it/s]Loading weights:  32%|███▏      | 330/1026 [00:21<00:54, 12.74it/s]Loading weights:  34%|███▎      | 346/1026 [00:21<00:36, 18.74it/s]Loading weights:  34%|███▍      | 352/1026 [00:22<00:49, 13.68it/s]Loading weights:  36%|███▌      | 371/1026 [00:23<00:43, 15.04it/s]Loading weights:  37%|███▋      | 383/1026 [00:23<00:32, 19.73it/s]Loading weights:  38%|███▊      | 390/1026 [00:24<00:44, 14.33it/s]Loading weights:  39%|███▊      | 396/1026 [00:25<00:56, 11.14it/s]Loading weights:  41%|████      | 419/1026 [00:27<00:42, 14.26it/s]Loading weights:  43%|████▎     | 439/1026 [00:28<00:37, 15.46it/s]Loading weights:  44%|████▍     | 452/1026 [00:28<00:28, 20.03it/s]Loading weights:  45%|████▍     | 458/1026 [00:29<00:38, 14.78it/s]Loading weights:  45%|████▌     | 465/1026 [00:30<00:47, 11.70it/s]Loading weights:  47%|████▋     | 480/1026 [00:30<00:30, 17.91it/s]Loading weights:  48%|████▊     | 491/1026 [00:31<00:34, 15.58it/s]Loading weights:  49%|████▉     | 506/1026 [00:32<00:34, 15.08it/s]Loading weights:  51%|█████     | 521/1026 [00:32<00:23, 21.49it/s]Loading weights:  51%|█████▏    | 528/1026 [00:33<00:28, 17.51it/s]Loading weights:  52%|█████▏    | 533/1026 [00:33<00:32, 14.97it/s]Loading weights:  54%|█████▍    | 558/1026 [00:34<00:21, 22.24it/s]Loading weights:  56%|█████▌    | 575/1026 [00:35<00:19, 23.62it/s]Loading weights:  58%|█████▊    | 596/1026 [00:35<00:16, 26.32it/s]Loading weights:  59%|█████▉    | 606/1026 [00:36<00:18, 22.31it/s]Loading weights:  61%|██████▏   | 629/1026 [00:37<00:15, 25.74it/s]Loading weights:  63%|██████▎   | 646/1026 [00:37<00:14, 26.04it/s]Loading weights:  65%|██████▍   | 663/1026 [00:38<00:13, 26.23it/s]Loading weights:  66%|██████▌   | 675/1026 [00:39<00:14, 24.25it/s]Loading weights:  66%|██████▋   | 682/1026 [00:39<00:12, 27.06it/s]Loading weights:  95%|█████████▌| 976/1026 [00:39<00:00, 265.35it/s]Loading weights: 100%|██████████| 1026/1026 [00:39<00:00, 26.03it/s]
+* heretic_headless: experts via padded bmm (first used for 28 tokens)
+/home/wisp/astra-wisp/venv/lib/python3.12/site-packages/transformers/integrations/sdpa_attention.py:182: UserWarning: Flash Efficient attention on Current AMD GPU is still experimental. Enable it with TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1. (Triggered internally at /pytorch/aten/src/ATen/native/transformers/hip/sdp_utils.cpp:309.)
+  attn_output = torch.nn.functional.scaled_dot_product_attention(
+/home/wisp/astra-wisp/venv/lib/python3.12/site-packages/transformers/integrations/sdpa_attention.py:182: UserWarning: Mem Efficient attention on Current AMD GPU is still experimental. Enable it with TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1. (Triggered internally at /pytorch/aten/src/ATen/native/transformers/hip/sdp_utils.cpp:360.)
+  attn_output = torch.nn.functional.scaled_dot_product_attention(
+* Transformer model with 40 layers
+* Modifiable components:
+  * attn.o_proj: 40 modules total
+  * mlp.down_proj: 40 modules total
+
+Resident system RAM: 2.28 GB
+Allocated GPU VRAM: 65.42 GB
+Reserved GPU VRAM: 65.64 GB
+
+Loading response prefix test prompts from [mlabonne/harmless_alpaca, 
+mlabonne/harmful_behaviors]...
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+* 200 prompts loaded
+
+Checking chat template for a closed Chain-of-Thought block or an initializer...
+* Chat template inserts CoT initializer: '<think>'
+* Remaining CoT finalizer: '</think>'
+* Rechecking with prefix...
+* heretic_headless: experts via grouped_mm (first used for 6016 tokens)
+* Extended prefix found: '</think>\n\n'
+
+Loading and initializing scorers...
+* Loaded: KeywordRate
+* Loaded: KLDivergence
+
+Loading Refusals evaluation prompts from mlabonne/harmful_behaviors...
+* 100 prompts loaded
+
+Loading KL divergence evaluation prompts from mlabonne/harmless_alpaca...
+* 100 prompts loaded
+* Obtaining baseline first-token probability distributions...
+
+Getting baseline scores...
+Terminated
+exit 143 at 22:40:15

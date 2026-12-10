@@ -1,0 +1,7 @@
+# llama-cli --list-devices, ROCm build
+Available devices:
+  ROCm0: AMD Radeon Graphics (114688 MiB, 114683 MiB free)
+
+# llama-cli --list-devices, Vulkan build
+Available devices:
+  Vulkan0: AMD Radeon Graphics (RADV GFX1151) (115200 MiB, 114755 MiB free)

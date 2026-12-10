@@ -1,4 +1,4 @@
-﻿# Phase A smoke test (plan step 5): Heretic 2.1.0 runs 3 trials on a small model.
+# Phase A smoke test (plan step 5): Heretic 2.1.0 runs 3 trials on a small model.
 # Every interactive question is answered here so the run is unattended.
 
 model = "Qwen/Qwen2.5-0.5B-Instruct"

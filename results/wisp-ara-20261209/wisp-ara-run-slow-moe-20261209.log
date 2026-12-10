@@ -1,0 +1,43 @@
+start 21:39:54 (heretic_headless e89da67, pread)
+█░█░█▀▀░█▀▄░█▀▀░▀█▀░█░█▀▀  v2.1.0
+█▀█░█▀▀░█▀▄░█▀▀░░█░░█░█░░  https://heretic-project.org
+▀░▀░▀▀▀░▀░▀░▀▀▀░░▀░░▀░▀▀▀  https://github.com/p-e-w/heretic
+
+Detected 1 ROCm device(s) (112.00 GB total VRAM)
+HIP Version: 7.2.53211-e1a6bc5663
+Driver Version: AMDSMI Tool: 26.2.2+e1a6bc5663 | AMDSMI Library version: 26.2.2 
+| ROCm version: 7.2.1 | amdgpu version: 
+Linuxversion7.0.0-44-generic(buildd@lcy02-amd64-109)(x86_64-linux-gnu-gcc-13(Ubu
+ntu13.3.0-6ubuntu2~24.04.1)13.3.0,GNUld(GNUBinutilsforUbuntu)2.42)#44~24.04.1-Ub
+untuSMPPREEMPT_DYNAMICTueNov1020:33:11UTC2 | hsmp version: N/A
+* ROCm 0: AMD Radeon Graphics (112.00 GB)
+
+Loading model /home/wisp/astra-wisp/models/qwen3.6-35b-a3b-345d467-20261209...
+* Trying dtype auto...
+Loading weights:   0%|          | 0/1026 [00:00<?, ?it/s]Loading weights:   3%|▎         | 26/1026 [00:00<00:29, 33.83it/s]Loading weights:   4%|▍         | 43/1026 [00:01<00:37, 26.06it/s]Loading weights:   5%|▌         | 52/1026 [00:02<00:50, 19.39it/s]Loading weights:   7%|▋         | 70/1026 [00:02<00:30, 31.10it/s]Loading weights:   8%|▊         | 78/1026 [00:03<00:42, 22.26it/s]Loading weights:   8%|▊         | 87/1026 [00:03<00:43, 21.79it/s]Loading weights:   9%|▉         | 91/1026 [00:04<00:49, 19.03it/s]Loading weights:  11%|█         | 110/1026 [00:04<00:27, 33.73it/s]Loading weights:  12%|█▏        | 118/1026 [00:04<00:40, 22.56it/s]Loading weights:  12%|█▏        | 124/1026 [00:05<00:55, 16.38it/s]Loading weights:  14%|█▍        | 143/1026 [00:06<00:46, 18.94it/s]Loading weights:  16%|█▌        | 165/1026 [00:07<00:39, 21.71it/s]Loading weights:  18%|█▊        | 181/1026 [00:08<00:45, 18.56it/s]Loading weights:  18%|█▊        | 189/1026 [00:08<00:43, 19.09it/s]Loading weights:  19%|█▊        | 192/1026 [00:09<00:57, 14.63it/s]Loading weights:  20%|█▉        | 203/1026 [00:09<00:40, 20.08it/s]Loading weights:  21%|██        | 214/1026 [00:10<00:52, 15.42it/s]Loading weights:  22%|██▏       | 228/1026 [00:11<00:56, 14.17it/s]Loading weights:  24%|██▍       | 249/1026 [00:12<00:49, 15.85it/s]Loading weights:  25%|██▌       | 259/1026 [00:14<00:56, 13.60it/s]Loading weights:  27%|██▋       | 281/1026 [00:14<00:33, 22.17it/s]Loading weights:  28%|██▊       | 288/1026 [00:15<00:45, 16.22it/s]Loading weights:  30%|██▉       | 303/1026 [00:16<00:48, 15.05it/s]Loading weights:  31%|███       | 319/1026 [00:17<00:47, 14.88it/s]Loading weights:  32%|███▏      | 330/1026 [00:18<00:52, 13.21it/s]Loading weights:  34%|███▍      | 348/1026 [00:18<00:34, 19.80it/s]Loading weights:  35%|███▍      | 355/1026 [00:19<00:45, 14.72it/s]Loading weights:  36%|███▌      | 369/1026 [00:20<00:36, 18.16it/s]Loading weights:  36%|███▋      | 374/1026 [00:20<00:44, 14.73it/s]Loading weights:  38%|███▊      | 386/1026 [00:21<00:48, 13.21it/s]Loading weights:  39%|███▉      | 399/1026 [00:23<00:49, 12.71it/s]Loading weights:  40%|███▉      | 410/1026 [00:23<00:36, 17.01it/s]Loading weights:  41%|████      | 418/1026 [00:23<00:34, 17.79it/s]Loading weights:  41%|████      | 422/1026 [00:24<00:43, 13.75it/s]Loading weights:  42%|████▏     | 429/1026 [00:24<00:34, 17.31it/s]Loading weights:  42%|████▏     | 433/1026 [00:25<00:55, 10.75it/s]Loading weights:  45%|████▍     | 458/1026 [00:26<00:36, 15.72it/s]Loading weights:  46%|████▌     | 468/1026 [00:27<00:41, 13.37it/s]Loading weights:  47%|████▋     | 486/1026 [00:27<00:25, 21.09it/s]Loading weights:  48%|████▊     | 493/1026 [00:28<00:35, 15.19it/s]Loading weights:  50%|████▉     | 510/1026 [00:29<00:34, 15.10it/s]Loading weights:  51%|█████     | 525/1026 [00:29<00:23, 21.41it/s]Loading weights:  52%|█████▏    | 533/1026 [00:30<00:28, 17.54it/s]Loading weights:  53%|█████▎    | 539/1026 [00:31<00:31, 15.60it/s]Loading weights:  54%|█████▍    | 559/1026 [00:32<00:24, 18.88it/s]Loading weights:  56%|█████▋    | 579/1026 [00:33<00:24, 18.14it/s]Loading weights:  58%|█████▊    | 597/1026 [00:34<00:24, 17.45it/s]Loading weights:  59%|█████▉    | 605/1026 [00:35<00:29, 14.05it/s]Loading weights:  61%|██████    | 622/1026 [00:35<00:19, 20.64it/s]Loading weights:  61%|██████▏   | 629/1026 [00:36<00:26, 15.12it/s]Loading weights:  63%|██████▎   | 643/1026 [00:36<00:18, 21.24it/s]Loading weights:  63%|██████▎   | 651/1026 [00:37<00:24, 15.28it/s]Loading weights:  65%|██████▍   | 666/1026 [00:39<00:25, 14.37it/s]Loading weights:  65%|██████▌   | 672/1026 [00:40<00:31, 11.24it/s]Loading weights:  67%|██████▋   | 684/1026 [00:40<00:21, 15.93it/s]Loading weights:  74%|███████▎  | 756/1026 [00:40<00:04, 57.12it/s]Loading weights:  81%|████████▏ | 834/1026 [00:40<00:01, 111.69it/s]Loading weights:  89%|████████▊ | 909/1026 [00:40<00:00, 174.38it/s]Loading weights:  96%|█████████▋| 990/1026 [00:40<00:00, 248.03it/s]Loading weights: 100%|██████████| 1026/1026 [00:40<00:00, 25.19it/s]
+/home/wisp/astra-wisp/venv/lib/python3.12/site-packages/transformers/integrations/sdpa_attention.py:182: UserWarning: Flash Efficient attention on Current AMD GPU is still experimental. Enable it with TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1. (Triggered internally at /pytorch/aten/src/ATen/native/transformers/hip/sdp_utils.cpp:309.)
+  attn_output = torch.nn.functional.scaled_dot_product_attention(
+/home/wisp/astra-wisp/venv/lib/python3.12/site-packages/transformers/integrations/sdpa_attention.py:182: UserWarning: Mem Efficient attention on Current AMD GPU is still experimental. Enable it with TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL=1. (Triggered internally at /pytorch/aten/src/ATen/native/transformers/hip/sdp_utils.cpp:360.)
+  attn_output = torch.nn.functional.scaled_dot_product_attention(
+* Transformer model with 40 layers
+* Modifiable components:
+  * attn.o_proj: 40 modules total
+  * mlp.down_proj: 40 modules total
+
+Resident system RAM: 2.33 GB
+Allocated GPU VRAM: 65.42 GB
+Reserved GPU VRAM: 65.52 GB
+
+Loading batch size test prompts from mlabonne/harmless_alpaca...
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+* 256 prompts loaded
+
+Determining optimal batch size...
+* Trying batch size 1... Ok (8 tokens/s)
+* Trying batch size 2... Ok (12 tokens/s)
+* Trying batch size 4... Ok (16 tokens/s)
+* Trying batch size 8... Ok (20 tokens/s)
+* Trying batch size 16... Ok (23 tokens/s)
+* Trying batch size 32... Ok (25 tokens/s)
+* Trying batch size 64... Terminated
+exit 143 at 22:13:17

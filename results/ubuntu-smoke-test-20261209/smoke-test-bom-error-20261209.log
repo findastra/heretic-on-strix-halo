@@ -1,0 +1,124 @@
+start 21:07:18
+█░█░█▀▀░█▀▄░█▀▀░▀█▀░█░█▀▀  v2.1.0
+█▀█░█▀▀░█▀▄░█▀▀░░█░░█░█░░  https://heretic-project.org
+▀░▀░▀▀▀░▀░▀░▀▀▀░░▀░░▀░▀▀▀  https://github.com/p-e-w/heretic
+
+╭───────────────────── Traceback (most recent call last) ──────────────────────╮
+│ /home/wisp/heretic-on-strix-halo/scripts/heretic_headless.py:38 in <module>  │
+│                                                                              │
+│   35                                                                         │
+│   36 from heretic.main import main  # noqa: E402  (import after patching on  │
+│   37                                                                         │
+│ ❱ 38 sys.exit(main())                                                        │
+│   39                                                                         │
+│                                                                              │
+│ /home/wisp/astra-wisp/venv/lib/python3.12/site-packages/heretic/main.py:1502 │
+│ in main                                                                      │
+│                                                                              │
+│   1499 │   install()                                                         │
+│   1500 │                                                                     │
+│   1501 │   try:                                                              │
+│ ❱ 1502 │   │   run()                                                         │
+│   1503 │   except BaseException as error:                                    │
+│   1504 │   │   # Transformers appears to handle KeyboardInterrupt (or BaseEx │
+│   1505 │   │   # internally in some places, which can re-raise a different e │
+│                                                                              │
+│ /home/wisp/astra-wisp/venv/lib/python3.12/site-packages/heretic/main.py:231  │
+│ in run                                                                       │
+│                                                                              │
+│    228 │   try:                                                              │
+│    229 │   │   # The required argument "model" must be provided by the user, │
+│    230 │   │   # either on the command line or in the configuration file.    │
+│ ❱  231 │   │   settings = Settings()                                         │
+│    232 │   except ValidationError as error:                                  │
+│    233 │   │   print(f"[red]Configuration contains [bold]{error.error_count( │
+│    234                                                                       │
+│                                                                              │
+│ /home/wisp/astra-wisp/venv/lib/python3.12/site-packages/pydantic_settings/ma │
+│ in.py:258 in __init__                                                        │
+│                                                                              │
+│    255 │   │   sources, init_kwargs = (                                      │
+│    256 │   │   │   _build_sources                                            │
+│    257 │   │   │   if _build_sources is not None                             │
+│ ❱  258 │   │   │   else __pydantic_self__.__class__._settings_init_sources(  │
+│    259 │   │   │   │   _case_sensitive=_case_sensitive,                      │
+│    260 │   │   │   │   _nested_model_default_partial_update=_nested_model_de │
+│    261 │   │   │   │   _env_prefix=_env_prefix,                              │
+│                                                                              │
+│ /home/wisp/astra-wisp/venv/lib/python3.12/site-packages/pydantic_settings/ma │
+│ in.py:518 in _settings_init_sources                                          │
+│                                                                              │
+│    515 │   │   │   env_nested_max_split=env_nested_max_split,                │
+│    516 │   │   )                                                             │
+│    517 │   │   # Provide a hook to set built-in sources priority and add / r │
+│ ❱  518 │   │   sources = cls.settings_customise_sources(                     │
+│    519 │   │   │   cls,                                                      │
+│    520 │   │   │   init_settings=init_settings,                              │
+│    521 │   │   │   env_settings=env_settings,                                │
+│                                                                              │
+│ /home/wisp/astra-wisp/venv/lib/python3.12/site-packages/heretic/config.py:60 │
+│ 3 in settings_customise_sources                                              │
+│                                                                              │
+│   600 │   │   │   EnvSettingsSource(settings_cls, env_prefix="HERETIC_"),    │
+│   601 │   │   │   dotenv_settings,                                           │
+│   602 │   │   │   file_secret_settings,                                      │
+│ ❱ 603 │   │   │   TomlConfigSettingsSource(settings_cls, toml_file=_config_p │
+│   604 │   │   )                                                              │
+│   605 │                                                                      │
+│   606 │   @classmethod                                                       │
+│                                                                              │
+│ /home/wisp/astra-wisp/venv/lib/python3.12/site-packages/pydantic_settings/so │
+│ urces/providers/toml.py:51 in __init__                                       │
+│                                                                              │
+│   48 │   │   │   if toml_table_header is not None                            │
+│   49 │   │   │   else settings_cls.model_config.get('toml_table_header', ()) │
+│   50 │   │   )                                                               │
+│ ❱ 51 │   │   self.toml_data = self._read_files(self.toml_file_path, deep_mer │
+│   52 │   │                                                                   │
+│   53 │   │   if self._any_file_exists(self.toml_file_path):                  │
+│   54 │   │   │   for key in self.toml_table_header:                          │
+│                                                                              │
+│ /home/wisp/astra-wisp/venv/lib/python3.12/site-packages/pydantic_settings/so │
+│ urces/base.py:239 in _read_files                                             │
+│                                                                              │
+│   236 │   def _read_files(self, files: ConfigFileSourceType | None, deep_mer │
+│   237 │   │   vars: dict[str, Any] = {}                                      │
+│   238 │   │   for file_path in self._existing_files(files):                  │
+│ ❱ 239 │   │   │   updating_vars = self._read_file(file_path)                 │
+│   240 │   │   │   if deep_merge:                                             │
+│   241 │   │   │   │   vars = deep_update(vars, updating_vars)                │
+│   242 │   │   │   else:                                                      │
+│                                                                              │
+│ /home/wisp/astra-wisp/venv/lib/python3.12/site-packages/pydantic_settings/so │
+│ urces/providers/toml.py:64 in _read_file                                     │
+│                                                                              │
+│   61 │   def _read_file(self, file_path: Path | Traversable) -> dict[str, An │
+│   62 │   │   import_toml()                                                   │
+│   63 │   │   with file_path.open(mode='rb') as toml_file:                    │
+│ ❱ 64 │   │   │   return tomllib.load(toml_file)                              │
+│   65 │                                                                       │
+│   66 │   @classmethod                                                        │
+│   67 │   def _any_file_exists(cls, paths: ConfigFileSourceType | None) -> bo │
+│                                                                              │
+│ /usr/lib/python3.12/tomllib/_parser.py:66 in load                            │
+│                                                                              │
+│    63 │   │   raise TypeError(                                               │
+│    64 │   │   │   "File must be opened in binary mode, e.g. use `open('foo.t │
+│    65 │   │   ) from None                                                    │
+│ ❱  66 │   return loads(s, parse_float=parse_float)                           │
+│    67                                                                        │
+│    68                                                                        │
+│    69 def loads(s: str, /, *, parse_float: ParseFloat = float) -> dict[str,  │
+│                                                                              │
+│ /usr/lib/python3.12/tomllib/_parser.py:116 in loads                          │
+│                                                                              │
+│   113 │   │   │   │   pos, header = create_dict_rule(src, pos, out)          │
+│   114 │   │   │   pos = skip_chars(src, pos, TOML_WS)                        │
+│   115 │   │   elif char != "#":                                              │
+│ ❱ 116 │   │   │   raise suffixed_err(src, pos, "Invalid statement")          │
+│   117 │   │                                                                  │
+│   118 │   │   # 3. Skip comment                                              │
+│   119 │   │   pos = skip_comment(src, pos)                                   │
+╰──────────────────────────────────────────────────────────────────────────────╯
+TOMLDecodeError: Invalid statement (at line 1, column 1)
+exit 1 at 21:07:22
