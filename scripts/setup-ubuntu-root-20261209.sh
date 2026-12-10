@@ -7,7 +7,8 @@
 #
 #     sudo bash setup-ubuntu-root-20261209.sh [key.pub]
 #
-# With no key named, it uses the one .pub file in its own folder (for example on the USB stick).
+# With no key named, it uses the one .pub file in its own folder (for example on the USB stick). It takes
+# the kinds of key sshd accepts: ED25519, ECDSA, or RSA with 2048 bits or more (not DSA).
 # It copies itself and the key to /root/setup-ubuntu-root-20261209 and runs from there, so the stick can
 # come out. To run it again later: sudo bash /root/setup-ubuntu-root-20261209/setup-ubuntu-root-20261209.sh
 # Naming a key file on a later run changes the key, and the copy in /root keeps the new one.
@@ -24,11 +25,12 @@
 #   2. A standard account "wisp" (not an administrator) that can only log in with that key: its
 #      authorized_keys holds exactly that key. If a "wisp" account already exists and isn't a usable
 #      standard account (an administrator group, any sudo rights, or no login shell), it stops before
-#      changing anything. Its account and password are set never to expire, and its home must belong to
-#      it and be writable only by it (sshd ignores keys otherwise), or the setup stops. It and the
-#      account that ran sudo join the render and video groups (GPU access). Only then, and only once
-#      sshd's own report of the settings it will really apply (sshd -T) agrees for root, the sudo account
-#      and wisp, is SSH unmasked and started. If anything fails before that, SSH stays off, even after a
+#      changing anything; the same checks run again once it exists and is in its groups. Its account
+#      and password are set never to expire, and its home must belong to it and be writable only by it
+#      (sshd ignores keys otherwise), or the setup stops. It and the account that ran sudo join the
+#      render and video groups (GPU access). Only then, and only once sshd's own report of the settings
+#      it will really apply (sshd -T) agrees for root, the sudo account and wisp, and says it takes the
+#      key, is SSH unmasked and started. If anything fails before that, SSH stays off, even after a
 #      restart, and the setup stops.
 #   3. GPU memory: kernel options amdgpu.gttsize=114688 ttm.pages_limit=29360128, so the GPU can use up
 #      to 112 GB of the 128 GB as shared memory. Set the BIOS UMA Frame buffer Size to 512M as well.
@@ -165,7 +167,7 @@ apt_update() {  # apt-get's lock timeout covers dpkg's locks, not the package li
 }
 
 check_sshd() {  # what sshd will really apply to a login as $1, from this box and from another machine
-  local addr eff want
+  local addr eff want algos rsa_min key_ok
   for addr in 127.0.0.1 192.0.2.10; do
     eff="$(sshd -T -C "user=$1,host=client,addr=$addr")"
     for want in "${SSHD_MUST[@]}"; do
@@ -182,8 +184,42 @@ check_sshd() {  # what sshd will really apply to a login as $1, from this box an
       ssh_off || true
       fail 1 "$LINENO" "sshd has AllowUsers/AllowGroups/DenyUsers/DenyGroups lists this script doesn't check, so SSH is off"
     fi
+    # The run account's key must be a kind sshd takes (RSA: an rsa-sha2 algorithm, and RequiredRSASize).
+    algos=",$(awk '$1 == "pubkeyacceptedalgorithms" {print $2}' <<<"$eff"),"
+    rsa_min="$(awk '$1 == "requiredrsasize" {print $2}' <<<"$eff")"
+    key_ok=0
+    if [[ "$KEY_ALGO" == ssh-rsa ]]; then
+      if [[ "$algos" == *,rsa-sha2-512,* || "$algos" == *,rsa-sha2-256,* ]] && (( KEY_BITS >= ${rsa_min:-1024} )); then
+        key_ok=1
+      fi
+    elif [[ "$algos" == *",$KEY_ALGO,"* ]]; then
+      key_ok=1
+    fi
+    if (( ! key_ok )); then
+      ssh_off || true
+      fail 1 "$LINENO" "sshd wouldn't take the $KEY_ALGO key ($KEY_BITS bits) for $1 from $addr, so SSH is off"
+    fi
   done
-  echo "sshd, as it will really run, for $1: keys from ~/.ssh/authorized_keys only, no root login."
+  echo "sshd, as it will really run, for $1: keys from ~/.ssh/authorized_keys only, no root login,"
+  echo "and it takes the $KEY_ALGO key."
+}
+
+account_problem() {  # why $RUN_USER can't be the run account; prints nothing when it can
+  local why="" g shell
+  if [[ "$RUN_USER" == "${SUDO_USER:-}" ]]; then why="it is the account that ran sudo"; fi
+  if (( $(id -u "$RUN_USER") < 1000 )); then why="it is a system account"; fi
+  for g in sudo admin wheel lxd incus-admin docker libvirt disk; do
+    if [[ " $(id -nG "$RUN_USER") " == *" $g "* ]]; then why="it is in the $g group"; fi
+  done
+  if [[ "$(LC_ALL=C sudo -n -l -U "$RUN_USER" 2>&1 || true)" != *"is not allowed to run sudo"* ]]; then
+    why="sudo lets it run commands"
+  fi
+  shell="$(getent passwd "$RUN_USER" | cut -d: -f7)"
+  shell="${shell:-/bin/sh}"
+  if [[ "$shell" == */nologin || "$shell" == */false ]] || ! grep -qxF -- "$shell" /etc/shells; then
+    why="its login shell is $shell, which can't log in"
+  fi
+  printf '%s\n' "$why"
 }
 
 sshd_unchecked() {  # lines sshd reads as Match or Include, except Ubuntu's own Include of its drop-in folder
@@ -250,23 +286,23 @@ if ! ssh-keygen -l -f <(printf '%s\n' "$KEY_LINE") >/dev/null 2>&1; then
   echo "$KEY isn't an SSH public key. Nothing changed."
   exit 1
 fi
+# Only the kinds of key sshd here takes (no DSA), as a plain .pub line with no options in front.
+key_re='^(ssh-ed25519|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com|ssh-rsa) [A-Za-z0-9+/]+=*( .*)?$'
+if [[ ! "$KEY_LINE" =~ $key_re ]]; then
+  echo "$KEY isn't a plain ED25519, ECDSA or RSA public key, the kinds this computer's SSH server takes."
+  echo "Nothing changed."
+  exit 1
+fi
+KEY_ALGO="${BASH_REMATCH[1]}"
+KEY_BITS="$(ssh-keygen -l -f <(printf '%s\n' "$KEY_LINE") | awk '{print $1}')"
+if [[ "$KEY_ALGO" == ssh-rsa ]] && (( KEY_BITS < 2048 )); then
+  echo "$KEY is a $KEY_BITS-bit RSA key; use 2048 bits or more (or an ED25519 key). Nothing changed."
+  exit 1
+fi
 
 # An existing "wisp" is reused only if it is a plain standard account (for example from an earlier run).
 if id -u "$RUN_USER" >/dev/null 2>&1; then
-  why=""
-  if [[ "$RUN_USER" == "${SUDO_USER:-}" ]]; then why="it is the account that ran sudo"; fi
-  if (( $(id -u "$RUN_USER") < 1000 )); then why="it is a system account"; fi
-  for g in sudo admin wheel lxd incus-admin docker libvirt disk; do
-    if [[ " $(id -nG "$RUN_USER") " == *" $g "* ]]; then why="it is in the $g group"; fi
-  done
-  if [[ "$(LC_ALL=C sudo -n -l -U "$RUN_USER" 2>&1 || true)" != *"is not allowed to run sudo"* ]]; then
-    why="sudo lets it run commands"
-  fi
-  shell="$(getent passwd "$RUN_USER" | cut -d: -f7)"
-  shell="${shell:-/bin/sh}"
-  if [[ "$shell" == */nologin || "$shell" == */false ]] || ! grep -qxF -- "$shell" /etc/shells; then
-    why="its login shell is $shell, which can't log in"
-  fi
+  why="$(account_problem)"
   if [[ -n "$why" ]]; then
     echo "An account named $RUN_USER already exists, but $why, so this script won't use it."
     echo "Nothing changed. If you named your own account $RUN_USER when installing Ubuntu, that's the clash."
@@ -354,6 +390,12 @@ usermod --password '*' "$RUN_USER"   # no password at all: the key is the only w
 # An expired account, or a password that "must be changed", would refuse even a key login.
 chage --lastday "$(date +%F)" --maxdays -1 --inactive -1 --expiredate -1 "$RUN_USER"
 usermod -aG render,video "$RUN_USER"
+# The same checks as for an existing account, now that it exists and is in its groups: a sudoers rule for
+# all users, or for render or video, would show up here.
+why="$(account_problem)"
+if [[ -n "$why" ]]; then
+  fail 1 "$LINENO" "$RUN_USER can't be the run account: $why"
+fi
 home="$(getent passwd "$RUN_USER" | cut -d: -f6)"
 # sshd only reads keys under a home that belongs to the account (or root) and that no one else can write.
 if [[ ! -d "$home" ]]; then

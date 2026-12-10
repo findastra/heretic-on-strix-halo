@@ -90,7 +90,8 @@ step "PyTorch 2.9.1 for ROCm 7.2.1 (AMD's Linux wheels, about 2 GB)"
 for w in "${WHEELS[@]}"; do
   fetch "$RADEON/${w//+/%2B}" "$ROOT/downloads/wheels/$w"
 done
-"$PY" -m pip install --no-cache-dir "${WHEELS[@]/#/$ROOT/downloads/wheels/}" > "$ROOT/logs/02-torch.log" 2>&1
+# The inner quotes keep bash 5.2 from reading an "&" in ROOT as "the matched text".
+"$PY" -m pip install --no-cache-dir "${WHEELS[@]/#/"$ROOT/downloads/wheels/"}" > "$ROOT/logs/02-torch.log" 2>&1
 
 # ---- Heretic ----------------------------------------------------------------------------------
 step "Heretic 2.1.0, with AMD's torch held in place"
