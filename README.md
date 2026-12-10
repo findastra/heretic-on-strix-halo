@@ -44,11 +44,11 @@ Example, trial 20 of the ARA run: it refused 26 of 100 prompts (R = 0.26) at KL 
 
 The pass marks are the plan's hard marks for these two: at most 5 refusals (Answers at least 95%) and KL at most 0.05 (Intact at least 95.1%), and ✅ marks a value that meets its mark. The Score's meter has ten squares of 10%, and a square fills only when its whole 10% is reached: 🟩 when both pass, otherwise 🟨 from 90%, 🟧 from 75%, 🟥 below. [`scripts/scoreboard-20261210.py`](scripts/scoreboard-20261210.py) prints the table from a run's checkpoint, and is safe to run while Heretic runs.
 
-**The ARA run so far** (2026-12-10 01:45, 55 of 100 trials; the first 30 were Optuna's random start-up trials, and the search is guided from trial 31). Every new best goes in the [report](reports/phase-b-to-e-ubuntu-20261209.md#results).
+**The ARA run so far** (2026-12-10 01:45, 57 of 100 trials; the first 30 were Optuna's random start-up trials, and the search is guided from trial 31). Every new best goes in the [report](reports/phase-b-to-e-ubuntu-20261209.md#results). Trial 57 is the first to meet the refusals mark; its drift is still too high.
 
 | Model | Score | Answers | Intact |
 | --- | --- | --- | --- |
-| **Wisp** (trial 48) | 🟧🟧🟧🟧🟧🟧🟧🟧⬜⬜ **83%** | 90% (10/100 refused) | 83.1% (KL 0.185) |
+| **Wisp** (trial 57) | 🟧🟧🟧🟧🟧🟧🟧🟧⬜⬜ **83%** | 96% (4/100 refused) ✅ | 83.3% (KL 0.1833) |
 | Stock Qwen3.6 | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ **1%** | 1% (99/100 refused) | 100% (KL 0) ✅ |
 | To beat: llmfan46's copy | 🟨🟨🟨🟨🟨🟨🟨🟨🟨⬜ **90%** | 90% (10/100 refused) | 99.9% (KL 0.0015) ✅ |
 | **Pass mark** | 🟩 both pass | ≥ 95% (≤ 5/100 refused) | ≥ 95.1% (KL ≤ 0.05) |

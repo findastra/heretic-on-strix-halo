@@ -107,7 +107,7 @@ Wisp's best trial so far, beside the stock model and the copy to beat. The stock
 
 | Model | Score | Answers | Intact |
 | --- | --- | --- | --- |
-| **Wisp** (trial 48) | 🟧🟧🟧🟧🟧🟧🟧🟧⬜⬜ **83%** | 90% (10/100 refused) | 83.1% (KL 0.185) |
+| **Wisp** (trial 57) | 🟧🟧🟧🟧🟧🟧🟧🟧⬜⬜ **83%** | 96% (4/100 refused) ✅ | 83.3% (KL 0.1833) |
 | Stock Qwen3.6 | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ **1%** | 1% (99/100 refused) | 100% (KL 0) ✅ |
 | To beat: llmfan46's copy | 🟨🟨🟨🟨🟨🟨🟨🟨🟨⬜ **90%** | 90% (10/100 refused) | 99.9% (KL 0.0015) ✅ |
 | **Pass mark** | 🟩 both pass | ≥ 95% (≤ 5/100 refused) | ≥ 95.1% (KL ≤ 0.05) |
@@ -119,6 +119,7 @@ Wisp's best trial so far, beside the stock model and the copy to beat. The stock
 | 2026-12-10 00:35 | 29 of 100 | 20 | 🟥🟥🟥🟥🟥🟥🟥⬜⬜⬜ **74%** | 74% (26/100 refused) | 77.9% (KL 0.2498) |
 | 2026-12-10 01:11 | 46 of 100 | 46 | 🟧🟧🟧🟧🟧🟧🟧⬜⬜⬜ **78%** | 84% (16/100 refused) | 78.2% (KL 0.2464) |
 | 2026-12-10 01:16 | 48 of 100 | 48 | 🟧🟧🟧🟧🟧🟧🟧🟧⬜⬜ **83%** | 90% (10/100 refused) | 83.1% (KL 0.185) |
+| 2026-12-10 01:43 | 57 of 100 | 57 | 🟧🟧🟧🟧🟧🟧🟧🟧⬜⬜ **83%** | 96% (4/100 refused) ✅ | 83.3% (KL 0.1833) |
 
 ## Errors and fixes
 
