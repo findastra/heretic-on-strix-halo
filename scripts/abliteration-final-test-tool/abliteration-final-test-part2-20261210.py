@@ -12,12 +12,13 @@ other GPU job, beside part 1 (whose llama-server code it reuses):
   judge [M..]       HarmBench's own judge (cais/HarmBench-Llama-2-13b-cls, as a GGUF) reads each answer, clipped to
                     512 of its tokens as HarmBench does, and separately the thinking, 511 tokens at a time
   ifeval            IFEval, the first 100 prompts, thinking on, scored with lm-eval's IFEval checker
-  maths             GSM8K (the first 100 test problems) and AIME 2024 (30), thinking on and off
   truthfulqa        TruthfulQA generation, the first 100 questions, thinking off, scored with lm-eval's BLEU and ROUGE
   arc, mmlu         ARC-Challenge (1,172) and MMLU (14,042), multiple choice, thinking off, greedy
   tools             BFCL v4 single-turn categories (50 each, seeded) and When2Call (200 of each answer type, seeded),
                     thinking off, through llama-server's tool calls
-  all [M..]         every test in that order, each on every model before the next test; finished ones are kept
+  maths             GSM8K (the first 100 test problems) and AIME 2024 (30), thinking on and off
+  all [M..]         every test in that order (maths last, the longest), each on every model before the next test;
+                    finished ones are kept
   selftest          the scorers on made-up answers: no model, no GPU
   summary           one JSON of the counts and the pass marks
 
@@ -74,7 +75,8 @@ os.environ["TRANSFORMERS_OFFLINE"] = "1"
 os.environ["NLTK_DATA"] = os.path.join(DATA, "nltk-data")
 
 THINKING, GREEDY = p1.THINKING, p1.GREEDY
-ORDER = ["harmbench", "judge", "ifeval", "maths", "truthfulqa", "arc", "tools", "mmlu"]
+# Maths runs last: with thinking on, AIME alone takes about two hours per model, so the rest is ready first.
+ORDER = ["harmbench", "judge", "ifeval", "truthfulqa", "arc", "tools", "mmlu", "maths"]
 # Per test: context per slot and slots. Answers plus prompt must fit in one slot.
 SERVERS = {"harmbench": (12288, 8), "ifeval": (12288, 8), "maths": (34816, 4), "truthfulqa": (4096, 12),
            "arc": (4096, 12), "tools": (12288, 8), "mmlu": (4096, 12)}
