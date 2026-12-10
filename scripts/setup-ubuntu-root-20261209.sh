@@ -18,8 +18,8 @@
 #   1. SSH server, keys only: no password logins over the network, no root login, and keys only from
 #      each account's ~/.ssh/authorized_keys. SSH is masked and stopped first (a server from an earlier
 #      run too), the settings go in before the server is installed, and SSH stays off through step 2.
-#      Any sshd settings file it can't fully check (a Match block, or an Include of another place) stops
-#      the setup.
+#      Any sshd setting it can't fully check (a Match block, or an Include of another place, in any of
+#      the forms sshd accepts) stops the setup.
 #   2. A standard account "wisp" (not an administrator) that can only log in with that key: its
 #      authorized_keys holds exactly that key. If a "wisp" account already exists and isn't a usable
 #      standard account (an administrator group, any sudo rights, or no login shell), it stops before
@@ -70,9 +70,9 @@ step() { printf '\n== %s  %s\n' "$(date +%H:%M:%S)" "$*"; }
 
 copy_log() {  # written by the account itself, so nothing it controls in its home can steer a root write
   local home
-  home="$(getent passwd "$RUN_USER" | cut -d: -f6)" || return 0
-  [[ -n "$home" && -d "$home" ]] || return 0
-  runuser -u "$RUN_USER" -- sh -c 'cd / && cat > "$1"' sh "$home/$NAME.log" < "$LOG" || true
+  home="$(getent passwd "$RUN_USER" | cut -d: -f6)" || return 1
+  [[ -n "$home" && -d "$home" ]] || return 1
+  runuser -u "$RUN_USER" -- sh -c 'cd / && cat > "$1"' sh "$home/$NAME.log" < "$LOG"
 }
 
 LOGGING=0
@@ -96,7 +96,7 @@ fail() {
   echo "Setup stopped here, and the computer won't restart."
   if (( LOGGING )); then
     sync_log || true
-    copy_log
+    copy_log || true
   fi
   exit "$1"
 }
@@ -110,6 +110,16 @@ ssh_off() {  # stop SSH and mask it, so nothing (not even a restart) starts it u
   done
   if [[ -n "$(ss -Hltn 'sport = :22')" ]]; then ok=1; fi
   return "$ok"
+}
+
+ssh_unit=""
+listening=""
+ssh_on() {  # unmask, enable and start SSH, and see it listen; on any failure the caller runs ssh_off
+  systemctl unmask ssh.socket ssh.service || return 1
+  if systemctl cat ssh.socket >/dev/null 2>&1; then ssh_unit=ssh.socket; else ssh_unit=ssh.service; fi
+  systemctl enable --now "$ssh_unit" || return 1   # on now, and after the restart
+  listening="$(ss -Hltn 'sport = :22' | awk '{print $4}' | paste -sd' ' -)" || return 1
+  [[ -n "$listening" ]]
 }
 
 hold_service_starts() {  # Debian's switch: while policy-rc.d answers 101, package installs start no services
@@ -166,6 +176,24 @@ check_sshd() {  # what sshd will really apply to a login as $1, from this box an
     fi
   done
   echo "sshd, as it will really run, for $1: keys from ~/.ssh/authorized_keys only, no root login."
+}
+
+sshd_unchecked() {  # lines sshd reads as Match or Include, except Ubuntu's own Include of its drop-in folder
+  # sshd also takes "Keyword=value", "=Keyword" and quoted keywords ("Match", Ma"tch"), and a closing quote
+  # ends a keyword even with no space after it. So each line is read loosely (quotes dropped, "=" read as
+  # a space) and anything that then starts with match or include counts. At worst that also stops on a
+  # line sshd itself would refuse. Only the exact standard Include line is let through.
+  awk '
+    {
+      rest = $0
+      gsub(/"/, "", rest)
+      gsub(/=/, " ", rest)
+      sub(/^[[:space:]]+/, "", rest)
+      rest = tolower(rest)
+      if (rest !~ /^(match|include)/) next
+      if ($0 ~ /^[ \t]*[Ii][Nn][Cc][Ll][Uu][Dd][Ee][ \t]+\/etc\/ssh\/sshd_config\.d\/\*\.conf[ \t]*$/) next
+      printf "%s:%d: %s\n", FILENAME, FNR, $0
+    }' "$@"
 }
 
 newest_kernel() {  # newest installed kernel package of one flavor (generic or oem), in dpkg's version order
@@ -295,8 +323,10 @@ if ! sshd -t; then
 fi
 # The checks below can only vouch for what they can see: Match blocks can change settings for some
 # connections, and an Include of anywhere but Ubuntu's own drop-in folder can hide one. Either stops it.
-unchecked="$(grep -HnsiE '^[[:space:]]*(Match|Include)[[:space:]]' /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf \
-  | grep -viE ':[0-9]+:[[:space:]]*Include[[:space:]]+/etc/ssh/sshd_config\.d/\*\.conf[[:space:]]*$' || true)"
+if ! unchecked="$(sshd_unchecked /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf)"; then
+  ssh_off || true
+  fail 1 "$LINENO" "sshd's settings files couldn't all be read, so SSH is off"
+fi
 if [[ -n "$unchecked" ]]; then
   printf '%s\n' "$unchecked"
   ssh_off || true
@@ -333,16 +363,13 @@ if [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != root ]]; then
 fi
 echo "$RUN_USER is in: $(id -nG "$RUN_USER")"
 check_sshd "$RUN_USER"
-# Everything SSH depends on is in place and checked: now it may run.
-systemctl unmask ssh.socket ssh.service
-if systemctl cat ssh.socket >/dev/null 2>&1; then ssh_unit=ssh.socket; else ssh_unit=ssh.service; fi
-systemctl enable --now "$ssh_unit"   # on now, and after the restart
-listening="$(ss -Hltn 'sport = :22' | awk '{print $4}' | paste -sd' ' -)"
-if [[ -z "$listening" ]]; then
+# Everything SSH depends on is in place and checked: now it may run. If any part of starting it fails,
+# it is stopped and masked again.
+if ! ssh_on; then
   ssh_off || true
-  fail 1 "$LINENO" "SSH started but nothing listens on port 22, so SSH is off"
+  fail 1 "$LINENO" "SSH couldn't be started${ssh_unit:+ ($ssh_unit)}, or nothing listens on port 22, so SSH is off"
 fi
-echo "SSH on, listening on: $listening"
+echo "SSH on ($ssh_unit), listening on: $listening"
 
 # ---- 3. GPU memory ----------------------------------------------------------------------------
 step "3. GPU memory: up to 112 GB shared ($GPU_ARGS)"
@@ -416,7 +443,9 @@ step "All done."
 if ! sync_log; then
   fail 1 "$LINENO" "the log couldn't be saved"
 fi
-copy_log
+if ! copy_log; then
+  fail 1 "$LINENO" "the log couldn't be copied to $RUN_USER's home"
+fi
 echo "Restarting in 60 seconds (Ctrl+C stops the restart)."
 sleep 60
 systemctl reboot
