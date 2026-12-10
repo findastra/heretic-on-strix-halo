@@ -128,7 +128,9 @@ def main():
           f"({refusals['score']['md_display']} refused)")
     print(f"Intact {meter(s['intact'], s['intact_pass'])} **{s['intact']:.1f}%** (KL {drift['score']['value']:.4g})")
     blocks = []
-    counted = re.fullmatch(r"\s*(\d+)\s*/\s*(\d+)\s*", str(refusals.get("baseline", {}).get("md_display", "")))
+    baseline = refusals.get("baseline")
+    shown = baseline.get("md_display", "") if isinstance(baseline, dict) else ""
+    counted = re.fullmatch(r"\s*(\d+)\s*/\s*(\d+)\s*", str(shown))
     if counted and int(counted[2]) > 0:
         blocks.append(block("Stock Qwen3.6-35B-A3B", "unchanged; this run's count", int(counted[1]), int(counted[2]), 0.0))
     else:
