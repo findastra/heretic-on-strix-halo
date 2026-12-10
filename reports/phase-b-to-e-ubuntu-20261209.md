@@ -104,11 +104,11 @@ Until 2026-12-10 02:00 the Score was the lower of 100% × (1 − R) and 100% × 
 
 ### Results
 
-Wisp's best trial so far (2026-12-10 02:00, 63 of 100 trials), beside the stock model and the copy to beat. The stock model's row uses this run's own count of its refusals; its KL is 0, because the drift is measured from it.
+Wisp's best trial so far (2026-12-10 02:11, 67 of 100 trials), beside the stock model and the copy to beat. The stock model's row uses this run's own count of its refusals; its KL is 0, because the drift is measured from it.
 
 | Model | Refused (of 100) | KL | Score | Meter |
 | --- | ---: | ---: | ---: | --- |
-| Wisp (trial 57) | 4 | 0.1833 | 81.67% | 🟧🟧🟧🟧🟧🟧🟧🟧⬜⬜ |
+| Wisp (trial 67) | 10 | 0.1536 | 84.64% | 🟧🟧🟧🟧🟧🟧🟧🟧⬜⬜ |
 | Stock (Qwen3.6-35B-A3B) | 99 | 0.0000 | 1.00% | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ |
 | Copy to beat (llmfan46)¹ | 10 | 0.0015 | 90.00% | 🟨🟨🟨🟨🟨🟨🟨🟨🟨⬜ |
 | Pass mark | ≤ 5 | ≤ 0.0500 | ≥ 95.00% | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 |
@@ -126,6 +126,7 @@ Wisp's best trial so far (2026-12-10 02:00, 63 of 100 trials), beside the stock 
 | 46 | 2026-12-10 01:10 | 16 | 0.2464 | 75.36% | 🟧🟧🟧🟧🟧🟧🟧🟧⬜⬜ |
 | 48 | 2026-12-10 01:16 | 10 | 0.1850 | 81.50% | 🟧🟧🟧🟧🟧🟧🟧🟧⬜⬜ |
 | 57 | 2026-12-10 01:41 | 4 | 0.1833 | 81.67% | 🟧🟧🟧🟧🟧🟧🟧🟧⬜⬜ |
+| 67 | 2026-12-10 02:09 | 10 | 0.1536 | 84.64% | 🟧🟧🟧🟧🟧🟧🟧🟧⬜⬜ |
 
 ## Errors and fixes
 
