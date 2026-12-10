@@ -10,16 +10,19 @@
 # With no key named, it uses the one .pub file in its own folder (for example on the USB stick).
 # It copies itself and the key to /root/setup-ubuntu-root-20261209 and runs from there, so the stick can
 # come out. To run it again later: sudo bash /root/setup-ubuntu-root-20261209/setup-ubuntu-root-20261209.sh
+# Naming a key file on a later run changes the key, and the copy in /root keeps the new one.
 # Everything it prints also goes to /var/log/setup-ubuntu-root-20261209.log, and a copy of that log goes
 # to the new account's home so the rest of the setup can read it over SSH.
 #
 # What it does, in order (every step is safe to run again):
-#   1. SSH server on, keys only: no password logins over the network, no root login. The settings are in
-#      place before the server is installed, and checked the way sshd will really apply them.
+#   1. SSH server on, keys only: no password logins over the network, no root login, and keys only from
+#      each account's ~/.ssh/authorized_keys. The settings go in before the server is installed, the
+#      install may not start it, and it starts only once sshd's own report of the settings it will really
+#      apply (sshd -T) agrees. If it doesn't, SSH stays off and the setup stops.
 #   2. A standard account "wisp" (not an administrator) that can only log in with that key: its
 #      authorized_keys holds exactly that key. If a "wisp" account already exists and isn't a standard
-#      account, it stops before changing anything. It and the account that ran sudo join the render and
-#      video groups (GPU access).
+#      account (an administrator group, or any sudo rights), it stops before changing anything. It and
+#      the account that ran sudo join the render and video groups (GPU access).
 #   3. GPU memory: kernel options amdgpu.gttsize=114688 ttm.pages_limit=29360128, so the GPU can use up
 #      to 112 GB of the 128 GB as shared memory. Set the BIOS UMA Frame buffer Size to 512M as well.
 #   4. No sleep or hibernate, so overnight runs aren't cut off.
@@ -29,7 +32,8 @@
 #   6. AMD ROCm 7.2.1 with AMD's own installer (its SHA-256 is pinned below) and the inbox kernel driver
 #      (--no-dkms), as AMD's Ryzen guide says, then a check that 7.2.1 is what got installed. The
 #      installer's apt sources (repo.radeon.com) stay set up for ROCm updates.
-#   7. Restarts after 60 seconds. If any step fails it stops there, says which, and restarts nothing.
+#   7. Restarts the computer after 60 seconds. If any step fails, it stops there, says which, and doesn't
+#      restart the computer.
 #
 # By Astra.
 
@@ -47,6 +51,15 @@ GPU_ARGS="amdgpu.gttsize=114688 ttm.pages_limit=29360128"
 AMD_MIN_HWE_KERNEL="6.17.0-19.19~24.04.2"
 AMD_MIN_OEM_KERNEL="6.14.0-1018"
 RUN_USER=wisp
+SSHD_DROPIN=/etc/ssh/sshd_config.d/10-keys-only-20261209.conf
+POLICY_RC=/usr/sbin/policy-rc.d
+# What sshd must really apply (lines of sshd -T) to every login it is asked about: keys only, read from
+# ~/.ssh/authorized_keys and nowhere else, no root.
+SSHD_MUST=(
+  'passwordauthentication no' 'kbdinteractiveauthentication no' 'permitrootlogin no'
+  'pubkeyauthentication yes' 'authorizedkeysfile .ssh/authorized_keys' 'authorizedkeyscommand none'
+  'authorizedprincipalsfile none' 'trustedusercakeys none' 'hostbasedauthentication no'
+)
 
 step() { printf '\n== %s  %s\n' "$(date +%H:%M:%S)" "$*"; }
 
@@ -61,10 +74,26 @@ fail() {
   trap - ERR
   echo
   echo "STOPPED: line $2 failed (exit $1): $3"
-  echo "Nothing was restarted. The whole log is $LOG"
+  echo "Setup stopped here, and the computer won't restart. The whole log is $LOG"
   sleep 1
   copy_log
   exit "$1"
+}
+
+stop_ssh() { systemctl stop ssh.socket ssh.service >/dev/null 2>&1 || true; }
+
+hold_service_starts() {  # Debian's switch: while policy-rc.d answers 101, package installs start no services
+  if [[ -e "$POLICY_RC" ]] && ! grep -qsF "$NAME" "$POLICY_RC"; then
+    fail 1 "$LINENO" "$POLICY_RC already exists, so something else controls service starts; left as it is"
+  fi
+  trap 'rm -f "$POLICY_RC"' EXIT
+  printf '#!/bin/sh\n# %s: no service starts while openssh-server installs\nexit 101\n' "$NAME" > "$POLICY_RC"
+  chmod 755 "$POLICY_RC"
+}
+
+release_service_starts() {
+  rm -f "$POLICY_RC"
+  trap - EXIT
 }
 
 APT_WAITED_OUT=0
@@ -91,16 +120,22 @@ apt_update() {  # apt-get's lock timeout covers dpkg's locks, not the package li
   return 1
 }
 
-check_sshd() {  # what sshd really applies to a login as $1, from this box and from another machine
-  local addr eff
+check_sshd() {  # what sshd will really apply to a login as $1, from this box and from another machine
+  local addr eff want
   for addr in 127.0.0.1 192.0.2.10; do
     eff="$(sshd -T -C "user=$1,host=client,addr=$addr")"
-    if ! grep -qx 'passwordauthentication no' <<<"$eff" || ! grep -qx 'kbdinteractiveauthentication no' <<<"$eff" \
-      || ! grep -qx 'permitrootlogin no' <<<"$eff"; then
-      fail 1 "$LINENO" "sshd would still allow password or root logins for $1 from $addr"
+    for want in "${SSHD_MUST[@]}"; do
+      if ! grep -qxF -- "$want" <<<"$eff"; then
+        stop_ssh
+        fail 1 "$LINENO" "sshd would not apply '$want' to $1 from $addr, so SSH is off"
+      fi
+    done
+    if grep -qx 'gssapiauthentication yes' <<<"$eff"; then
+      stop_ssh
+      fail 1 "$LINENO" "sshd would allow GSSAPI logins for $1 from $addr, so SSH is off"
     fi
   done
-  echo "sshd, as it will really run, for $1: keys only, no root login."
+  echo "sshd, as it will really run, for $1: keys from ~/.ssh/authorized_keys only, no root login."
 }
 
 newest_kernel() {  # newest installed kernel package of one flavor (generic or oem), in dpkg's version order
@@ -149,9 +184,12 @@ if id -u "$RUN_USER" >/dev/null 2>&1; then
   why=""
   if [[ "$RUN_USER" == "${SUDO_USER:-}" ]]; then why="it is the account that ran sudo"; fi
   if (( $(id -u "$RUN_USER") < 1000 )); then why="it is a system account"; fi
-  for g in sudo admin wheel lxd docker; do
+  for g in sudo admin wheel lxd incus-admin docker libvirt disk; do
     if [[ " $(id -nG "$RUN_USER") " == *" $g "* ]]; then why="it is in the $g group"; fi
   done
+  if [[ "$(LC_ALL=C sudo -n -l -U "$RUN_USER" 2>&1 || true)" != *"is not allowed to run sudo"* ]]; then
+    why="sudo lets it run commands"
+  fi
   if [[ -n "$why" ]]; then
     echo "An account named $RUN_USER already exists, and $why, so it isn't a standard account."
     echo "Nothing changed. If you named your own account $RUN_USER when installing Ubuntu, that's the clash."
@@ -159,12 +197,14 @@ if id -u "$RUN_USER" >/dev/null 2>&1; then
   fi
 fi
 
-# Run from a copy in $WORK: the stick can come out, and a second run works the same way.
+# Run from a copy in $WORK, so the stick can come out. The copy always keeps the key this run uses, so a
+# later run without a key file uses the newest one.
 SELF="$(readlink -f "${BASH_SOURCE[0]}")"
+install -d -m 700 "$WORK"
+printf '%s\n' "$KEY_LINE" > "$WORK/key.pub.new"
+mv -f "$WORK/key.pub.new" "$WORK/key.pub"
 if [[ "$SELF" != "$WORK/$NAME.sh" && -z "${SETUP_FROM_COPY:-}" ]]; then
-  mkdir -p "$WORK"
   cp -f "$SELF" "$WORK/$NAME.sh"
-  printf '%s\n' "$KEY_LINE" > "$WORK/key.pub"
   exec env SETUP_FROM_COPY=1 bash "$WORK/$NAME.sh" "$WORK/key.pub"
 fi
 
@@ -173,31 +213,49 @@ exec > >(tee -a "$LOG") 2>&1 </dev/null
 trap 'fail $? $LINENO "$BASH_COMMAND"' ERR
 
 step "Running from $WORK. You can take the stick out now."
-echo "Key: $(ssh-keygen -l -f "$WORK/key.pub" | awk '{print $1, $2, $NF}')"
+echo "Key: $(ssh-keygen -l -f <(printf '%s\n' "$KEY_LINE") | awk '{print $1, $2, $NF}')"
 
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
 APT=(apt-get -y -o DPkg::Lock::Timeout=900 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold)
 
 # ---- 1. SSH server, keys only -----------------------------------------------------------------
 step "1. SSH server, keys only"
-# The settings go in first, so the server never listens with password logins on, not even while installing.
+# The settings go in first, the install may not start the server, and it starts only after the checks.
 mkdir -p /etc/ssh/sshd_config.d
-cat > /etc/ssh/sshd_config.d/10-keys-only-20261209.conf <<'EOF'
-# setup-ubuntu-root-20261209.sh: SSH logins with keys only.
+cat > "$SSHD_DROPIN" <<'EOF'
+# setup-ubuntu-root-20261209.sh: SSH logins with keys only, from ~/.ssh/authorized_keys only.
 PasswordAuthentication no
 KbdInteractiveAuthentication no
 PermitRootLogin no
+PubkeyAuthentication yes
+AuthorizedKeysFile .ssh/authorized_keys
+AuthorizedPrincipalsFile none
+TrustedUserCAKeys none
+HostbasedAuthentication no
+GSSAPIAuthentication no
 EOF
 apt_update
 wait_for_apt
+hold_service_starts
 "${APT[@]}" install openssh-server
+release_service_starts
 install -d -m 0755 /run/sshd   # sshd -t and -T need it, and it only exists once sshd has run
-sshd -t
+if ! sshd -t; then
+  stop_ssh
+  fail 1 "$LINENO" "sshd's settings don't parse, so SSH is off"
+fi
+if grep -HnsiE '^[[:space:]]*Match[[:space:]]' /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf; then
+  stop_ssh
+  fail 1 "$LINENO" "sshd's settings have Match blocks (listed above), which can change logins for some connections, so SSH is off"
+fi
 check_sshd root
 if [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != root ]]; then check_sshd "$SUDO_USER"; fi
-systemctl try-restart ssh.service
+systemctl try-restart ssh.service   # a server left running by an earlier run picks up the checked settings
 if [[ -z "$(ss -Hltn 'sport = :22')" ]]; then
   systemctl start ssh.socket 2>/dev/null || systemctl start ssh.service
+fi
+if ! systemctl is-enabled --quiet ssh.socket && ! systemctl is-enabled --quiet ssh.service; then
+  systemctl enable ssh.socket   # so SSH is back after the restart
 fi
 echo "SSH listening on: $(ss -Hltn 'sport = :22' | awk '{print $4}' | paste -sd' ' -)"
 
@@ -220,7 +278,7 @@ runuser -u "$RUN_USER" -- sh -c '
   printf "%s\n" "$2" > "$1/authorized_keys.new"
   mv -f "$1/authorized_keys.new" "$1/authorized_keys"
 ' sh "$home/.ssh" "$KEY_LINE"
-echo "$home/.ssh/authorized_keys holds exactly this one key."
+echo "$home/.ssh/authorized_keys holds exactly this one key, and sshd reads keys from no other file."
 if [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != root ]]; then
   usermod -aG render,video "$SUDO_USER"
 fi
@@ -295,7 +353,6 @@ step "7. Checks"
 echo "Boot menu entries with the GPU memory options: $(grep -c 'ttm.pages_limit=29360128' /boot/grub/grub.cfg || true)"
 echo "This computer's addresses: $(hostname -I)"
 echo "The restart turns on the new kernel, the GPU memory options and the new groups."
-trap - ERR
 step "All done. Restarting in 60 seconds (Ctrl+C stops the restart)."
 sleep 1
 copy_log
