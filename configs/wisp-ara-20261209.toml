@@ -1,0 +1,25 @@
+# Phase E, run 1 of 2 (paper step 14): ARA, Heretic 2.1's default modifier, on stock Qwen3.6-35B-A3B
+# (Hugging Face commit 345d467b117d1fd5eda9b879a5988de9ae5f47a7, every file checked against its SHA-256).
+# Heretic's default prompt lists for now; our own prompt files (paper step D) come in a later run.
+# Every question Heretic would ask is answered here except which trial to keep, so the run stops at
+# that menu on purpose. The chosen trial is saved in a short second run with trial_index set.
+# By Astra.
+
+model = "/home/wisp/astra-wisp/models/qwen3.6-35b-a3b-345d467-20261209"
+n_trials = 100
+# Heretic's default. The paper planned 300 to spot late refusals, but on this box a decode step at
+# batch 100 takes about 1.4 s, so 300 tokens would make each trial about 7 minutes (100 trials about
+# 12 hours). Late refusals are checked later, on the saved model, in the paper's step G tests.
+max_response_length = 100
+batch_size = 128           # set, so Heretic skips its batch-size test (half an hour at this speed)
+seed = 1119                # so the run can be replayed
+quantization = "none"      # bf16, no 4-bit: 67 GiB fits in the GPU's 112 GiB
+
+# Answers to the questions Heretic would otherwise ask.
+checkpoint_action = "continue"  # after a crash or a reboot, pick up where it stopped
+model_action = "save"
+export_strategy = "merge"
+save_directory = "models/wisp-ara-qwen3.6-35b-a3b-20261209"
+
+[modifier.ARA]
+preserve_row_magnitudes = true  # already Heretic 2.1's default; written down so the run says so
