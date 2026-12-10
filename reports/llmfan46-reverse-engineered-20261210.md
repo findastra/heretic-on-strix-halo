@@ -99,6 +99,17 @@ Real scenario
 - `KL_sum = 0.0386`
 - The whole copy measures 0.0423, 10% above the sum. So each part costs its own drift, while refusals drop only once every part is edited.
 
+## Why its card shows less drift
+
+The card gives 10 refused at KL 0.0015, with the stock model refusing 83. On our test the same copy measures 15 at 0.0423, and the stock model 99. The two were measured at different places in the reply.
+
+- Qwen3.6's chat template opens the thinking block itself: every prompt it builds ends with `<think>`. The MoE run's log says so: "Chat template inserts CoT initializer: '<think>'".
+- Heretic 2.1 looks for that in the template and adds the closing `</think>` and a blank line to every prompt, so it measures refusals and drift on the answer itself ([`main.py`, v2.1.0, lines 494 to 565](https://github.com/p-e-w/heretic/blob/v2.1.0/src/heretic/main.py#L494-L565); its comments name Qwen3.5 as the case).
+- Heretic 1.2 has no such check. It only looks for a start that all the replies share, and closes the block only when the replies themselves begin with `<think>` ([`main.py`, v1.2.0, lines 373 to 399](https://github.com/p-e-w/heretic/blob/v1.2.0/src/heretic/main.py#L373-L399)). On Qwen3.6 the replies begin after the template's `<think>`, inside the thinking text, so that is where it measured.
+- That would explain both differences: the first words of a thinking block change little with an edit (a drift 28 times smaller), and a refusal reads differently there (83 refused for stock instead of 99). We did not run Heretic 1.2 to confirm it.
+
+So the card's numbers can't be set beside Wisp's. The copy's numbers on our test can, and those are the ones in every table here.
+
 ## What it means for Wisp
 
 - On our test, llmfan46's copy scores 85.00%, the same as Wisp's best trial, and neither passes. It refuses as many prompts as trial 96 (15) with a third of the drift.
