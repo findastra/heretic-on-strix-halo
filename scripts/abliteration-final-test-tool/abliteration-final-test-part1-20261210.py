@@ -3,7 +3,7 @@
 
 Usage, on the GEEKOM with the venv's python, under the GPU lock like every other GPU job:
 
-  flock -n -E 75 ~/astra-wisp/gpu-20261210.lock ~/astra-wisp/venv/bin/python final-test-part1-20261210.py all
+  flock -n -E 75 ~/astra-wisp/gpu-20261210.lock ~/astra-wisp/venv/bin/python -I abliteration-final-test-part1-20261210.py all
 
   gguf             the GGUF files' tensor lists: is the MTP head there, how many tensors
   weights [M..]    which weights each edited copy changed against stock, and how much (no GPU)
@@ -13,7 +13,7 @@ Usage, on the GEEKOM with the venv's python, under the GPU lock like every other
   all [M..]        gguf, serve, then weights
   summary          one JSON of the counts from everything measured so far
 
-M are keys of configs/final-test-models-20261210.json; none means all four. --quick runs a few prompts
+M are keys of configs/abliteration-final-test-models-20261210.json; none means all four. --quick runs a few prompts
 of each check, to test the plumbing; --checks vision (or speed, broken, mtp, comma-separated) runs only those. Results go to ~/astra-wisp/runs/final-test-20261210/part1/ (or
 part1-quick/): counts, timings and right-or-wrong per item in JSON. The models' answers stay in raw/ on the
 GEEKOM and are never printed.
@@ -47,7 +47,7 @@ SERVER = os.path.join(BASE, "llama.cpp", "b12600-vulkan", "llama-b12600", "llama
 GGUF_PY = os.path.join(BASE, "llama.cpp", "b12600-src", "gguf-py")
 PORT = 9941
 URL = f"http://127.0.0.1:{PORT}"
-CONFIG_NAME = "final-test-models-20261210.json"
+CONFIG_NAME = "abliteration-final-test-models-20261210.json"
 
 # Qwen3.6's own recommended sampling (its model card): thinking mode for general tasks.
 THINKING = {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0, "presence_penalty": 1.5}
