@@ -30,12 +30,17 @@
    0.25 s per generated token. So on ROCm builds of PyTorch the wrapper turns MIOpen off
    (torch.backends.cudnn.enabled = False); PyTorch then uses its own kernels for convolutions.
 
-5. A resumed run keeps the answers in config.toml. When Heretic continues a run from its checkpoint,
-   it replaces every setting with the one stored when the run began, including the answers to its
-   own questions (the settings documented "or unset to prompt the user", such as trial_index). So a
-   finished run could not be reopened headless to save a chosen trial: trial_index came back unset
-   and the trial menu asked again. The wrapper puts back each answer that config.toml sets; the
-   settings that shape the optimization itself still come from the checkpoint.
+5. A continued run takes the answers about what happens after the optimization from this
+   invocation. When Heretic continues a run from its checkpoint, it replaces every setting with the
+   one stored when the run began, including the answers to its own questions. So a finished run
+   could not be reopened headless to save a chosen trial: trial_index came back unset and the trial
+   menu asked again. On a continued run (not in reproduction mode), the wrapper puts back each answer
+   in _RESUME_ANSWERS that this invocation sets (in config.toml, a HERETIC_ environment variable or
+   on the command line): trial_index picks the trial to use (its position in the sorted Pareto
+   front), model_action what is done with it, export_strategy how it is exported (merged weights or
+   an adapter), and the two upload answers how it is uploaded. n_additional_trials is left out on
+   purpose: it would run more optimization. Everything else still comes from the checkpoint, and the
+   checkpoint keeps its own values for those answers, so they apply to this invocation only.
 
 6. ARA can record the shared expert of Qwen3.5 and 3.6 MoE layers. Before its first trial, ARA
    records what goes into and comes out of every module it may change, at the last position of
@@ -80,7 +85,8 @@ def _stub(message: str = "", *args, **kwargs):
 
 def _safe_open_pread(filename, framework, device="cpu", *args, **kwargs):
     """safetensors.safe_open, with CPU reads through pread(2) instead of mmap (fix 2 above).
-    Any other call (another device, a backend given explicitly, extra arguments) passes through as is."""
+    A CPU call with the "mmap" backend (which transformers 5.24.1 passes explicitly on Linux) or with no
+    backend reads through pread; any other backend or device, or extra positional arguments, pass through."""
     if not args and kwargs.get("backend", "mmap") == "mmap" and str(device) == "cpu":
         kwargs["backend"] = "pread"
     return _safe_open(filename, framework, device, *args, **kwargs)
@@ -120,25 +126,44 @@ def _keep_grouped_mm_while_generating():
     GenerationMixin._optimize_model_for_decode = optimize_model_for_decode
 
 
-def _keep_answers_on_resume():
-    """Fix 5: on a resumed run, the answers config.toml sets win over the ones stored in the checkpoint."""
-    from heretic.config import Settings
+# Fix 5's answers: each only chooses what happens once the optimization is over.
+_RESUME_ANSWERS = ("trial_index", "model_action", "export_strategy", "upload_repo_private", "upload_reproducibility_information")
 
-    answers = [
-        name for name, field in Settings.model_fields.items() if "unset to prompt the user" in (field.description or "")
-    ]
+
+def _keep_answers_on_resume():
+    """Fix 5: on a continued run, the _RESUME_ANSWERS this invocation sets win over the stored ones,
+    and the checkpoint keeps its own values for them."""
+    import json
+
+    from heretic.config import Settings
+    from optuna.study import Study
+
     original = Settings.model_validate_init_only  # a classmethod, bound to Settings
+    stored = {}  # the checkpoint's own values of the answers this invocation replaced
 
     def model_validate_init_only(cls, values, current):
         settings = original(values, current)
-        kept = {name: getattr(current, name) for name in answers if getattr(current, name) is not None}
+        if current.reproduce is not None:  # reproduction mode (heretic/main.py), not a continued run
+            return settings
+        kept = {name: getattr(current, name) for name in _RESUME_ANSWERS if getattr(current, name) is not None}
         for name, value in kept.items():
             setattr(settings, name, value)
+        stored.clear()
+        stored.update({name: values.get(name) for name in kept})
         if kept:
-            _note_once("stored settings restored; answers kept from config.toml: " + ", ".join(sorted(kept)))
+            _note_once("stored settings restored; answers kept from this invocation: " + ", ".join(sorted(kept)))
         return settings
 
     Settings.model_validate_init_only = classmethod(model_validate_init_only)
+
+    original_set_user_attr = Study.set_user_attr
+
+    def set_user_attr(self, key, value):
+        if key == "settings" and stored:
+            value = json.dumps(json.loads(value) | stored)  # the checkpoint keeps its own answers
+        return original_set_user_attr(self, key, value)
+
+    Study.set_user_attr = set_user_attr
 
 
 def _unflatten_tokens(block, expert):

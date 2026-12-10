@@ -3,12 +3,14 @@
 Heretic 2.1 ends a run with a menu of the Pareto-best trials, sorted by their objective scores (refusals first).
 Run headless, that menu cannot be answered, so the run stops there on purpose. This script prints the same list:
 put the chosen row's trial_index in config.toml and run Heretic again (through heretic_headless.py, whose fix 5
-keeps that answer on the resumed run) to save that trial.
+keeps that answer on the continued run) to save that trial.
 
 Usage: python pick-trial-20261209.py RUN_FOLDER/checkpoints/<model>.jsonl
 It reads a private copy of the journal, so it never writes to the run's files and is safe to use while Heretic
-runs. Until the run has finished, the list is provisional: later trials can change the Pareto front.
+runs; a last record still being written is left out of the copy. Until the run has finished, the list is
+provisional: later trials can change the Pareto front.
 """
+import json
 import os
 import shutil
 import sys
@@ -20,16 +22,25 @@ from optuna.storages.journal import JournalFileBackend, JournalFileOpenLock
 from optuna.trial import TrialState
 
 
-def objective_names(trials):
-    """Heretic's objective names, in its order. Each trial's Optuna values are Heretic's objective scores in that
-    order (evaluator.get_objective_values), so every position is matched to the recorded score with that value."""
+def objective_names(study, trials):
+    """Heretic's objective names, in its order: the scorers configured with an optimization direction (the
+    "scorers" setting stored in the study), named as in each trial's score records, which Heretic writes in that
+    same configured order (evaluator.get_paired_score_records). As a check, each trial's Optuna values must be
+    those records' values, in that order (evaluator.get_objective_values); anything else stops the script."""
+    scorers = json.loads(study.user_attrs["settings"])["scorers"]
+    positions = [i for i, scorer in enumerate(scorers) if scorer["optimization"] != "none"]
     names = None
     for trial in trials:
-        matches = [{r["name"] for r in trial.user_attrs["scores"] if r["score"]["value"] == value} for value in trial.values]
-        names = matches if names is None else [a & b for a, b in zip(names, matches)]
-    if not names or any(len(candidates) != 1 for candidates in names):
-        sys.exit(f"Cannot tell which recorded scores are the objectives (candidates per objective: {names}).")
-    return [next(iter(candidates)) for candidates in names]
+        records = trial.user_attrs["scores"]
+        if len(records) != len(scorers):
+            sys.exit(f"Trial {trial.user_attrs['index']} has {len(records)} score records for {len(scorers)} scorers.")
+        trial_names = [records[i]["name"] for i in positions]
+        names = trial_names if names is None else names
+        values = tuple(records[i]["score"]["value"] for i in positions)
+        if trial_names != names or values != tuple(trial.values):
+            sys.exit(f"Trial {trial.user_attrs['index']}: score records {trial_names} {values} do not match the "
+                     f"objectives {names} {tuple(trial.values)}.")
+    return names
 
 
 def menu_key(trial, names):
@@ -51,6 +62,8 @@ def main():
     with tempfile.TemporaryDirectory() as folder:
         copy = os.path.join(folder, "journal.jsonl")
         shutil.copyfile(path, copy)
+        with open(copy, "rb+") as journal:  # keep whole records only: Heretic may be writing the last one
+            journal.truncate(journal.read().rfind(b"\n") + 1)
         storage = JournalStorage(JournalFileBackend(copy, lock_obj=JournalFileOpenLock(copy)))
         study = optuna.load_study(study_name="heretic", storage=storage)
         complete = [t for t in study.trials if t.state == TrialState.COMPLETE]
@@ -59,7 +72,7 @@ def main():
               + ("" if finished else " -> provisional: the list can still change"))
         if not complete:
             return
-        names = objective_names(complete)
+        names = objective_names(study, complete)
         for position, trial in enumerate(sorted(study.best_trials, key=lambda t: menu_key(t, names))):
             scores = ", ".join(f"{name} {value:.4g}" for name, value in zip(names, menu_key(trial, names)))
             print(f"trial_index {position:>3} | trial {trial.user_attrs['index']:>3} | {scores}")
