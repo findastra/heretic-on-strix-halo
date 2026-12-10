@@ -255,9 +255,14 @@ if [[ $EUID -ne 0 ]]; then
   exit 1
 fi
 trap 'fail $? $LINENO "$BASH_COMMAND"' ERR
-. /etc/os-release
-if [[ "${ID:-}" != ubuntu || "${VERSION_ID:-}" != 24.04 ]]; then
-  echo "This is for Ubuntu 24.04; this computer runs ${PRETTY_NAME:-something else}. Nothing changed."
+# Read /etc/os-release in a subshell: sourcing it here would overwrite this script's own NAME
+# (its NAME="Ubuntu"), and the copy in /root and the log copy would be named Ubuntu (GEEKOM, 2026-12-09).
+os_field() { [[ -r /etc/os-release ]] || return 0; ( . /etc/os-release; printf '%s' "${!1:-}" ); }
+OS_ID=$(os_field ID)
+OS_VERSION_ID=$(os_field VERSION_ID)
+OS_PRETTY_NAME=$(os_field PRETTY_NAME)
+if [[ "$OS_ID" != ubuntu || "$OS_VERSION_ID" != 24.04 ]]; then
+  echo "This is for Ubuntu 24.04; this computer runs ${OS_PRETTY_NAME:-something else}. Nothing changed."
   exit 1
 fi
 if ! grep -qi 'Ryzen AI Max' /proc/cpuinfo; then
