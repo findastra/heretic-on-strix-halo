@@ -1,0 +1,68 @@
+# llmfan46's copy of Qwen3.6-35B-A3B, reverse engineered
+
+2026-12-10, on the GEEKOM. The copy is [llmfan46/Qwen3.6-35B-A3B-uncensored-heretic](https://huggingface.co/llmfan46/Qwen3.6-35B-A3B-uncensored-heretic) at commit `ba8ee47`. Its weights date from commit `0b43ca7` (2026-04-20), and every later commit changes only the README and the chat template. Its card says it was made with Heretic 1.2.0, "a variant of MPOA". Heretic 2.0 came out on 2026-11-01, so 1.2 was close to the newest Heretic when the copy was made.
+
+## How
+
+1. **Download, checked.** Both weight shards and `tokenizer.json` match the SHA-256 that Hugging Face lists for them. They sit in their own folder on the GEEKOM and are only ever read as data (no code from the download runs).
+2. **[REA](https://github.com/morluto/rea)**, a reverse-engineering toolkit, read the two safetensors headers. They declare tensors and dtypes and say nothing about the edit, so they don't settle anything on their own.
+3. **The weight diff.** [`scripts/diff-abliteration-20261210.py`](../scripts/diff-abliteration-20261210.py) compares every tensor with stock Qwen3.6-35B-A3B (commit `345d467`) on the CPU, in 4.5 minutes, and finds what changed and how ([`scripts/summarize-diff-20261210.py`](../scripts/summarize-diff-20261210.py) prints it layer by layer).
+4. **The parts test.** [`scripts/splice-model-20261210.py`](../scripts/splice-model-20261210.py) builds two test copies, byte for byte from the two models, and Heretic 2.1 scores each on our own prompts, like Wisp's trials (below).
+
+## What changed
+
+Only four kinds of matrices changed, all of them matrices that write into the residual stream (the 2,048 numbers each layer passes on to the next). Everything else is byte-for-byte stock: the embeddings, every norm, the routers, the expert gates, the attention's inputs and the vision tower. The copy lacks the stock model's 19 multi-token-prediction tensors, as every model transformers saves does (Wisp's saved trials too).
+
+| Matrix | Layers changed | Removed along the edited direction (alpha) | Share of the change in one direction |
+| --- | --- | --- | --- |
+| Full attention, `self_attn.o_proj` | 3, 7, 11, … 39: all 10 | 0.09 (layer 3), up to 1.21 (layer 27), 0.53 (layer 39) | 0.88 to 0.998 |
+| Linear attention, `linear_attn.out_proj` | 8 to 38: 24 of 30 | 0.51 (layer 8), up to 1.15 (layer 25), 0.94 (layer 38) | 0.996 to 0.998 |
+| Routed experts, `mlp.experts.down_proj` | 10 to 39: 30 of 40, all 256 experts in each | 1.26 (layer 10), up to 1.42 (layer 28), 1.28 (layer 39) | 0.985 to 0.991 |
+| Shared expert, `mlp.shared_expert.down_proj` | 10 to 39: 30 of 40 | 0.11 to 0.86, with no smooth curve | 0.995 to 0.998 |
+
+- **One direction for the whole model.** The edited direction found in each matrix is almost the same in every layer: the smallest |cosine| between two layers' directions is 0.91, the mean 0.98. That fits the card's `direction_index` of 19.93, one direction taken from between layers 19 and 20.
+- **Lengths.** Every row and column keeps its length to within 5%. That fits an edit this small, so on its own it doesn't show MPOA's magnitude preservation, which the card names.
+- **The routed experts.** Heretic 2.1.0 can't edit these on this model (they are one fused tensor per layer), and this copy edits all of them, harder than anything else.
+
+### How much was removed: alpha
+
+**Variables**
+- `r` = the edited direction: 2,048 numbers with length 1. The diff tool finds it as the main direction of the change (the top singular vector of `W' − W`).
+- `W` = a stock matrix, for example one routed expert's down-projection in layer 28 (2,048 rows × 512 columns).
+- `W'` = the same matrix in llmfan46's copy.
+- `a` = `r · W`, what the matrix writes along `r`: one number per column (512 numbers).
+- `a'` = `r · W'`, the same after the edit.
+- `alpha` = the share of `a` the edit took away: 0 takes nothing, 1 takes all of it, above 1 reverses it. No unit.
+
+**Equation**
+
+`alpha = 1 − (a' · a) ÷ (a · a)`
+
+**Real scenario:** layer 28's routed experts, alpha = 1.418 (the mean over the 256 experts).
+- `a' = (1 − 1.418) × a`
+- `a' = −0.418 × a`
+- So an expert that wrote 10 units along the refusal direction writes −4.18 after the edit. The edit doesn't just remove that part of its output, it turns it around at 42% of its size.
+
+### The card's weights explain the layers
+
+Heretic gives each kind of matrix a weight per layer, from four numbers on the card.
+
+**Variables**
+- `L` = the layer, 0 to 39.
+- `P` = `max_weight_position`, the layer with the most weight (mlp.down_proj: 28.05).
+- `D` = `min_weight_distance`, how far from `P` the edit reaches (18.79). Layers farther than `D` from `P` are left alone.
+- `w_max` = `max_weight` (1.46) and `w_min` = `min_weight` (1.27).
+- `w` = the weight at layer `L`. No unit.
+
+**Equation**
+
+`w = w_max + (|L − P| ÷ D) × (w_min − w_max)`
+
+**Real scenario:** the routed experts in layers 9 and 10.
+- Layer 9: `|9 − 28.05| = 19.05`, more than `D = 18.79`, so layer 9 is left alone. The diff agrees: layer 9's experts are stock.
+- Layer 10: `w = 1.46 + (18.05 ÷ 18.79) × (1.27 − 1.46)`
+- `w = 1.46 − 0.9606 × 0.19`
+- `w = 1.46 − 0.1825 = 1.2775`
+- The diff measures 1.259 there, 98.5% of the card's weight.
+
+The same sum gives exactly the layers that changed for all three of the card's components: `mlp.down_proj` reaches layers 10 to 39 (routed and shared experts), `attn.out_proj` layers 7 to 39 (the linear-attention layers among them: 8 to 38), and `attn.o_proj` layers 2 to 39 (the full-attention layers among them: 3 to 39). So in Heretic 1.2 the full-attention and linear-attention out-projections were two components with two weight curves, and the routed experts were part of `mlp.down_proj`. For the routed experts the measured alpha is 95 to 99% of the card's weight. For the attention matrices it is 46 to 94%, probably because magnitude preservation scales each row back up after the projection, which puts back part of what it removed.
