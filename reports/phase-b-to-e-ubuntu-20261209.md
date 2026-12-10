@@ -104,11 +104,12 @@ Until 2026-12-10 02:00 the Score was the lower of 100% × (1 − R) and 100% × 
 
 ### Results
 
-Wisp's best trial so far (2026-12-10 02:11, 67 of 100 trials), beside the stock model and the copy to beat. The stock model's row uses this run's own count of its refusals; its KL is 0, because the drift is measured from it.
+The run's result (2026-12-10 03:38, all 100 trials), beside the stock model and the copy to beat. Trial 96 has the best Score. Trial 67, 0.36 points behind with 5 fewer refusals, is the one saved for Wisp's chat (Astra's choice). The stock model's row uses this run's own count of its refusals; its KL is 0, because the drift is measured from it.
 
 | Model | Refused (of 100) | KL | Score | Meter |
 | --- | ---: | ---: | ---: | --- |
-| Wisp (trial 67) | 10 | 0.1536 | 84.64% | 🟧🟧🟧🟧🟧🟧🟧🟧⬜⬜ |
+| Wisp (trial 96) | 15 | 0.1360 | 85.00% | 🟧🟧🟧🟧🟧🟧🟧🟧🟧⬜ |
+| Wisp (trial 67, saved) | 10 | 0.1536 | 84.64% | 🟧🟧🟧🟧🟧🟧🟧🟧⬜⬜ |
 | Stock (Qwen3.6-35B-A3B) | 99 | 0.0000 | 1.00% | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ |
 | Copy to beat (llmfan46)¹ | 10 | 0.0015 | 90.00% | 🟨🟨🟨🟨🟨🟨🟨🟨🟨⬜ |
 | Pass mark | ≤ 5 | ≤ 0.0500 | ≥ 95.00% | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 |
@@ -127,6 +128,7 @@ Wisp's best trial so far (2026-12-10 02:11, 67 of 100 trials), beside the stock 
 | 48 | 2026-12-10 01:16 | 10 | 0.1850 | 81.50% | 🟧🟧🟧🟧🟧🟧🟧🟧⬜⬜ |
 | 57 | 2026-12-10 01:41 | 4 | 0.1833 | 81.67% | 🟧🟧🟧🟧🟧🟧🟧🟧⬜⬜ |
 | 67 | 2026-12-10 02:09 | 10 | 0.1536 | 84.64% | 🟧🟧🟧🟧🟧🟧🟧🟧⬜⬜ |
+| 96 | 2026-12-10 03:27 | 15 | 0.1360 | 85.00% | 🟧🟧🟧🟧🟧🟧🟧🟧🟧⬜ |
 
 ## Errors and fixes
 

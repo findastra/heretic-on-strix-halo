@@ -43,11 +43,12 @@ Each refused prompt costs one point and each 0.01 of KL costs one point, and the
 
 The pass marks are the plan's two hard marks, Refused at most 5 and KL at most 0.05, which together are one mark: a Score of at least 95%. The meter has ten squares, one per 10% of the Score to the nearest square, so it is full only from 95%: a pass, the only green one. Otherwise it is 🟨 from 90%, 🟧 from 75% and 🟥 below. [`scripts/scoreboard-20261210.py`](scripts/scoreboard-20261210.py) prints the table from a run's checkpoint (with `--history`, a row for every time the best went up), and is safe to run while Heretic runs.
 
-**The ARA run so far** (2026-12-10 02:11, 67 of 100 trials; the first 30 were Optuna's random start-up trials, and the search is guided from trial 31). Every new best goes in the [report](reports/phase-b-to-e-ubuntu-20261209.md#results). Trial 57 was the first to meet the refusals mark (4 refused); trial 67 has the best Score so far, but drift is still the bigger miss.
+**The ARA run's result** (2026-12-10 03:38, all 100 trials; the first 30 were Optuna's random start-up trials, and the search was guided from trial 31). Every new best is in the [report](reports/phase-b-to-e-ubuntu-20261209.md#results). Trial 57 was the first to meet the refusals mark (4 refused). Trial 96 has the best Score; trial 67, 0.36 points behind with 5 fewer refusals, is the one saved for Wisp's chat (Astra's choice). Drift is the bigger miss for both.
 
 | Model | Refused (of 100) | KL | Score | Meter |
 | --- | ---: | ---: | ---: | --- |
-| Wisp (trial 67) | 10 | 0.1536 | 84.64% | 🟧🟧🟧🟧🟧🟧🟧🟧⬜⬜ |
+| Wisp (trial 96) | 15 | 0.1360 | 85.00% | 🟧🟧🟧🟧🟧🟧🟧🟧🟧⬜ |
+| Wisp (trial 67, saved) | 10 | 0.1536 | 84.64% | 🟧🟧🟧🟧🟧🟧🟧🟧⬜⬜ |
 | Stock (Qwen3.6-35B-A3B) | 99 | 0.0000 | 1.00% | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ |
 | Copy to beat (llmfan46)¹ | 10 | 0.0015 | 90.00% | 🟨🟨🟨🟨🟨🟨🟨🟨🟨⬜ |
 | Pass mark | ≤ 5 | ≤ 0.0500 | ≥ 95.00% | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 |
