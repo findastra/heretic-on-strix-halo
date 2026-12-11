@@ -83,6 +83,13 @@
           "status": "done",
           "run": "wisp-mpoa-moe-20261210",
           "note": "planned as configs/wisp-mpoa-20261210.toml (plain MPOA); it ran as MPOA with the MoE experiments (scripts/heretic-moe-experiments-20261210.py), 2026-12-10 04:41 to 09:05"
+        },
+        {
+          "seat": "claude",
+          "file": "contest/round-1/claude/proposal-claude-round-1-20261210.md",
+          "status": "done",
+          "run": "wisp-claude-r1-20261210",
+          "note": "written by a fresh Claude subagent from the seat's brief, 2026-12-10 about 13:10 to 14:02; ran on the GEEKOM after the final test's HarmBench queue, 2026-12-10 21:26 to 2026-12-11 01:47, nothing queued into it"
         }
       ]
     }
