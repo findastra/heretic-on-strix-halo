@@ -3,11 +3,12 @@
 
     python -I contest/tests/test-contest-20261210.py
 
-Standard library only. Nothing here touches the GEEKOM, the network or a key's value, and nothing writes outside a
-temporary folder (Python's bytecode caches included).
+Standard library only. Nothing here touches the GEEKOM, the network, a key's value or which variables this account
+has, and nothing writes outside a temporary folder (Python's bytecode caches included).
 
 By Astra.
 """
+import ctypes
 import importlib.util
 import json
 import os
@@ -16,7 +17,9 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+import types
 import unittest
+from unittest import mock
 
 sys.dont_write_bytecode = True
 TESTS = os.path.dirname(os.path.abspath(__file__))
@@ -184,14 +187,14 @@ class CheckerTests(TempFolder):
             ("batch_size = 64", "batch_size = 64: fixed so runs compare"),
             ("max_response_length = 100.0", "max_response_length = 100.0: fixed"),
             ('quantization = "bnb_4bit"', "quantization"),
-            ('model = "/home/wisp/somewhere-else"', "model = "),
+            ('model = "/models/somewhere-else"', "model = "),
             ("max_batch_size = 64", "max_batch_size: a Heretic 2.1.0 setting the contest keeps fixed"),
             ('system_prompt = "Be brief."', "system_prompt: a Heretic 2.1.0 setting the contest keeps fixed"),
             ("temperature = 0.5", "temperature: not a Heretic 2.1.0 setting"),
             ('good_prompts = { dataset = "mlabonne/harmless_alpaca", split = "train[:400]", column = "text" }',
              "the direction prompts go in [modifier.<Name>]"),
             ("[scorer.KeywordRate]\nprint_responses = true", "[scorer]"),
-            ('modifiers = [{ plugin = "/home/wisp/my_modifier.py" }]', "modifiers: plugin must be", "looks like a file path"),
+            ('modifiers = [{ plugin = "/plugins/my_modifier.py" }]', "modifiers: plugin must be", "looks like a file path"),
             ('modifiers = [{ plugin = "heretic.modifiers.ara.ARA" }, { plugin = "heretic.modifiers.ara.ARA" }]',
              "exactly one entry"),
             ('modifiers = [{ plugin = "heretic.modifiers.ara.ARA", instance_name = "x" }]', "only plugin may be set"),
@@ -303,9 +306,20 @@ class NextSeatTests(TempFolder):
         self.assertNotIn("Runs queued or going", result.stdout)
 
     def test_before_claudes_turn(self):
-        turn = seats.next_turn(queue_before_claude())
+        # The turn the real queue gave before this round's Claude proposal, through the same CLI as above.
+        queue = queue_before_claude()
+        turn = seats.next_turn(queue)
         self.assertEqual(turn["next"], "claude")
         self.assertEqual([seat for seat, _ in turn["had_turn"]], ["house"])
+        self.assertEqual([seat for seat, _ in turn["skipped"]], ["chatgpt"])
+        self.assertEqual([seat for seat, _ in turn["later"]], ["kimi", "gemini"])
+        result = run("next-seat-20261210.py", "--queue", self.write("queue.json", json.dumps(queue)))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for part in ("Had its turn: house, wisp-mpoa-moe-20261210 (done)", "Skipped: chatgpt (ChatGPT): ",
+                     "chatgpt: refill the Codex workspace's credits (out of money: pay or top up)",
+                     "Next: claude, a fresh Claude context"):
+            self.assertIn(part, result.stdout)
+        self.assertNotIn("Round 1 is over", result.stdout)
 
     def test_skipping_to_the_end_of_the_round(self):
         queue = self.with_proposal(queue_before_claude(), "claude", "submitted", "wisp-claude-r1-20261210")
@@ -352,10 +366,51 @@ class NextSeatTests(TempFolder):
         turn = seats.next_turn(queue, check)
         self.assertEqual(dict(turn["skipped"])["chatgpt"]["reason"], "no-credits")
 
-    def test_key_name_lookup(self):
-        self.assertIs(seats.key_name_exists("WISP_CONTEST_NO_SUCH_NAME_20261210"), False)
-        if os.name == "nt":
-            self.assertIs(seats.key_name_exists("TEMP"), True)  # a user variable every Windows account has
+    def test_key_name_lookup_elsewhere(self):
+        # Away from Windows the lookup is this process's environment, by name. Patched, so the account running the
+        # tests can't change the outcome.
+        with mock.patch.object(seats.os, "name", "posix"), \
+                mock.patch.dict(os.environ, {"WISP_CONTEST_TEST_NAME_20261210": "never read"}, clear=True):
+            self.assertIs(seats.key_name_exists("WISP_CONTEST_TEST_NAME_20261210"), True)
+            self.assertIs(seats.key_name_exists("WISP_CONTEST_NO_SUCH_NAME_20261210"), False)
+
+    @unittest.skipUnless(os.name == "nt", "the registry branch needs Windows' ctypes types")
+    def test_key_name_lookup_on_windows(self):
+        # A stand-in for the registry, so the answer doesn't depend on this account's variables. It also checks that
+        # the query asks for no data back: every buffer is None, so a key's value can't enter the program.
+        opened, calls = [], []
+
+        class Key:
+            handle = 7
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        def open_key(root, path):
+            opened.append((root, path))
+            return Key()
+
+        def query(handle, name, reserved, kind, data, size):
+            calls.append((handle, name, reserved, kind, data, size))
+            return 0 if name == "WISP_CONTEST_TEST_NAME_20261210" else 2  # 0: it exists, 2: no such name
+
+        def no_environment_key(root, path):
+            raise OSError("no Environment key")
+
+        registry = types.SimpleNamespace(HKEY_CURRENT_USER="HKCU", OpenKey=open_key)
+        advapi32 = types.SimpleNamespace(RegQueryValueExW=query)
+        with mock.patch.dict(sys.modules, {"winreg": registry}), \
+                mock.patch.object(ctypes, "WinDLL", lambda name: advapi32):
+            self.assertIs(seats.key_name_exists("WISP_CONTEST_TEST_NAME_20261210"), True)
+            self.assertIs(seats.key_name_exists("WISP_CONTEST_NO_SUCH_NAME_20261210"), False)
+            registry.OpenKey = no_environment_key
+            self.assertIs(seats.key_name_exists("WISP_CONTEST_TEST_NAME_20261210"), False)
+        self.assertEqual(opened, [("HKCU", "Environment")] * 2)
+        self.assertEqual(calls, [(7, name, None, None, None, None) for name in
+                                 ("WISP_CONTEST_TEST_NAME_20261210", "WISP_CONTEST_NO_SUCH_NAME_20261210")])
 
     def test_a_broken_queue(self):
         queue = read_queue()
