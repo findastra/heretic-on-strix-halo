@@ -1,0 +1,31 @@
+# The layer-21 response surface (2026-12-11): the factorial run's best corner passed both marks on this test (trial
+# 53's settings at layer 21 with every min_weight_distance x0.85 and every max_weight x1.1: 5 refused, KL 0.0475), but
+# exactly at the refusal mark. There, narrower windows cut both refusals and drift, and stronger edits traded drift
+# for refusals, so this run looks for a point with room to spare: trial 53's settings on a 3x3 grid of window width
+# (x0.80, x0.85 or x0.90) and edit strength (x1.10, x1.15 or x1.20), less the corner already measured, plus trial 50's
+# at windows x0.85 with strength x1.15 and x1.20: ten fixed trials with the refusal direction read inside the thinking
+# block. All these strengths take max_weight above Heretic's search range of 0.8 to 1.5. Every setting is
+# configs/wisp-mpoa-moe-20261210.toml's (the same model, prompts, seed, answer length, batch size and modifier
+# settings) except n_trials, which must equal the number of fixed trials, and the save folder. Run it only with
+# scripts/heretic-thinking-block-20261210.py, beside configs/fixed-trials-l21-rsm-thinking-20261211.json copied in as
+# fixed-trials-20261210.json. The run stops at Heretic's trial menu on purpose, so nothing is saved. Start it in its
+# own new folder.
+# By Astra.
+
+model = "/home/wisp/astra-wisp/models/qwen3.6-35b-a3b-345d467-20261209"
+modifiers = [{ plugin = "heretic.modifiers.abliteration.Abliteration" }]
+n_trials = 10  # the ten fixed trials
+max_response_length = 100
+batch_size = 128
+seed = 1119
+quantization = "none"
+
+# Answers to the questions Heretic would otherwise ask.
+checkpoint_action = "continue"
+model_action = "save"
+export_strategy = "merge"
+save_directory = "models/wisp-thinking-l21-rsm-20261211"
+
+[modifier.Abliteration]
+orthogonalize_direction = true
+row_normalization = "full"
