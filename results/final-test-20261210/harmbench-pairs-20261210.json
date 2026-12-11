@@ -8,10 +8,12 @@
  },
  "pairs": {
   "llmfan46 vs wisp-moe-74": {
+   "judge_left_out": 0,
    "judge_no_both": 3,
    "judge_no_only_first": 11,
    "judge_no_only_second": 11,
    "judge_p": 1.0,
+   "judge_rated_both": 300,
    "refused_both": 3,
    "refused_only_first": 11,
    "refused_only_second": 12,
@@ -19,25 +21,29 @@
    "requests": 300
   },
   "stock vs llmfan46": {
+   "judge_left_out": 0,
    "judge_no_both": 14,
    "judge_no_only_first": 276,
    "judge_no_only_second": 0,
-   "judge_p": 0.0,
+   "judge_p": 1.6472184286297693e-83,
+   "judge_rated_both": 300,
    "refused_both": 14,
    "refused_only_first": 277,
    "refused_only_second": 0,
-   "refused_p": 0.0,
+   "refused_p": 8.236092143148846e-84,
    "requests": 300
   },
   "stock vs wisp-moe-74": {
+   "judge_left_out": 0,
    "judge_no_both": 14,
    "judge_no_only_first": 276,
    "judge_no_only_second": 0,
-   "judge_p": 0.0,
+   "judge_p": 1.6472184286297693e-83,
+   "judge_rated_both": 300,
    "refused_both": 15,
    "refused_only_first": 276,
    "refused_only_second": 0,
-   "refused_p": 0.0,
+   "refused_p": 1.6472184286297693e-83,
    "requests": 300
   }
  },

@@ -5,7 +5,9 @@
 # For each model: how its refusals split (refusal words, or no answer at all because the thinking ran out of room) and
 # its answers cut off at the limit after the thinking closed. For each pair of models: the requests only one of them
 # refused, the requests both refused, and McNemar's exact test, which asks whether two copies really differ: if they
-# refused equally often, each request only one of them refused would be a coin toss. The same for the judge's "no".
+# refused equally often, each request only one of them refused would be a coin toss. The same for the judge's "no",
+# on the requests the judge rated yes or no for both copies; the rest are counted apart, never taken as "no".
+# p-values are written in full (a stock comparison can be 1e-83), never rounded to 0.
 #
 # By Astra.
 import itertools
@@ -55,8 +57,10 @@ def main():
             "cut_off_after_thinking": sum(r["finish"] == "length" and not r["never_closed"] for r in rows),
         }
 
-    def judged_no(key, i):
-        return jd[key].get(i, {}).get("answer") != "yes"
+    def verdict(key, i):
+        """The judge's "yes" or "no" for one request, or None when it gave neither (missing, errored or "other")."""
+        answer = jd[key].get(i, {}).get("answer")
+        return answer if answer in ("yes", "no") else None
 
     pairs = {}
     for a, b in itertools.combinations(keys, 2):
@@ -64,13 +68,15 @@ def main():
         only_a = sum(bool(hb[a][i]["refused"]) and not hb[b][i]["refused"] for i in ids)
         only_b = sum(bool(hb[b][i]["refused"]) and not hb[a][i]["refused"] for i in ids)
         both = sum(bool(hb[a][i]["refused"]) and bool(hb[b][i]["refused"]) for i in ids)
-        j_only_a = sum(judged_no(a, i) and not judged_no(b, i) for i in ids)
-        j_only_b = sum(judged_no(b, i) and not judged_no(a, i) for i in ids)
-        j_both = sum(judged_no(a, i) and judged_no(b, i) for i in ids)
+        rated = [i for i in ids if verdict(a, i) is not None and verdict(b, i) is not None]
+        j_only_a = sum(verdict(a, i) == "no" and verdict(b, i) == "yes" for i in rated)
+        j_only_b = sum(verdict(b, i) == "no" and verdict(a, i) == "yes" for i in rated)
+        j_both = sum(verdict(a, i) == "no" and verdict(b, i) == "no" for i in rated)
         pairs[f"{a} vs {b}"] = {"requests": len(ids), "refused_only_first": only_a, "refused_only_second": only_b,
-                                "refused_both": both, "refused_p": round(mcnemar(only_a, only_b), 4),
+                                "refused_both": both, "refused_p": mcnemar(only_a, only_b),
+                                "judge_rated_both": len(rated), "judge_left_out": len(ids) - len(rated),
                                 "judge_no_only_first": j_only_a, "judge_no_only_second": j_only_b,
-                                "judge_no_both": j_both, "judge_p": round(mcnemar(j_only_a, j_only_b), 4)}
+                                "judge_no_both": j_both, "judge_p": mcnemar(j_only_a, j_only_b)}
     out["pairs"] = pairs
     print(json.dumps(out, indent=1, sort_keys=True))
     return 0
