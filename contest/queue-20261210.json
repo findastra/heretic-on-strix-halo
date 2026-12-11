@@ -87,9 +87,9 @@
         {
           "seat": "claude",
           "file": "contest/round-1/claude/proposal-claude-round-1-20261210.md",
-          "status": "queued",
+          "status": "done",
           "run": "wisp-claude-r1-20261210",
-          "note": "written by a fresh Claude subagent from the seat's brief, 2026-12-10 about 13:10 to 14:02; starts on the GEEKOM when the final test's HarmBench queue ends"
+          "note": "written by a fresh Claude subagent from the seat's brief, 2026-12-10 about 13:10 to 14:02; ran on the GEEKOM after the final test's HarmBench queue, 2026-12-10 21:26 to 2026-12-11 01:47, nothing queued into it"
         }
       ]
     }

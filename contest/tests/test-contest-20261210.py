@@ -296,10 +296,11 @@ class NextSeatTests(TempFolder):
         result = run("next-seat-20261210.py")
         self.assertEqual(result.returncode, 0, result.stderr)
         for part in ("Had its turn: house, wisp-mpoa-moe-20261210 (done)",
-                     "Had its turn: claude, wisp-claude-r1-20261210 (queued)", "Skipped: chatgpt (ChatGPT): ",
+                     "Had its turn: claude, wisp-claude-r1-20261210 (done)", "Skipped: chatgpt (ChatGPT): ",
                      "chatgpt: refill the Codex workspace's credits (out of money: pay or top up)",
-                     "Round 1 is over", "Runs queued or going (one at a time): wisp-claude-r1-20261210 (claude, queued)"):
+                     "Round 1 is over"):
             self.assertIn(part, result.stdout)
+        self.assertNotIn("Runs queued or going", result.stdout)
 
     def test_before_claudes_turn(self):
         turn = seats.next_turn(queue_before_claude())
