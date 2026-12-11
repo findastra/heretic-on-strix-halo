@@ -234,8 +234,10 @@ if [ "$FROM" -le 6 ]; then
   code=$?
   say "diff exit $code ($DIFF)"
   [ "$code" -eq 0 ] || stop "step 6: the diff found problems (log: wisp-thinking-l21-diff-$STAMP.log)"
+  # verify-moe-save takes exactly these three arguments; two extra options made it print its usage and stop step 6
+  # on 2026-12-11 at 09:41, after a clean diff.
   "$PY" -I "$EXP/scripts/verify-moe-save-20261210.py" "$DIFF" "$JOURNAL" "$TRIAL" \
-    --base "$(basename "$STOCK")" --edited "$(basename "$SAVED")" > "$LOGS/wisp-thinking-l21-verify-$STAMP.log" 2>&1
+    > "$LOGS/wisp-thinking-l21-verify-$STAMP.log" 2>&1
   code=$?
   say "verify exit $code: $(tail -n 1 "$LOGS/wisp-thinking-l21-verify-$STAMP.log")"
   [ "$code" -eq 0 ] || stop "step 6: the save does not carry the trial's routed-expert edit"
