@@ -9,7 +9,8 @@
 # Each run gets a new folder, ~/astra-wisp/runs/wisp-trial47-<reading>-20261210, with config.toml and
 # fixed-trials-20261210.json from this kit's configs folder, and its own log, ~/astra-wisp/logs/wisp-trial47-<reading>-
 # 20261210.log. A run stops at Heretic's trial menu on purpose (its log ends "exit 1"), as every run here does, and
-# its score is read from its own checkpoint.
+# its score is read from its own checkpoint. Run it again after it stopped: a run whose folder already holds a job is
+# picked up where it is (watched and scored, never started a second time), so only what is still missing runs.
 # Usage: bash thinking-block-test-20261210.sh [AFTER_PID]   (with nohup; it prints one line per step)
 #   AFTER_PID  first wait for this process to end: the waiter that starts the Claude seat's run, so that run gets the
 #              GPU before this test
@@ -54,37 +55,49 @@ sys.exit(f"no complete trial labelled {label}")
 EOF
 }
 
-run() {  # READING: one run, from its new folder to its score
+run() {  # READING: one run, from its new folder to its score. A folder that already holds a job (this script stopped
+         # while the job went on) is picked up: watched and scored, never started a second time.
   local reading=$1 folder=$A/runs/wisp-trial47-$1-20261210 log=$A/logs/wisp-trial47-$1-20261210.log
-  local out code job state tries=0 waited=0
-  [ ! -e "$folder" ] || { say "stopped: $folder already exists"; return 1; }
-  mkdir -p "$folder" && cp "$CONFIG" "$folder/config.toml" \
-    && cp "$KIT/configs/fixed-trials-trial47-$reading-20261210.json" "$folder/fixed-trials-20261210.json" \
-    || { say "stopped: could not set up $folder"; return 1; }
+  local out code job state tries=0 waited=0 missing=0
+  if [ -e "$folder" ]; then
+    job=$(ls "$folder/jobs" 2>/dev/null | sed -n 's/^\([0-9-]*\)\.json$/\1/p' | tail -n 1)
+    [ -n "$job" ] || { say "stopped: $folder already exists, with no job in it"; return 1; }
+    say "$reading: picking up job $job, started earlier in $folder"
+  else
+    mkdir -p "$folder" && cp "$CONFIG" "$folder/config.toml" \
+      && cp "$KIT/configs/fixed-trials-trial47-$reading-20261210.json" "$folder/fixed-trials-20261210.json" \
+      || { say "stopped: could not set up $folder"; return 1; }
+    while :; do
+      out=$(bash "$START" "$folder" "$log" "$WRAPPER" 2>&1)
+      code=$?
+      [ $code -ne 0 ] || break
+      if [ $code -eq 75 ] || [[ $out == *"a Heretic process is still running"* || $out == *"llama-server"* ]]; then
+        tries=$((tries + 1))
+        [ $tries -gt 1 ] || say "$reading: waiting for the GPU ($out); trying again every 5 minutes"
+        [ $tries -lt 144 ] || { say "stopped: the GPU stayed busy for 12 hours"; return 1; }
+        sleep 300
+        continue
+      fi
+      say "stopped: $reading did not start (exit $code): $out"
+      return 1
+    done
+    job=$(sed -n 's/^job \([0-9-]*\)$/\1/p' <<<"$out")
+    [ -n "$job" ] || { say "stopped: $reading started without a job id: $out"; return 1; }
+    say "$reading: started, job $job"
+  fi
   while :; do
-    out=$(bash "$START" "$folder" "$log" "$WRAPPER" 2>&1)
-    code=$?
-    [ $code -ne 0 ] || break
-    if [ $code -eq 75 ] || [[ $out == *"a Heretic process is still running"* || $out == *"llama-server"* ]]; then
-      tries=$((tries + 1))
-      [ $tries -gt 1 ] || say "$reading: waiting for the GPU ($out); trying again every 5 minutes"
-      [ $tries -lt 144 ] || { say "stopped: the GPU stayed busy for 12 hours"; return 1; }
-      sleep 300
-      continue
-    fi
-    say "stopped: $reading did not start (exit $code): $out"
-    return 1
-  done
-  job=$(sed -n 's/^job \([0-9-]*\)$/\1/p' <<<"$out")
-  [ -n "$job" ] || { say "stopped: $reading started without a job id: $out"; return 1; }
-  say "$reading: started, job $job"
-  while :; do
-    state=$("$PY" -I -c 'import json, sys; r = json.load(open(sys.argv[1])); print(r["state"], r.get("exit", ""))' \
+    # "running", or "finished" and the exit code, with no space after "running" (a case pattern wouldn't match one)
+    state=$("$PY" -I -c 'import json, sys; r = json.load(open(sys.argv[1])); print(" ".join(str(v) for v in (r["state"], r.get("exit")) if v is not None))' \
       "$folder/jobs/$job.json" 2>/dev/null)
     case $state in
       finished*) break ;;
-      running) ;;
-      *) say "stopped: no record for job $job in $folder/jobs"; return 1 ;;
+      running) missing=0 ;;
+      "")  # no record yet (the supervisor writes it just after the start returns) or one half written: a minute
+        missing=$((missing + 1))
+        [ $missing -lt 20 ] || { say "stopped: no record for job $job in $folder/jobs"; return 1; }
+        sleep 3
+        continue ;;
+      *) say "stopped: job $job is $state"; return 1 ;;
     esac
     sleep 30
     waited=$((waited + 30))
