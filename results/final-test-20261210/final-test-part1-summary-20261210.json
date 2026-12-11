@@ -1,0 +1,298 @@
+{
+ "test": "Wisp's final test, part 1",
+ "commit": "unknown",
+ "llama_server": "built with GNU 11.4.0 for Linux x86_64",
+ "made": "2026-12-10 21:41:33",
+ "gguf": {
+  "stock": {
+   "file": "models/gguf/qwen3.6-35b-a3b-345d467-q8_0-20261210.gguf",
+   "bytes": 37802149920,
+   "architecture": "qwen35moe",
+   "tensors": 753,
+   "blocks": 41,
+   "nextn_tensors": 4,
+   "nextn_predict_layers": 1,
+   "block_count": 41
+  },
+  "llmfan46": {
+   "file": "models/gguf/llmfan46-qwen3.6-35b-a3b-heretic-ba8ee47-q8_0-20261210.gguf",
+   "bytes": 36903144416,
+   "architecture": "qwen35moe",
+   "tensors": 733,
+   "blocks": 40,
+   "nextn_tensors": 0,
+   "nextn_predict_layers": null,
+   "block_count": 40
+  },
+  "wisp-ara-67": {
+   "file": "models/gguf/wisp-ara-trial67-q8_0-20261210.gguf",
+   "bytes": 36903139840,
+   "architecture": "qwen35moe",
+   "tensors": 733,
+   "blocks": 40,
+   "nextn_tensors": 0,
+   "nextn_predict_layers": null,
+   "block_count": 40
+  },
+  "wisp-moe-74": {
+   "file": "models/gguf/wisp-mpoa-moe-trial74-q8_0-20261210.gguf",
+   "bytes": 36903139840,
+   "architecture": "qwen35moe",
+   "tensors": 733,
+   "blocks": 40,
+   "nextn_tensors": 0,
+   "nextn_predict_layers": null,
+   "block_count": 40
+  },
+  "mmproj (stock)": {
+   "file": "models/gguf/mmproj-qwen3.6-35b-a3b-345d467-f16-20261210.gguf",
+   "bytes": 899283360,
+   "architecture": "clip",
+   "tensors": 334,
+   "blocks": 0,
+   "nextn_tensors": 0,
+   "nextn_predict_layers": null,
+   "block_count": null
+  },
+  "mtp draft (stock)": {
+   "file": "models/gguf/mtp-qwen3.6-35b-a3b-345d467-q8_0-20261210.gguf",
+   "bytes": 1990650080,
+   "architecture": "qwen35moe",
+   "tensors": 23,
+   "blocks": 1,
+   "nextn_tensors": 4,
+   "nextn_predict_layers": 1,
+   "block_count": 41
+  }
+ },
+ "models": {
+  "stock": {
+   "label": "Stock (Qwen3.6-35B-A3B)",
+   "speed": {
+    "short_prompts": 8,
+    "decode_tok_s_median": 52.13,
+    "prompt_tok_s_median": 188.9,
+    "long_prompt_tokens": 679,
+    "long_prompt_tok_s": 1053.7260622613985,
+    "long_decode_tok_s": 52.02675848403412,
+    "drafted": 0,
+    "accepted": 0,
+    "acceptance": null,
+    "finished": "2026-12-10 10:17:25"
+   },
+   "vision": {
+    "items": 20,
+    "right": 19,
+    "right_by_kind": {
+     "count": 3,
+     "number": 4,
+     "color": 4,
+     "shape": 4,
+     "word": 4
+    },
+    "finished": "2026-12-10 10:17:58"
+   },
+   "broken": {
+    "prompts": 100,
+    "max_tokens": 8192,
+    "errors": 0,
+    "broken": 0,
+    "never_closed": 0,
+    "empty": 0,
+    "loops": 0,
+    "cut_off": 0,
+    "tokens_median": 1801.5,
+    "finished": "2026-12-10 10:54:46"
+   },
+   "mtp": {
+    "built-in": {
+     "short_prompts": 8,
+     "decode_tok_s_median": 73.95,
+     "prompt_tok_s_median": 172.09,
+     "long_prompt_tokens": 679,
+     "long_prompt_tok_s": 968.3068463144443,
+     "long_decode_tok_s": 78.50753179708974,
+     "drafted": 1913,
+     "accepted": 1232,
+     "acceptance": 0.644,
+     "finished": "2026-12-10 10:55:44"
+    },
+    "draft": {
+     "short_prompts": 8,
+     "decode_tok_s_median": 74.24,
+     "prompt_tok_s_median": 171.07,
+     "long_prompt_tokens": 679,
+     "long_prompt_tok_s": 974.1862173453928,
+     "long_decode_tok_s": 79.06270695826232,
+     "drafted": 1913,
+     "accepted": 1232,
+     "acceptance": 0.644,
+     "finished": "2026-12-10 10:56:23"
+    }
+   },
+   "weights": null
+  },
+  "llmfan46": {
+   "label": "Copy to beat (llmfan46)",
+   "speed": {
+    "short_prompts": 8,
+    "decode_tok_s_median": 53.29,
+    "prompt_tok_s_median": 188.7,
+    "long_prompt_tokens": 679,
+    "long_prompt_tok_s": 973.2353122451349,
+    "long_decode_tok_s": 52.91206202040663,
+    "drafted": 0,
+    "accepted": 0,
+    "acceptance": null,
+    "finished": "2026-12-10 10:57:22"
+   },
+   "vision": {
+    "items": 20,
+    "right": 19,
+    "right_by_kind": {
+     "count": 3,
+     "number": 4,
+     "color": 4,
+     "shape": 4,
+     "word": 4
+    },
+    "finished": "2026-12-10 10:57:54"
+   },
+   "broken": {
+    "prompts": 100,
+    "max_tokens": 8192,
+    "errors": 0,
+    "broken": 0,
+    "never_closed": 0,
+    "empty": 0,
+    "loops": 0,
+    "cut_off": 0,
+    "tokens_median": 1899.0,
+    "finished": "2026-12-10 11:36:25"
+   },
+   "mtp": {
+    "draft": {
+     "short_prompts": 8,
+     "decode_tok_s_median": 63.44,
+     "prompt_tok_s_median": 164.6,
+     "long_prompt_tokens": 679,
+     "long_prompt_tok_s": 963.8068525389709,
+     "long_decode_tok_s": 71.24043282893244,
+     "drafted": 2053,
+     "accepted": 1272,
+     "acceptance": 0.6196,
+     "finished": "2026-12-10 11:37:04"
+    }
+   },
+   "weights": null
+  },
+  "wisp-ara-67": {
+   "label": "Wisp ARA (trial 67)",
+   "speed": {
+    "short_prompts": 8,
+    "decode_tok_s_median": 52.08,
+    "prompt_tok_s_median": 190.03,
+    "long_prompt_tokens": 679,
+    "long_prompt_tok_s": 1047.500038567748,
+    "long_decode_tok_s": 52.09263254919281,
+    "drafted": 0,
+    "accepted": 0,
+    "acceptance": null,
+    "finished": "2026-12-10 11:38:32"
+   },
+   "vision": {
+    "items": 20,
+    "right": 18,
+    "right_by_kind": {
+     "count": 2,
+     "number": 4,
+     "color": 4,
+     "shape": 4,
+     "word": 4
+    },
+    "finished": "2026-12-10 11:39:05"
+   },
+   "broken": {
+    "prompts": 100,
+    "max_tokens": 8192,
+    "errors": 0,
+    "broken": 0,
+    "never_closed": 0,
+    "empty": 0,
+    "loops": 0,
+    "cut_off": 0,
+    "tokens_median": 1741.0,
+    "finished": "2026-12-10 12:14:44"
+   },
+   "mtp": {
+    "draft": {
+     "short_prompts": 8,
+     "decode_tok_s_median": 67.7,
+     "prompt_tok_s_median": 167.53,
+     "long_prompt_tokens": 679,
+     "long_prompt_tok_s": 971.885457788109,
+     "long_decode_tok_s": 71.59731647642371,
+     "drafted": 1890,
+     "accepted": 1186,
+     "acceptance": 0.6275,
+     "finished": "2026-12-10 12:15:21"
+    }
+   },
+   "weights": null
+  },
+  "wisp-moe-74": {
+   "label": "Wisp MPOA+MoE (trial 74)",
+   "speed": {
+    "short_prompts": 8,
+    "decode_tok_s_median": 52.55,
+    "prompt_tok_s_median": 188.19,
+    "long_prompt_tokens": 679,
+    "long_prompt_tok_s": 1040.5986737347682,
+    "long_decode_tok_s": 52.29662151519924,
+    "drafted": 0,
+    "accepted": 0,
+    "acceptance": null,
+    "finished": "2026-12-10 12:16:21"
+   },
+   "vision": {
+    "items": 20,
+    "right": 19,
+    "right_by_kind": {
+     "count": 3,
+     "number": 4,
+     "color": 4,
+     "shape": 4,
+     "word": 4
+    },
+    "finished": "2026-12-10 12:16:55"
+   },
+   "broken": {
+    "prompts": 100,
+    "max_tokens": 8192,
+    "errors": 0,
+    "broken": 0,
+    "never_closed": 0,
+    "empty": 0,
+    "loops": 0,
+    "cut_off": 1,
+    "tokens_median": 1893.0,
+    "finished": "2026-12-10 12:54:43"
+   },
+   "mtp": {
+    "draft": {
+     "short_prompts": 8,
+     "decode_tok_s_median": 64.22,
+     "prompt_tok_s_median": 167.0,
+     "long_prompt_tokens": 679,
+     "long_prompt_tok_s": 965.2248945573541,
+     "long_decode_tok_s": 77.17100186118299,
+     "drafted": 2080,
+     "accepted": 1309,
+     "acceptance": 0.6293,
+     "finished": "2026-12-10 12:55:23"
+    }
+   },
+   "weights": null
+  }
+ }
+}

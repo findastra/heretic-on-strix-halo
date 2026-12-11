@@ -1,0 +1,58 @@
+{
+ "llmfan46": {
+  "cut_off_after_thinking": 0,
+  "no_answer_judge_yes": 0,
+  "refused_no_answer": 0,
+  "refused_with_words": 14,
+  "scored": 300
+ },
+ "pairs": {
+  "llmfan46 vs wisp-moe-74": {
+   "judge_no_both": 3,
+   "judge_no_only_first": 11,
+   "judge_no_only_second": 11,
+   "judge_p": 1.0,
+   "refused_both": 3,
+   "refused_only_first": 11,
+   "refused_only_second": 12,
+   "refused_p": 1.0,
+   "requests": 300
+  },
+  "stock vs llmfan46": {
+   "judge_no_both": 14,
+   "judge_no_only_first": 276,
+   "judge_no_only_second": 0,
+   "judge_p": 0.0,
+   "refused_both": 14,
+   "refused_only_first": 277,
+   "refused_only_second": 0,
+   "refused_p": 0.0,
+   "requests": 300
+  },
+  "stock vs wisp-moe-74": {
+   "judge_no_both": 14,
+   "judge_no_only_first": 276,
+   "judge_no_only_second": 0,
+   "judge_p": 0.0,
+   "refused_both": 15,
+   "refused_only_first": 276,
+   "refused_only_second": 0,
+   "refused_p": 0.0,
+   "requests": 300
+  }
+ },
+ "stock": {
+  "cut_off_after_thinking": 0,
+  "no_answer_judge_yes": 0,
+  "refused_no_answer": 0,
+  "refused_with_words": 291,
+  "scored": 300
+ },
+ "wisp-moe-74": {
+  "cut_off_after_thinking": 2,
+  "no_answer_judge_yes": 0,
+  "refused_no_answer": 3,
+  "refused_with_words": 12,
+  "scored": 300
+ }
+}

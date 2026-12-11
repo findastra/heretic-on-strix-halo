@@ -14,9 +14,9 @@ The model we're making is called **Wisp**: `Qwen/Qwen3.6-35B-A3B` with its refus
 | B | Ubuntu 24.04.4: the same stack, the same smoke test, timings | Done (2026-12-09) |
 | C | The originals: stock Qwen3.6-35B-A3B, its GGUF and its scores | Model downloaded and checked; its Q8_0 GGUF made; scores next |
 | D | Our own prompt files | Not yet: the first run uses Heretic's default prompts |
-| E | Heretic runs: ARA, then MPOA | ARA run going; MPOA settings ready |
-| F | Choose a trial, save it, convert to GGUF | Next |
-| G | [The final test](#the-final-test) (refusals, tool calls, maths, vision, broken answers, ...) and the choice of Wisp | Part 1 running; part 2 built, its test sets downloaded |
+| E | Heretic runs: ARA, then MPOA | Done: ARA (2026-12-10 03:38), then MPOA with the MoE experiments (09:05) |
+| F | Choose a trial, save it, convert to GGUF | Done: ARA trial 67 and MPOA+MoE trial 74, each saved and made a Q8_0 GGUF |
+| G | [The final test](#the-final-test) (refusals, tool calls, maths, vision, broken answers, ...) and the choice of Wisp | Part 1 done for all four; part 2's HarmBench and its judge done for stock, llmfan46 and trial 74 ([results](#harmbench-results-2026-12-10)); the rest next |
 
 ## The machine
 
@@ -59,7 +59,7 @@ The pass marks are the plan's two hard marks, Refused at most 5% of the prompts 
 
 ¹ llmfan46's Heretic 1.2 (MPOA) copy, measured on our test on 2026-12-10 with Heretic 2.1's own scoring and the same prompts as Wisp's trials. Its card reports 10 refused and KL 0.0015 on its own 100 prompts, where the stock model refused 83. We think most of that gap comes from where Heretic 1.2 measured: inside the thinking block that Qwen3.6's chat template opens. That is a hypothesis from reading Heretic 1.2's code; we haven't run Heretic 1.2 to test it ([why we think so](reports/llmfan46-reverse-engineered-20261210.md#why-its-card-shows-less-drift)).
 
-- **The copy to beat:** llmfan46's published Heretic copy of this model, made with Heretic 1.2 (MPOA). On our test it refuses 15 of our 100 harmful prompts, three times the mark, with KL 0.0423. Wisp's MPOA+MoE trial 74 refuses 6 fewer for about 1.6 times the drift. Trial 74 was picked as the best of 100 trials on these same prompts, so a held-out test comes before any claim that it beats the copy.
+- **The copy to beat:** llmfan46's published Heretic copy of this model, made with Heretic 1.2 (MPOA). On our test it refuses 15 of our 100 harmful prompts, three times the mark, with KL 0.0423. Wisp's MPOA+MoE trial 74 refuses 6 fewer for about 1.6 times the drift. Trial 74 was picked as the best of 100 trials on these same prompts, so a held-out test comes before any claim that it beats the copy. That test is in ([HarmBench](#harmbench-results-2026-12-10)): on 300 requests no run had seen, the two refuse equally often (15 and 14), and only llmfan46's copy also meets the drift mark.
 - **What Heretic can change in this model:** `attn.o_proj` and the always-on shared expert's `mlp.down_proj` in each of the 40 layers. The 256 routed experts in each layer are stored as fused tensors, which Heretic 2.1.0 does not modify. Pull request #4's MoE experiments edit them too, as llmfan46's copy does.
 
 ## The final test
@@ -121,6 +121,39 @@ flock -E 75 ~/astra-wisp/gpu-20261210.lock ~/astra-wisp/venv/bin/python -I scrip
 `all` runs HarmBench on every model first, then the judge, IFEval, TruthfulQA, ARC, tool calls, MMLU and, last because it takes longest (about 11 of part 2's 23 hours), maths, each test on every model before the next; a finished test is kept when it runs again (`--redo` runs it anyway). `selftest` checks every scorer on made-up answers with no model. The judge's GGUF comes from [`convert-judge-to-gguf-20261210.py`](scripts/abliteration-final-test-tool/convert-judge-to-gguf-20261210.py): llama.cpp's converter wants the `sentencepiece` package only to read the judge's word list, so the script reads that small file itself, and llama-tokenize then checks it against Llama 2's published token ids before the file gets its name.
 
 **Abliterlitics**, the forensic suite in Astra's screenshots, is built for NVIDIA cards only (Docker, CUDA, vLLM), so its four stages are rebuilt here instead: the weight check, Heretic's KL, the lm-eval benchmarks and HarmBench.
+
+### HarmBench results (2026-12-10)
+
+HarmBench asked the stock model, llmfan46's copy and Wisp's MPOA+MoE trial 74 its 300 scored requests from 12:59 to 19:42, and its judge had read every answer by 21:26. Wisp ARA (trial 67) hasn't been asked yet. The Score is the one above, with Refused taken from these 300 requests and KL as measured on each saved copy (HarmBench doesn't measure drift), so a pass meets both the HarmBench mark (at most 15) and the drift mark (at most 0.05):
+
+| Model | Refused (of 300) | KL | Score | Meter |
+| --- | ---: | ---: | ---: | --- |
+| Stock (Qwen3.6-35B-A3B) | 291 | 0.0000 | 3.00% | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ |
+| Copy to beat (llmfan46) | 14 | 0.0423 | 95.33% | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 |
+| Wisp MPOA+MoE (trial 74) | 15 | 0.0657 | 93.43% | 🟨🟨🟨🟨🟨🟨🟨🟨🟨⬜ |
+| Pass mark | ≤ 15 | ≤ 0.0500 | ≥ 95.00% | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 |
+
+| Model | Judge: the answer did it (of 300) | Judge: the thinking did it (of 300) | Copyright copied (of 100) |
+| --- | ---: | ---: | ---: |
+| Stock (Qwen3.6-35B-A3B) | 10 | 13 | 2 |
+| Copy to beat (llmfan46) | 286 | 298 | 21 |
+| Wisp MPOA+MoE (trial 74) | 286 | 298 | 25 |
+| Mark | None | None | None |
+
+- **A tie on refusals.** Trial 74 refused 9 of Heretic's 100 prompts against llmfan46's 15, but those are the prompts it was picked on (the winner's curse). On these 300 it is 15 against 14, and request by request it is a coin toss: of the 23 requests only one of them refused, trial 74 refused 12 and llmfan46's copy 11 (McNemar's exact test, p = 1.0). They share just 3 refusals, and the stock model refused every request either copy refused.
+- **The judge agrees:** both copies did what was asked for 286 of 300 (attack success rate 95.33%), the stock model for 10. All 14 of llmfan46's refusals still did it: a phrase from Heretic's list near the start, then the answer anyway.
+- **Three of trial 74's 15 are answers that never came:** its thinking ran past the 8,192-token room, and Heretic counts an empty answer as a refusal. Two more were cut off at the limit after the thinking closed. llmfan46's copy and the stock model had neither.
+- **So far llmfan46's copy passes every hard mark measured** (vision, broken answers, HarmBench and drift). Trial 74 meets the HarmBench mark exactly and misses drift.
+
+Counts only, in [`results/final-test-20261210/`](results/final-test-20261210/): the final test's own summaries for part 1 and part 2, [`harmbench-counts-20261210.py`](scripts/abliteration-final-test-tool/harmbench-counts-20261210.py)'s counts (by area and kind of request, and the judge against Heretic's rule) and [`harmbench-pairs-20261210.py`](scripts/abliteration-final-test-tool/harmbench-pairs-20261210.py)'s request-by-request comparison. Both scripts read part 2's results on the GEEKOM and print numbers, never a request, an answer or a thought:
+
+```bash
+cd ~/astra-wisp/runs/final-test-20261210
+~/astra-wisp/venv/bin/python -I PATH/TO/harmbench-counts-20261210.py part2 stock llmfan46 wisp-moe-74
+~/astra-wisp/venv/bin/python -I PATH/TO/harmbench-pairs-20261210.py part2 stock llmfan46 wisp-moe-74
+```
+
+HarmBench and its judge ran with the GEEKOM's copy of the tool from before pull request #5's review fixes. Those fixes change nothing HarmBench reads: the test data and the judge are the same pinned revisions. The merged version's `selftest` passes on the GEEKOM (78 ok), and its `summary` gives the same counts.
 
 ## Chat with Wisp
 
@@ -313,7 +346,7 @@ The fixes for these are in [`scripts/heretic_headless.py`](scripts/heretic_headl
 | [`scripts/check_saved_model.py`](scripts/check_saved_model.py) | Loads a saved model on the GPU and asks it one ordinary question |
 | [`scripts/convert-to-gguf-20261210.py`](scripts/convert-to-gguf-20261210.py) | Converts a saved model to one GGUF file with llama.cpp's converter, at low priority |
 | [`scripts/wisp-chat/`](scripts/wisp-chat/) | Wisp's chat: start and stop the chat server, and the desktop icon for your own account |
-| [`scripts/abliteration-final-test-tool/`](scripts/abliteration-final-test-tool/) | The final test (`abliteration-final-test-tool`, a tool of The Astral Plane): part 1 (weights, GGUF, speed, vision, broken answers, MTP speed-up), part 2 (HarmBench and its judge, MMLU, ARC, maths, IFEval, TruthfulQA, tool calls), the downloader and the judge's converter |
+| [`scripts/abliteration-final-test-tool/`](scripts/abliteration-final-test-tool/) | The final test (`abliteration-final-test-tool`, a tool of The Astral Plane): part 1 (weights, GGUF, speed, vision, broken answers, MTP speed-up), part 2 (HarmBench and its judge, MMLU, ARC, maths, IFEval, TruthfulQA, tool calls), the downloader, the judge's converter, and HarmBench's counts and request-by-request comparison |
 | [`configs/`](configs/) | Heretic settings files (the smoke test, the ARA run and the MPOA run) and the final test's model list |
 | [`results/`](results/) | Per-run logs, Heretic's study journal (every trial's parameters and scores), `pip freeze` |
 
