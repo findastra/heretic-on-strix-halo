@@ -20,12 +20,16 @@ KEY=wisp-thinking-l21
 say() { echo "$(date +%T) $*"; }
 stop() { say "stopped: $*"; exit 1; }
 
+# Only the script itself, run as "bash <path>/after-thinking-save-20261211.sh": a plain pgrep -f on its name also
+# matched the shell that started both scripts over ssh, which waits for this one, so neither moved (2026-12-11 09:48
+# to 09:50, until that shell was stopped by hand).
+AFTER_SAVE='^bash [^ ]*after-thinking-save-20261211\.sh'
 say "=== part 1 on $KEY: waiting for after-thinking-save-20261211.sh (commit $COMMIT)"
 for _ in $(seq 1 240); do
-  pgrep -f after-thinking-save-20261211.sh > /dev/null || break
+  pgrep -f "$AFTER_SAVE" > /dev/null || break
   sleep 60
 done
-pgrep -f after-thinking-save-20261211.sh > /dev/null && stop "after-thinking-save is still running after 4 hours"
+pgrep -f "$AFTER_SAVE" > /dev/null && stop "after-thinking-save is still running after 4 hours"
 grep -q '=== after-thinking-save done' "$SAVE_LOG" || stop "after-thinking-save did not end cleanly: $(tail -n 1 "$SAVE_LOG")"
 say "after-thinking-save done"
 
