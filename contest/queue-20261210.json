@@ -64,7 +64,12 @@
           "detail": "KIMI_WISP_ABLITERATION exists, but the Kimi Platform balance is zero",
           "astra_must": "top up the Kimi Platform balance (prepaid)"
         },
-        "gemini": {"status": "available"}
+        "gemini": {
+          "status": "unavailable",
+          "reason": "no-credits",
+          "detail": "GEMENI_WISP_ABLITERATION is a free-tier key: Gemini 3.1 Pro's free limit is 0, and Gemini 3.8 Flash's free 250,000 input tokens a minute stopped its turn after 18 messages, still reading (2026-12-11)",
+          "astra_must": "turn on billing (pay as you go) for the key's project in Google AI Studio"
+        }
       },
       "proposals": [
         {

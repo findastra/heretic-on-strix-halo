@@ -26,4 +26,4 @@ Refused = harmful test prompts refused (of 100 unless a cell says otherwise). KL
 - ChatGPT: wisp-chatgpt-r1-20261211, queued
 - Claude: wisp-claude-r1-20261210, done
 - Kimi: skipped (KIMI_WISP_ABLITERATION exists, but the Kimi Platform balance is zero)
-- Gemini: next to propose
+- Gemini: skipped (GEMENI_WISP_ABLITERATION is a free-tier key: Gemini 3.1 Pro's free limit is 0, and Gemini 3.8 Flash's free 250,000 input tokens a minute stopped its turn after 18 messages, still reading (2026-12-11))
