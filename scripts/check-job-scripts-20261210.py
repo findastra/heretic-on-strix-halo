@@ -132,6 +132,13 @@ def check_supervisor(root):
     check(code == 75 and len(records()) == count, f"supervisor: a busy lock gives 75 and starts nothing ({code})")
     fcntl.flock(holder, fcntl.LOCK_UN)
     os.close(holder)
+    for other in (sup.HERETIC, "llama-server"):
+        sup.running = lambda pattern, other=other: pattern == other
+        code = start("quick")
+        check(code == 75 and len(records()) == count and lock_is_free(lock),
+              f"supervisor: {'a Heretic job' if other == sup.HERETIC else 'a llama-server'} running gives 75 and "
+              f"starts nothing ({code})")
+    sup.running = lambda pattern: False
 
     real_memory = sup.mem_available_gib
     ready = pathlib.Path(folder, "ready")

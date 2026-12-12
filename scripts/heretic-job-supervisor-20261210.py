@@ -12,8 +12,8 @@ FOLDER holds the job's config.toml; the job is the venv's python running WRAPPER
 
 Before it returns, the supervisor already holds the GPU lock and has started the job. It prints "job <id>" and
 exits 0, and keeps watching from the background (--foreground keeps it in front instead, and its exit status is the
-job's). Exit 75: the GPU lock is busy, nothing started, nothing changed. Exit 1: refused (no config.toml, another
-Heretic job or Wisp's chat is running, or the job failed to start). Exit 2: usage.
+job's). Exit 75: the GPU is busy (its lock is held, or another Heretic job or a llama-server is running), nothing
+started, nothing changed. Exit 1: refused (no config.toml, no wrapper, or the job failed to start). Exit 2: usage.
 
 Each job has an id, <YYYYMMDD-HHMMSS>-<supervisor pid>. Its record, FOLDER/jobs/<id>.json, says "running" while it
 runs, "stopping" while processes of its group outlive KILL (stuck in the kernel; the GPU lock stays held until they
@@ -186,11 +186,11 @@ def main():
         return 1
     # Only a python running a wrapper counts; this supervisor's own command line names the wrapper too.
     if running(HERETIC):
-        print("refused: a Heretic process is still running", file=sys.stderr)
-        return 1
+        print("busy: a Heretic process is still running; nothing started", file=sys.stderr)
+        return BUSY
     if running("llama-server"):
-        print("refused: Wisp's chat (llama-server) is running; it has the GPU", file=sys.stderr)
-        return 1
+        print("busy: a llama-server (Wisp's chat or a test) is running; it has the GPU; nothing started", file=sys.stderr)
+        return BUSY
 
     lock = os.open(args.lock, os.O_RDWR | os.O_CREAT, 0o644)
     try:

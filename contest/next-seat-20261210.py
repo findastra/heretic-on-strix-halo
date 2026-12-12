@@ -6,7 +6,8 @@ Usage: python -I next-seat-20261210.py [--check-keys] [--queue QUEUE.json]
 It reads queue-20261210.json (beside this file, unless --queue names another) and prints the newest round, the
 seats that have had their turn, the seats it skips and why (with what Astra must do), and the next seat. Turns go
 round-robin in the round's order. A seat that is unavailable (no key, no credits, refused) is skipped and the next
-available seat goes. A seat whose proposal bounced is still on its turn. It only reads: the referee keeps the queue.
+available seat goes. A seat whose proposal bounced is still on its turn; one whose run failed or was refused at night
+(failed) has had it, and whether that run goes again is Astra's call. It only reads: the referee keeps the queue.
 
 --check-keys also looks, for each seat that needs an API key, whether a variable of that NAME exists in the
 Windows user environment, and whether the seat's CLI is installed. Windows is asked only whether the name exists:
@@ -24,7 +25,7 @@ import sys
 
 CONTEST = os.path.dirname(os.path.abspath(__file__))
 QUEUE = os.path.join(CONTEST, "queue-20261210.json")
-HAD_TURN = ("submitted", "queued", "running", "done")  # a proposal in one of these has used its seat's turn
+HAD_TURN = ("submitted", "queued", "running", "done", "failed")  # a proposal in one of these has used its seat's turn
 PROPOSAL_STATUSES = (*HAD_TURN, "bounced")
 REASONS = {"no-key": "no API key", "no-credits": "out of credits", "refused": "its provider refused",
            "not-installed": "its CLI isn't installed", "other": "unavailable"}

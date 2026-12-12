@@ -7,7 +7,7 @@
 # WRAPPER defaults to ~/heretic-on-strix-halo/scripts/heretic_headless.py; a run that needs the MoE experiments
 # names its heretic-moe-experiments-20261210.py here, and so does every save of its trials.
 # Prints "job <id>" once the job has started; its record is FOLDER/jobs/<id>.json ("running", then "finished" with
-# its exit status). Exit codes: 0 started, 75 GPU lock busy (nothing started), 1 refused, 2 usage.
+# its exit status). Exit codes: 0 started, 75 GPU busy (nothing started), 1 refused, 2 usage.
 # By Astra.
 set -euo pipefail
 [ $# -eq 2 ] || [ $# -eq 3 ] || { echo "usage: bash $0 FOLDER LOG [WRAPPER]"; exit 2; }

@@ -130,13 +130,13 @@ It adds no setting: a proposal uses the same keys as before. **ARA** runs start 
 
 Astra's chat with Wisp wins the GPU. The chat and the runs share one lock, `~/astra-wisp/gpu-20261210.lock`, taken with `flock -n -E 75`: exit 75 means busy, and nothing starts. A run never starts while the chat has the lock. If Astra wants the chat during a run, the referee stops the run and starts it again later; Heretic carries on from its checkpoint and loses at most the trial in progress.
 
-**Runs go at night** (Astra, 2026-12-12: "write it as a reoccuring task every night"). The night shift, [contest-night-20261212.py](contest-night-20261212.py), runs on the GEEKOM from the wisp account's crontab every 15 minutes. From 22:00 to 07:00 America/Denver it carries on the run it stopped earlier, or else starts the next config in `~/astra-wisp/contest-queue/`, while at least an hour of the night is left. Her chat still wins: nothing starts while the chat has answered anything in the last 30 minutes. After that, the night shift stops the chat for the night's runs and starts it again once they are done, or at 07:00, when it stops its own run; Heretic carries on from its checkpoint the next night. The night shift never stops a run it didn't start, and never starts a chat that was off already. To have the chat back at night:
+**Runs go at night** (Astra, 2026-12-12: "write it as a reoccuring task every night"). The night shift, [contest-night-20261212.py](contest-night-20261212.py), runs on the GEEKOM from the wisp account's crontab every 15 minutes. From 22:00 to 07:00 America/Denver it carries on the run it stopped earlier, or else starts the next config in `~/astra-wisp/contest-queue/`, while at least an hour of the night is left. Her chat still wins: nothing starts while the chat has answered anything in the last 30 minutes. After that, the night shift stops the chat for the night's runs and starts it again, with the same model and pictures setting, once they are done, or at 07:00, when it stops its own run (if the chat isn't back by 09:00, it stops trying and says so); Heretic carries on from its checkpoint the next night. The night shift never stops a run it didn't start, never starts a chat that was off already, and starts nothing while another Heretic job or llama-server runs. To have the chat back at night:
 
 ```
 python3 -I ~/heretic-on-strix-halo/contest/contest-night-20261212.py chat-now
 ```
 
-That stops the night's run and starts the chat; the run carries on once the chat has been idle for 30 minutes. `status` in place of `chat-now` shows where the night stands.
+That stops the night's run and starts the chat; the run carries on once the chat has been idle for 30 minutes. In place of `chat-now`: `pause` stops the night's run and starts nothing more until 07:00 (by day, it skips the coming night), `unpause` lifts that, and `status` shows where the night stands, with a line for each thing that needs her.
 
 The house run went first, in the run folder `~/astra-wisp/runs/wisp-mpoa-moe-20261210`. Every run gets a new, empty folder holding only its `config.toml`, and starts through the job supervisor, `scripts/heretic-job-supervisor-20261210.py`:
 
@@ -159,7 +159,7 @@ The supervisor takes the lock before it starts anything (busy: exit 75, nothing 
    ```
 
    The night shift starts it with `run-proposal-20261210.sh`, which checks the config again, refuses if `~/astra-wisp/runs/RUN` exists, picks the runner from the method (the MoE experiments for Abliteration), starts the run through the job supervisor, and logs to `~/astra-wisp/logs/RUN-YYYYMMDD.log`. A config it refuses moves to `contest-queue/refused/`. By day the referee may still start a run by hand, `bash ~/heretic-on-strix-halo/contest/run-proposal-20261210.sh config-RUN.toml RUN`; exit 75 is "GPU busy (Wisp's chat or another run), not started". The proposal is then `running`.
-6. Every morning the referee exports the night's runs and rewrites the leaderboard (see [Publishing](#publishing)), following [referee-nightly-trick-20261212.md](referee-nightly-trick-20261212.md). At the end the proposal is `done`.
+6. Every morning the referee exports the night's runs and rewrites the leaderboard (see [Publishing](#publishing)), following [referee-nightly-trick-20261212.md](referee-nightly-trick-20261212.md). At the end the proposal is `done`. A run that failed or was refused at night is `failed`, with a note saying what happened: the seat has had its turn, and whether the run goes again is Astra's call.
 
 ## Publishing
 
