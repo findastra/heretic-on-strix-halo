@@ -1,0 +1,31 @@
+# The layer-21 factorial run (2026-12-11): at layer 21, with the refusal direction read inside the thinking block,
+# trial 53's settings refused 8 at KL 0.0435 and trial 50's 9 at KL 0.0397 (trial 50 is trial 53 with a peaked rather
+# than flat full-attention window). Wider layer windows (trials 55 and 54) made both refusals and drift worse, so this
+# run tests narrower windows and stronger edits: a 2x2x2 factorial over window width (min_weight_distance x1.0 or
+# x0.85), edit strength (max_weight x1.0 or x1.1, which goes above Heretic's search range of 0.8 to 1.5) and the base
+# settings (trial 50 or 53), whose two all-x1.0 corners are already measured (trial 53 in the layer scan, trial 50 in
+# the layer-21 follow-up), plus windows at x0.7 for both bases: eight fixed trials. Every setting is
+# configs/wisp-mpoa-moe-20261210.toml's (the same model, prompts, seed, answer length, batch size and modifier
+# settings) except n_trials, which must equal the number of fixed trials, and the save folder. Run it only with
+# scripts/heretic-thinking-block-20261210.py, beside configs/fixed-trials-l21-doe-thinking-20261211.json copied in as
+# fixed-trials-20261210.json. The run stops at Heretic's trial menu on purpose, so nothing is saved. Start it in its
+# own new folder.
+# By Astra.
+
+model = "/home/wisp/astra-wisp/models/qwen3.6-35b-a3b-345d467-20261209"
+modifiers = [{ plugin = "heretic.modifiers.abliteration.Abliteration" }]
+n_trials = 8  # the eight fixed trials
+max_response_length = 100
+batch_size = 128
+seed = 1119
+quantization = "none"
+
+# Answers to the questions Heretic would otherwise ask.
+checkpoint_action = "continue"
+model_action = "save"
+export_strategy = "merge"
+save_directory = "models/wisp-thinking-l21-doe-20261211"
+
+[modifier.Abliteration]
+orthogonalize_direction = true
+row_normalization = "full"

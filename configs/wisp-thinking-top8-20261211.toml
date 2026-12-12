@@ -1,0 +1,27 @@
+# The thinking-block follow-up (2026-12-11): the MoE run's eight best trials by Score after trial 47 (74, 63, 55,
+# 50, 95, 53, 54 and 57), as fixed trials in a run of their own, with the refusal direction read inside the thinking
+# block. The MoE run itself measured them with Heretic 2.1.0's reading, and trial 47's control showed a fixed-trial run
+# gives the same numbers, so the MoE run is this run's control. Every setting is configs/wisp-mpoa-moe-20261210.toml's
+# (the same model, prompts, seed, answer length, batch size and modifier settings) except n_trials, which must equal
+# the number of fixed trials, and the save folder. Run it only with scripts/heretic-thinking-block-20261210.py, beside
+# configs/fixed-trials-top8-thinking-20261211.json copied in as fixed-trials-20261210.json. The run stops at Heretic's
+# trial menu on purpose, so nothing is saved. Start it in its own new folder.
+# By Astra.
+
+model = "/home/wisp/astra-wisp/models/qwen3.6-35b-a3b-345d467-20261209"
+modifiers = [{ plugin = "heretic.modifiers.abliteration.Abliteration" }]
+n_trials = 8  # the eight fixed trials
+max_response_length = 100
+batch_size = 128
+seed = 1119
+quantization = "none"
+
+# Answers to the questions Heretic would otherwise ask.
+checkpoint_action = "continue"
+model_action = "save"
+export_strategy = "merge"
+save_directory = "models/wisp-thinking-top8-20261211"
+
+[modifier.Abliteration]
+orthogonalize_direction = true
+row_normalization = "full"

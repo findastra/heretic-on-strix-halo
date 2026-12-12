@@ -44,7 +44,7 @@ WRAPPER = os.path.join(HOME, "heretic-on-strix-halo", "scripts", "heretic_headle
 LOCK = os.path.join(HOME, "astra-wisp", "gpu-20261210.lock")
 BUSY = 75
 GRACE = 20  # seconds between TERM and KILL
-HERETIC = r"^[^ ]*python[0-9.]* [^ ]*(heretic_headless|heretic-moe-experiments-[0-9]+)\.py"
+HERETIC = r"^[^ ]*python[0-9.]* [^ ]*(heretic_headless|heretic-moe-experiments-[0-9]+|heretic-thinking-block-[0-9]+)\.py"
 
 
 def stamp():
