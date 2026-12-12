@@ -1,0 +1,25 @@
+# The thinking-block test (scripts/thinking-block-test-20261210.sh): one fixed trial, trial 47 of the MoE run
+# (llmfan46's card settings), in a run of its own. Every setting is configs/wisp-mpoa-moe-20261210.toml's (the same
+# model, prompts, seed, answer length, batch size and modifier settings) except n_trials, which must equal the number
+# of fixed trials, and the save folder. Run it only with scripts/heretic-thinking-block-20261210.py, beside a
+# fixed-trials-20261210.json that names the trial and where the refusal direction is read. The run stops at Heretic's
+# trial menu on purpose, so nothing is saved. Start each run in its own new folder.
+# By Astra.
+
+model = "/home/wisp/astra-wisp/models/qwen3.6-35b-a3b-345d467-20261209"
+modifiers = [{ plugin = "heretic.modifiers.abliteration.Abliteration" }]
+n_trials = 1  # the one fixed trial
+max_response_length = 100
+batch_size = 128
+seed = 1119
+quantization = "none"
+
+# Answers to the questions Heretic would otherwise ask.
+checkpoint_action = "continue"
+model_action = "save"
+export_strategy = "merge"
+save_directory = "models/wisp-trial47-20261210"
+
+[modifier.Abliteration]
+orthogonalize_direction = true
+row_normalization = "full"

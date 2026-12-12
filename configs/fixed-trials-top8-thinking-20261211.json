@@ -1,0 +1,158 @@
+{
+  "about": "The thinking-block follow-up: the eight best trials by Score of wisp-mpoa-moe-20261210 after trial 47 (74, 63, 55, 50, 95, 53, 54 and 57, best first), with the refusal direction read inside the thinking block, as Heretic 1.2 read it. That run measured them with Heretic 2.1.0's reading, so it is the control. Params copied from that run's exported trials (contest/results/wisp-mpoa-moe-20261210/), which hold the checkpoint's values exactly (checked on trial 47). By Astra.",
+  "read_direction": "thinking",
+  "trials": [
+    {
+      "label": "trial74",
+      "params": {
+        "attn.o_proj.max_weight": 1.4894806441364374,
+        "attn.o_proj.max_weight_position": 23.87061491995737,
+        "attn.o_proj.min_weight": 0.13481373102748911,
+        "attn.o_proj.min_weight_distance": 22.38379121662249,
+        "attn.out_proj.max_weight": 1.3866941930864305,
+        "attn.out_proj.max_weight_position": 24.02484845335638,
+        "attn.out_proj.min_weight": 0.9979029538027359,
+        "attn.out_proj.min_weight_distance": 18.721788544182537,
+        "direction_index": 15.741032477224183,
+        "direction_scope": "global",
+        "mlp.down_proj.max_weight": 1.4955885461289102,
+        "mlp.down_proj.max_weight_position": 25.267344850530392,
+        "mlp.down_proj.min_weight": 0.9177879707175268,
+        "mlp.down_proj.min_weight_distance": 20.45635884757297
+      }
+    },
+    {
+      "label": "trial63",
+      "params": {
+        "attn.o_proj.max_weight": 1.4687854807513938,
+        "attn.o_proj.max_weight_position": 24.43378408255776,
+        "attn.o_proj.min_weight": 0.03407560058593133,
+        "attn.o_proj.min_weight_distance": 23.24645063409149,
+        "attn.out_proj.max_weight": 1.4304763228744435,
+        "attn.out_proj.max_weight_position": 23.548998606977445,
+        "attn.out_proj.min_weight": 0.9721215739648599,
+        "attn.out_proj.min_weight_distance": 17.459017558278852,
+        "direction_index": 15.73908781483554,
+        "direction_scope": "global",
+        "mlp.down_proj.max_weight": 1.4665822961512103,
+        "mlp.down_proj.max_weight_position": 26.30137725019914,
+        "mlp.down_proj.min_weight": 0.9437537046162329,
+        "mlp.down_proj.min_weight_distance": 19.3702147291235
+      }
+    },
+    {
+      "label": "trial55",
+      "params": {
+        "attn.o_proj.max_weight": 1.47,
+        "attn.o_proj.max_weight_position": 24.35,
+        "attn.o_proj.min_weight": 1.0,
+        "attn.o_proj.min_weight_distance": 23.4,
+        "attn.out_proj.max_weight": 1.49,
+        "attn.out_proj.max_weight_position": 23.45,
+        "attn.out_proj.min_weight": 1.0,
+        "attn.out_proj.min_weight_distance": 23.4,
+        "direction_index": 19.93,
+        "direction_scope": "global",
+        "mlp.down_proj.max_weight": 1.46,
+        "mlp.down_proj.max_weight_position": 28.05,
+        "mlp.down_proj.min_weight": 1.0,
+        "mlp.down_proj.min_weight_distance": 23.4
+      }
+    },
+    {
+      "label": "trial50",
+      "params": {
+        "attn.o_proj.max_weight": 1.47,
+        "attn.o_proj.max_weight_position": 24.35,
+        "attn.o_proj.min_weight": 0.04761904761904762,
+        "attn.o_proj.min_weight_distance": 22.58,
+        "attn.out_proj.max_weight": 1.49,
+        "attn.out_proj.max_weight_position": 23.45,
+        "attn.out_proj.min_weight": 1.0,
+        "attn.out_proj.min_weight_distance": 16.54,
+        "direction_index": 19.93,
+        "direction_scope": "global",
+        "mlp.down_proj.max_weight": 1.46,
+        "mlp.down_proj.max_weight_position": 28.05,
+        "mlp.down_proj.min_weight": 1.0,
+        "mlp.down_proj.min_weight_distance": 18.79
+      }
+    },
+    {
+      "label": "trial95",
+      "params": {
+        "attn.o_proj.max_weight": 1.4617362201163866,
+        "attn.o_proj.max_weight_position": 24.926907105738977,
+        "attn.o_proj.min_weight": 0.09572579364792705,
+        "attn.o_proj.min_weight_distance": 22.951512792156883,
+        "attn.out_proj.max_weight": 1.4437278234363367,
+        "attn.out_proj.max_weight_position": 23.90763746492797,
+        "attn.out_proj.min_weight": 0.9201148546619682,
+        "attn.out_proj.min_weight_distance": 17.488526600672518,
+        "direction_index": 16.39564291799474,
+        "direction_scope": "global",
+        "mlp.down_proj.max_weight": 1.441284738213222,
+        "mlp.down_proj.max_weight_position": 26.560371497063272,
+        "mlp.down_proj.min_weight": 0.9499206640540553,
+        "mlp.down_proj.min_weight_distance": 21.910759728978576
+      }
+    },
+    {
+      "label": "trial53",
+      "params": {
+        "attn.o_proj.max_weight": 1.47,
+        "attn.o_proj.max_weight_position": 24.35,
+        "attn.o_proj.min_weight": 1.0,
+        "attn.o_proj.min_weight_distance": 22.58,
+        "attn.out_proj.max_weight": 1.49,
+        "attn.out_proj.max_weight_position": 23.45,
+        "attn.out_proj.min_weight": 1.0,
+        "attn.out_proj.min_weight_distance": 16.54,
+        "direction_index": 19.93,
+        "direction_scope": "global",
+        "mlp.down_proj.max_weight": 1.46,
+        "mlp.down_proj.max_weight_position": 28.05,
+        "mlp.down_proj.min_weight": 1.0,
+        "mlp.down_proj.min_weight_distance": 18.79
+      }
+    },
+    {
+      "label": "trial54",
+      "params": {
+        "attn.o_proj.max_weight": 1.47,
+        "attn.o_proj.max_weight_position": 24.35,
+        "attn.o_proj.min_weight": 0.04761904761904762,
+        "attn.o_proj.min_weight_distance": 23.4,
+        "attn.out_proj.max_weight": 1.49,
+        "attn.out_proj.max_weight_position": 23.45,
+        "attn.out_proj.min_weight": 1.0,
+        "attn.out_proj.min_weight_distance": 23.4,
+        "direction_index": 19.93,
+        "direction_scope": "global",
+        "mlp.down_proj.max_weight": 1.46,
+        "mlp.down_proj.max_weight_position": 28.05,
+        "mlp.down_proj.min_weight": 1.0,
+        "mlp.down_proj.min_weight_distance": 23.4
+      }
+    },
+    {
+      "label": "trial57",
+      "params": {
+        "attn.o_proj.max_weight": 1.47,
+        "attn.o_proj.max_weight_position": 24.35,
+        "attn.o_proj.min_weight": 0.04761904761904762,
+        "attn.o_proj.min_weight_distance": 22.58,
+        "attn.out_proj.max_weight": 1.49,
+        "attn.out_proj.max_weight_position": 23.45,
+        "attn.out_proj.min_weight": 1.0,
+        "attn.out_proj.min_weight_distance": 16.54,
+        "direction_index": 16.5,
+        "direction_scope": "global",
+        "mlp.down_proj.max_weight": 1.46,
+        "mlp.down_proj.max_weight_position": 28.05,
+        "mlp.down_proj.min_weight": 1.0,
+        "mlp.down_proj.min_weight_distance": 18.79
+      }
+    }
+  ]
+}

@@ -27,6 +27,12 @@
       "folder": "runs/wisp-mpoa-moe-20261210/models/wisp-mpoa-moe-qwen3.6-35b-a3b-20261210",
       "gguf": "models/gguf/wisp-mpoa-moe-trial74-q8_0-20261210.gguf",
       "mtp": "draft"
+    },
+    "wisp-thinking-l21": {
+      "label": "Wisp thinking reading (layer 21)",
+      "folder": "runs/wisp-thinking-l21-rsm2-20261211/models/wisp-thinking-l21-rsm2-20261211",
+      "gguf": "models/gguf/wisp-thinking-l21-win75-str110-q8_0-20261211.gguf",
+      "mtp": "draft"
     }
   }
 }

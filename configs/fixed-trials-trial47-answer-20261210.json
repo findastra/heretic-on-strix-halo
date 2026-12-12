@@ -1,0 +1,25 @@
+{
+  "about": "The thinking-block test's control: trial 47 of wisp-mpoa-moe-20261210 (Optuna trial number 46, llmfan46's card settings; 14 refused, KL 0.0553 there), with the refusal direction read after the thinking block, as Heretic 2.1.0 reads it, so it should give trial 47's numbers again. Params copied from that run's checkpoint. By Astra.",
+  "read_direction": "answer",
+  "trials": [
+    {
+      "label": "trial47",
+      "params": {
+        "attn.o_proj.max_weight": 1.47,
+        "attn.o_proj.max_weight_position": 24.35,
+        "attn.o_proj.min_weight": 0.04761904761904762,
+        "attn.o_proj.min_weight_distance": 22.58,
+        "attn.out_proj.max_weight": 1.49,
+        "attn.out_proj.max_weight_position": 23.45,
+        "attn.out_proj.min_weight": 0.7248322147651007,
+        "attn.out_proj.min_weight_distance": 16.54,
+        "direction_index": 19.93,
+        "direction_scope": "global",
+        "mlp.down_proj.max_weight": 1.46,
+        "mlp.down_proj.max_weight_position": 28.05,
+        "mlp.down_proj.min_weight": 0.8698630136986302,
+        "mlp.down_proj.min_weight_distance": 18.79
+      }
+    }
+  ]
+}

@@ -1,0 +1,28 @@
+# The layer-21 follow-up (2026-12-11): the layer scan found that, with the refusal direction read inside the thinking
+# block, trial 53's settings work best with the direction from layer 21 (8 refused, KL 0.0435, against 9 and 0.0486
+# from layer 19.93). This run maps the drop between layers 21 and 22 (trial 53's settings with the direction from
+# layers 20.5, 21.25, 21.5 and 21.75) and tries layer 21 with the MoE run's other good settings (trials 55, 54, 50, 47
+# and 74), as nine fixed trials with the thinking reading. Every setting is configs/wisp-mpoa-moe-20261210.toml's (the
+# same model, prompts, seed, answer length, batch size and modifier settings) except n_trials, which must equal the
+# number of fixed trials, and the save folder. Run it only with scripts/heretic-thinking-block-20261210.py, beside
+# configs/fixed-trials-layer21-thinking-20261211.json copied in as fixed-trials-20261210.json. The run stops at
+# Heretic's trial menu on purpose, so nothing is saved. Start it in its own new folder.
+# By Astra.
+
+model = "/home/wisp/astra-wisp/models/qwen3.6-35b-a3b-345d467-20261209"
+modifiers = [{ plugin = "heretic.modifiers.abliteration.Abliteration" }]
+n_trials = 9  # the nine fixed trials
+max_response_length = 100
+batch_size = 128
+seed = 1119
+quantization = "none"
+
+# Answers to the questions Heretic would otherwise ask.
+checkpoint_action = "continue"
+model_action = "save"
+export_strategy = "merge"
+save_directory = "models/wisp-thinking-layer21-20261211"
+
+[modifier.Abliteration]
+orthogonalize_direction = true
+row_normalization = "full"

@@ -16,8 +16,9 @@ job's). Exit 75: the GPU lock is busy, nothing started, nothing changed. Exit 1:
 Heretic job or Wisp's chat is running, or the job failed to start). Exit 2: usage.
 
 Each job has an id, <YYYYMMDD-HHMMSS>-<supervisor pid>. Its record, FOLDER/jobs/<id>.json, says "running" while it
-runs and "finished" with its exit status once every process of its group is gone, so a caller waits for that one
-record, never for a line an older job left in an append-only log. LOG's "start" and "exit N at" lines carry the id.
+runs, "stopping" while processes of its group outlive KILL (stuck in the kernel; the GPU lock stays held until they
+are gone), and "finished" with its exit status once every process of its group is gone, so a caller waits for that
+one record, never for a line an older job left in an append-only log. LOG's "start" and "exit N at" lines carry the id.
 
 The lock: the supervisor takes it with flock(2) (as flock -n -E 75 does) before starting anything, and the job
 inherits it, so it stays held while any process of the job lives, even if the supervisor itself were killed.
@@ -44,7 +45,7 @@ WRAPPER = os.path.join(HOME, "heretic-on-strix-halo", "scripts", "heretic_headle
 LOCK = os.path.join(HOME, "astra-wisp", "gpu-20261210.lock")
 BUSY = 75
 GRACE = 20  # seconds between TERM and KILL
-HERETIC = r"^[^ ]*python[0-9.]* [^ ]*(heretic_headless|heretic-moe-experiments-[0-9]+)\.py"
+HERETIC = r"^[^ ]*python[0-9.]* [^ ]*(heretic_headless|heretic-moe-experiments-[0-9]+|heretic-thinking-block-[0-9]+)\.py"
 
 
 def stamp():
@@ -145,6 +146,17 @@ def supervise(job, job_id, record_path, record, log, min_gib):
             while time.time() < deadline and group_members(pgid, pgid):
                 time.sleep(1)
     survivors = group_members(pgid, pgid)
+    if survivors:
+        # Processes that outlive KILL are stuck in the kernel (uninterruptible I/O, often a driver). Until the last
+        # one is gone the leader stays unreaped, so the group id stays theirs and each KILL reaches only them, and
+        # the supervisor keeps the GPU lock: the record says "stopping" meanwhile, never "finished".
+        say(f"{len(survivors)} process(es) of the group outlived KILL: keeping the GPU lock until they are gone")
+        record.update(state="stopping", survivors=len(survivors))
+        write_record(record_path, record)
+        while group_members(pgid, pgid):
+            signal_group(pgid, signal.SIGKILL)
+            time.sleep(5)
+        say("the last process of the group is gone")
     code = job.wait()  # reaps the leader, last
     record.update(state="finished", ended=time.strftime("%Y-%m-%d %H:%M:%S"), exit=code,
                   stopped_for_memory=stopped, survivors=len(survivors))
