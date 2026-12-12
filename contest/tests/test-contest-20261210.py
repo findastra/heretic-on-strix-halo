@@ -54,9 +54,24 @@ def read_queue():
         return json.load(file)
 
 
+# Round 1's seats as they stood before the Claude seat's turn (2026-12-10): ChatGPT out of credits, and Kimi's and
+# Gemini's keys not made yet. The tests that replay that turn pin these, so they don't move when the real queue does.
+SEATS_BEFORE_CLAUDE = {
+    "house": {"status": "available"},
+    "chatgpt": {"status": "unavailable", "reason": "no-credits", "detail": "the Codex workspace is out of credits",
+                "astra_must": "refill the Codex workspace's credits"},
+    "claude": {"status": "available"},
+    "kimi": {"status": "unavailable", "reason": "no-key", "detail": "its key doesn't exist yet",
+             "astra_must": "give API Fairy the Kimi key (Kimi Platform, prepaid; the request is filed)"},
+    "gemini": {"status": "unavailable", "reason": "no-key", "detail": "its key doesn't exist yet",
+               "astra_must": "give API Fairy the Gemini key (Google AI Studio; the request is filed)"},
+}
+
+
 def queue_before_claude():
     # The real queue as it stood before the Claude seat's round-1 turn, for the tests that play that turn out.
     queue = read_queue()
+    queue["rounds"][0]["seats"] = json.loads(json.dumps(SEATS_BEFORE_CLAUDE))
     queue["rounds"][0]["proposals"] = [p for p in queue["rounds"][0]["proposals"] if p["seat"] != "claude"]
     return queue
 
@@ -291,18 +306,22 @@ class NextSeatTests(TempFolder):
         return queue
 
     def test_the_real_queue(self):
+        # 2026-12-11: ChatGPT's credits are back and Gemini's key exists, so both take their round-1 turns;
+        # Kimi's key exists too, but its balance is zero.
         turn = seats.next_turn(read_queue())
-        self.assertIsNone(turn["next"])
+        self.assertEqual(turn["next"], "chatgpt")
         self.assertEqual([seat for seat, _ in turn["had_turn"]], ["house", "claude"])
-        self.assertEqual([seat for seat, _ in turn["skipped"]], ["chatgpt", "kimi", "gemini"])
-        self.assertEqual([seat for seat, _ in turn["later"]], [])
+        self.assertEqual([seat for seat, _ in turn["skipped"]], [])
+        self.assertEqual([seat for seat, _ in turn["later"]], ["kimi"])
         result = run("next-seat-20261210.py")
         self.assertEqual(result.returncode, 0, result.stderr)
         for part in ("Had its turn: house, wisp-mpoa-moe-20261210 (done)",
-                     "Had its turn: claude, wisp-claude-r1-20261210 (done)", "Skipped: chatgpt (ChatGPT): ",
-                     "chatgpt: refill the Codex workspace's credits (out of money: pay or top up)",
-                     "Round 1 is over"):
+                     "Had its turn: claude, wisp-claude-r1-20261210 (done)", "Next: chatgpt, Codex",
+                     "Later this round, waiting on Astra: kimi (Kimi): KIMI_WISP_ABLITERATION exists, but the Kimi "
+                     "Platform balance is zero",
+                     "kimi: top up the Kimi Platform balance (prepaid) (out of money: pay or top up)"):
             self.assertIn(part, result.stdout)
+        self.assertNotIn("Round 1 is over", result.stdout)
         self.assertNotIn("Runs queued or going", result.stdout)
 
     def test_before_claudes_turn(self):
@@ -339,16 +358,16 @@ class NextSeatTests(TempFolder):
 
         def has_key(name):
             asked.append(name)
-            return name == "WISP_CONTEST_KIMI_API_KEY"
+            return name == "KIMI_WISP_ABLITERATION"
 
         check, found = seats.key_check(has_key=has_key, has_file=lambda path: True)
         turn = seats.next_turn(queue, check)
         self.assertEqual(turn["next"], "kimi")
         self.assertTrue(any("kimi: its key and CLI are there now" in note for note in turn["notes"]))
         self.assertEqual([seat for seat, _ in turn["later"]], ["gemini"])
-        self.assertEqual(sorted(asked), ["WISP_CONTEST_GEMINI_API_KEY", "WISP_CONTEST_KIMI_API_KEY"])
-        self.assertEqual(found, ["kimi: key WISP_CONTEST_KIMI_API_KEY exists; CLI installed",
-                                 "gemini: key WISP_CONTEST_GEMINI_API_KEY missing; CLI installed"])
+        self.assertEqual(sorted(asked), ["GEMENI_WISP_ABLITERATION", "KIMI_WISP_ABLITERATION"])
+        self.assertEqual(found, ["kimi: key KIMI_WISP_ABLITERATION exists; CLI installed",
+                                 "gemini: key GEMENI_WISP_ABLITERATION missing; CLI installed"])
 
     def test_a_missing_cli_makes_a_seat_unavailable(self):
         queue = self.with_proposal(queue_before_claude(), "claude", "done", "wisp-claude-r1-20261210")
@@ -360,7 +379,7 @@ class NextSeatTests(TempFolder):
         self.assertEqual(skipped["kimi"]["reason"], "not-installed")
 
     def test_credits_stay_the_reason(self):
-        queue = read_queue()
+        queue = queue_before_claude()
         queue["seats"]["chatgpt"]["key_name"] = "SOME_KEY"
         check, _ = seats.key_check(has_key=lambda name: True, has_file=lambda path: True)
         turn = seats.next_turn(queue, check)
@@ -436,6 +455,7 @@ class LeaderboardTests(TempFolder):
     def setUp(self):
         super().setUp()
         queue = read_queue()
+        queue["rounds"][0]["seats"] = json.loads(json.dumps(SEATS_BEFORE_CLAUDE))
         queue["rounds"][0]["proposals"][0]["status"] = "done"
         queue["rounds"][0]["proposals"].append({"seat": "claude", "file": "contest/round-1/claude/p.md",
                                                 "status": "done", "run": "wisp-claude-r1-20261211"})

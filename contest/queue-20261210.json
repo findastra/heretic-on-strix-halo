@@ -18,14 +18,14 @@
     },
     "kimi": {
       "label": "Kimi",
-      "runs_as": "Kimi Code CLI 2.9.1, with its own data folder (KIMI_CODE_HOME) and a provider whose api_key_env is WISP_CONTEST_KIMI_API_KEY",
-      "key_name": "WISP_CONTEST_KIMI_API_KEY",
+      "runs_as": "Kimi Code CLI 2.9.1, with its own data folder (KIMI_CODE_HOME) and a provider whose api_key_env is KIMI_WISP_ABLITERATION",
+      "key_name": "KIMI_WISP_ABLITERATION",
       "cli": "%USERPROFILE%\\Documents\\Astra's PetOS Data\\the-astral-plane\\wisp-contest\\kimi-code-cli-20261210\\node_modules\\.bin\\kimi.cmd"
     },
     "gemini": {
       "label": "Gemini",
-      "runs_as": "Gemini CLI 0.72.1, with GEMINI_API_KEY set from WISP_CONTEST_GEMINI_API_KEY for that one process only",
-      "key_name": "WISP_CONTEST_GEMINI_API_KEY",
+      "runs_as": "Gemini CLI 0.72.1, with GEMINI_API_KEY set from GEMENI_WISP_ABLITERATION for that one process only",
+      "key_name": "GEMENI_WISP_ABLITERATION",
       "cli": "%USERPROFILE%\\Documents\\Astra's PetOS Data\\the-astral-plane\\wisp-contest\\gemini-cli-20261210\\node_modules\\.bin\\gemini.cmd"
     }
   },
@@ -56,25 +56,15 @@
       "order": ["house", "chatgpt", "claude", "kimi", "gemini"],
       "seats": {
         "house": {"status": "available"},
-        "chatgpt": {
-          "status": "unavailable",
-          "reason": "no-credits",
-          "detail": "the Codex workspace is out of credits",
-          "astra_must": "refill the Codex workspace's credits"
-        },
+        "chatgpt": {"status": "available"},
         "claude": {"status": "available"},
         "kimi": {
           "status": "unavailable",
-          "reason": "no-key",
-          "detail": "WISP_CONTEST_KIMI_API_KEY doesn't exist yet",
-          "astra_must": "give API Fairy the Kimi key (Kimi Platform, prepaid; the request is filed)"
+          "reason": "no-credits",
+          "detail": "KIMI_WISP_ABLITERATION exists, but the Kimi Platform balance is zero",
+          "astra_must": "top up the Kimi Platform balance (prepaid)"
         },
-        "gemini": {
-          "status": "unavailable",
-          "reason": "no-key",
-          "detail": "WISP_CONTEST_GEMINI_API_KEY doesn't exist yet",
-          "astra_must": "give API Fairy the Gemini key (Google AI Studio; the request is filed)"
-        }
+        "gemini": {"status": "available"}
       },
       "proposals": [
         {

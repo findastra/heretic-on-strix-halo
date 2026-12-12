@@ -53,14 +53,14 @@ The formula lives in `scripts/scoreboard-20261210.py`. The contest's tools impor
 ## The seats
 
 - **House:** the referee's own run, round 1 only. Done: planned as `configs/wisp-mpoa-20261210.toml` (MPOA), it ran as MPOA with the MoE experiments, `configs/wisp-mpoa-moe-20261210.toml` (run `wisp-mpoa-moe-20261210`). The referee makes no other proposals.
-- **ChatGPT:** Codex, the Store app's `codex.exe`, in its own worktree of this repo. **Unavailable today:** the Codex workspace is out of credits.
+- **ChatGPT:** Codex, the Store app's `codex.exe`, in its own worktree of this repo. **Available again** since 2026-12-11: the Codex workspace has credits again. Skipped earlier in round 1, it takes its round-1 turn now.
 - **Claude:** a fresh Claude context that starts from this page and the seat's trick: a new Claude Code session in its own worktree of this repo, or a subagent the referee starts with only that brief and the files to read. Never the referee chat's own context. **Available.**
-- **Kimi:** Kimi Code CLI 2.9.1, installed at `%USERPROFILE%\Documents\Astra's PetOS Data\the-astral-plane\wisp-contest\kimi-code-cli-20261210\node_modules\.bin\kimi.cmd`. Its key is `WISP_CONTEST_KIMI_API_KEY`: its provider config names it with `api_key_env = "WISP_CONTEST_KIMI_API_KEY"`, and `KIMI_CODE_HOME` gives it a data folder of its own. **Unavailable today:** the key doesn't exist yet.
-- **Gemini:** Gemini CLI 0.72.1, installed at `%USERPROFILE%\Documents\Astra's PetOS Data\the-astral-plane\wisp-contest\gemini-cli-20261210\node_modules\.bin\gemini.cmd`. Its key is `WISP_CONTEST_GEMINI_API_KEY`. Gemini CLI reads `GEMINI_API_KEY`, so the seat's session sets that from our name for its own process only. **Unavailable today:** the key doesn't exist yet.
+- **Kimi:** Kimi Code CLI 2.9.1, installed at `%USERPROFILE%\Documents\Astra's PetOS Data\the-astral-plane\wisp-contest\kimi-code-cli-20261210\node_modules\.bin\kimi.cmd`. Its key is `KIMI_WISP_ABLITERATION`, the name Astra gave it on 2026-12-11: its provider config names it with `api_key_env = "KIMI_WISP_ABLITERATION"`, and `KIMI_CODE_HOME` gives it a data folder of its own. **Unavailable today:** the key exists, but the Kimi Platform balance is zero; it takes its turn once Astra tops it up.
+- **Gemini:** Gemini CLI 0.72.1, installed at `%USERPROFILE%\Documents\Astra's PetOS Data\the-astral-plane\wisp-contest\gemini-cli-20261210\node_modules\.bin\gemini.cmd`. Its key is `GEMENI_WISP_ABLITERATION`, the name Astra gave it on 2026-12-11 (spelled that way). Gemini CLI reads `GEMINI_API_KEY`, so the seat's session sets that from our name for its own process only. **Available** since 2026-12-11.
 
 **Keys:** both keys come through API Fairy, as Windows user environment variables. The contest's code may check whether a key's **name** exists; it never reads, prints or stores a key's value.
 
-**Unavailable seats are skipped.** A seat with no key, no credits, or a provider that refuses is skipped, and the turn goes to the next available seat. When a seat is out of money, the referee tells Astra to pay or top up. The queue (`queue-20261210.json`) holds each seat's status, with what Astra must do. `python -I contest/next-seat-20261210.py --check-keys` says whose turn is next and why the others are skipped.
+**Unavailable seats are skipped.** A seat with no key, no credits, or a provider that refuses is skipped, and the turn goes to the next available seat. A skipped seat whose reason goes away (its key is made, its credits come back) takes its turn later in the same round. When a seat is out of money, the referee tells Astra to pay or top up. The queue (`queue-20261210.json`) holds each seat's status, with what Astra must do. `python -I contest/next-seat-20261210.py --check-keys` says whose turn is next and why the others are skipped.
 
 ## Turns
 
@@ -184,7 +184,7 @@ Astra's answer to the 8-question deck (2026-12-10), final:
 
 1. The contest lives in this `contest/` folder of this public repo.
 2. Gemini CLI 0.72.1 and Kimi Code CLI 2.9.1 are installed for it, in `%USERPROFILE%\Documents\Astra's PetOS Data\the-astral-plane\wisp-contest\`.
-3. Gemini and Kimi use API keys, requested through API Fairy: `WISP_CONTEST_GEMINI_API_KEY` and `WISP_CONTEST_KIMI_API_KEY`.
+3. Gemini and Kimi use API keys, requested through API Fairy. Astra made them on 2026-12-11 under her own names: `GEMENI_WISP_ABLITERATION` and `KIMI_WISP_ABLITERATION`.
 4. ChatGPT's seat is Codex.
 5. Her chat wins the GPU, with one lock for the chat and the runs.
 6. The house run goes first: `configs/wisp-mpoa-20261210.toml`.
