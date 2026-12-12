@@ -68,11 +68,16 @@ SEATS_BEFORE_CLAUDE = {
 }
 
 
+HOUSE_RUN = {"seat": "house", "file": "configs/wisp-mpoa-moe-20261210.toml", "status": "done",
+             "run": "wisp-mpoa-moe-20261210"}
+
+
 def queue_before_claude():
-    # The real queue as it stood before the Claude seat's round-1 turn, for the tests that play that turn out.
+    # Round 1 frozen as it stood before the Claude seat's turn, for the tests that play that turn out: its seats then,
+    # the house run as its only proposal, and no later rounds. Only the seat list itself comes from the real queue.
     queue = read_queue()
-    queue["rounds"][0]["seats"] = json.loads(json.dumps(SEATS_BEFORE_CLAUDE))
-    queue["rounds"][0]["proposals"] = [p for p in queue["rounds"][0]["proposals"] if p["seat"] != "claude"]
+    queue["rounds"] = [{"round": 1, "kind": "settings only", "order": ["house", "chatgpt", "claude", "kimi", "gemini"],
+                        "seats": json.loads(json.dumps(SEATS_BEFORE_CLAUDE)), "proposals": [dict(HOUSE_RUN)]}]
     return queue
 
 
@@ -306,23 +311,22 @@ class NextSeatTests(TempFolder):
         return queue
 
     def test_the_real_queue(self):
-        # 2026-12-11: ChatGPT's credits are back and Gemini's key exists, so both take their round-1 turns;
-        # Kimi's key exists too, but its balance is zero.
-        turn = seats.next_turn(read_queue())
-        self.assertEqual(turn["next"], "chatgpt")
-        self.assertEqual([seat for seat, _ in turn["had_turn"]], ["house", "claude"])
-        self.assertEqual([seat for seat, _ in turn["skipped"]], [])
-        self.assertEqual([seat for seat, _ in turn["later"]], ["kimi"])
+        # The live queue changes with every turn, so this checks that it is consistent, not whose turn it is.
+        queue = read_queue()
+        self.assertEqual(seats.validate(queue), [])
+        rnd = queue["rounds"][-1]
+        used = {p["seat"] for p in rnd.get("proposals", []) if p["status"] in seats.HAD_TURN}
+        turn = seats.next_turn(queue)
+        self.assertEqual({seat for seat, _ in turn["had_turn"]}, used & set(rnd["order"]))
+        for seat, state in turn["skipped"] + turn["later"]:
+            self.assertEqual(state.get("status"), "unavailable", seat)
+            self.assertIn(state.get("reason"), seats.REASONS, seat)
+        if turn["next"]:
+            self.assertEqual(rnd["seats"][turn["next"]]["status"], "available")
+            self.assertNotIn(turn["next"], used)
         result = run("next-seat-20261210.py")
         self.assertEqual(result.returncode, 0, result.stderr)
-        for part in ("Had its turn: house, wisp-mpoa-moe-20261210 (done)",
-                     "Had its turn: claude, wisp-claude-r1-20261210 (done)", "Next: chatgpt, Codex",
-                     "Later this round, waiting on Astra: kimi (Kimi): KIMI_WISP_ABLITERATION exists, but the Kimi "
-                     "Platform balance is zero",
-                     "kimi: top up the Kimi Platform balance (prepaid) (out of money: pay or top up)"):
-            self.assertIn(part, result.stdout)
-        self.assertNotIn("Round 1 is over", result.stdout)
-        self.assertNotIn("Runs queued or going", result.stdout)
+        self.assertIn(f"Next: {turn['next']}, " if turn["next"] else f"Round {rnd['round']} is over", result.stdout)
 
     def test_before_claudes_turn(self):
         # The turn the real queue gave before this round's Claude proposal, through the same CLI as above.
@@ -388,8 +392,10 @@ class NextSeatTests(TempFolder):
     def test_key_name_lookup_elsewhere(self):
         # Away from Windows the lookup is this process's environment, by name. Patched, so the account running the
         # tests can't change the outcome.
+        # patch.object swaps the whole mapping for a made-up one and keeps only a reference to the real one;
+        # patch.dict would copy every real variable's value into its restore snapshot.
         with mock.patch.object(seats.os, "name", "posix"), \
-                mock.patch.dict(os.environ, {"WISP_CONTEST_TEST_NAME_20261210": "never read"}, clear=True):
+                mock.patch.object(seats.os, "environ", {"WISP_CONTEST_TEST_NAME_20261210": "never read"}):
             self.assertIs(seats.key_name_exists("WISP_CONTEST_TEST_NAME_20261210"), True)
             self.assertIs(seats.key_name_exists("WISP_CONTEST_NO_SUCH_NAME_20261210"), False)
 
@@ -432,7 +438,7 @@ class NextSeatTests(TempFolder):
                                  ("WISP_CONTEST_TEST_NAME_20261210", "WISP_CONTEST_NO_SUCH_NAME_20261210")])
 
     def test_a_broken_queue(self):
-        queue = read_queue()
+        queue = queue_before_claude()
         queue["rounds"][-1]["proposals"][0]["status"] = "started"
         queue["rounds"][-1]["order"].append("copilot")
         problems = seats.validate(queue)
@@ -454,8 +460,7 @@ def summary(run_name, trial, refused, kl, method="Abliteration (MPOA)", stock=(9
 class LeaderboardTests(TempFolder):
     def setUp(self):
         super().setUp()
-        queue = read_queue()
-        queue["rounds"][0]["seats"] = json.loads(json.dumps(SEATS_BEFORE_CLAUDE))
+        queue = queue_before_claude()
         queue["rounds"][0]["proposals"][0]["status"] = "done"
         queue["rounds"][0]["proposals"].append({"seat": "claude", "file": "contest/round-1/claude/p.md",
                                                 "status": "done", "run": "wisp-claude-r1-20261211"})
@@ -522,7 +527,7 @@ class LeaderboardTests(TempFolder):
     def test_no_runs_yet(self):
         empty = os.path.join(self.folder, "no-results")
         os.makedirs(empty)
-        queue = read_queue()
+        queue = queue_before_claude()
         queue["earlier_runs"] = []
         path = self.write("queue-empty.json", json.dumps(queue))
         result = run("leaderboard-20261210.py", "--results", empty, "--queue", path, "--stdout")

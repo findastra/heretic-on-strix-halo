@@ -60,7 +60,7 @@ The formula lives in `scripts/scoreboard-20261210.py`. The contest's tools impor
 
 **Keys:** both keys come through API Fairy, as Windows user environment variables. The contest's code may check whether a key's **name** exists; it never reads, prints or stores a key's value.
 
-**Unavailable seats are skipped.** A seat with no key, no credits, or a provider that refuses is skipped, and the turn goes to the next available seat. A skipped seat whose reason goes away (its key is made, its credits come back) takes its turn later in the same round. When a seat is out of money, the referee tells Astra to pay or top up. The queue (`queue-20261210.json`) holds each seat's status, with what Astra must do. `python -I contest/next-seat-20261210.py --check-keys` says whose turn is next and why the others are skipped.
+**Unavailable seats are skipped.** A seat with no key, no credits, or a provider that refuses is skipped, and the turn goes to the next available seat. A skipped seat whose reason goes away (its key is made, its credits come back) takes its turn later in the same round, as long as that round is still the newest in the queue: `--check-keys` notices a key that has been made, and the referee marks credits that come back in the queue, since no check can see a balance. Once the next round is added, a seat that missed its turn has it in the new round. When a seat is out of money, the referee tells Astra to pay or top up. The queue (`queue-20261210.json`) holds each seat's status, with what Astra must do. `python -I contest/next-seat-20261210.py --check-keys` says whose turn is next and why the others are skipped.
 
 ## Turns
 
