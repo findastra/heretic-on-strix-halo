@@ -80,6 +80,13 @@
           "status": "done",
           "run": "wisp-claude-r1-20261210",
           "note": "written by a fresh Claude subagent from the seat's brief, 2026-12-10 about 13:10 to 14:02; ran on the GEEKOM after the final test's HarmBench queue, 2026-12-10 21:26 to 2026-12-11 01:47, nothing queued into it"
+        },
+        {
+          "seat": "chatgpt",
+          "file": "contest/round-1/chatgpt/proposal-chatgpt-round-1-20261211.md",
+          "status": "queued",
+          "run": "wisp-chatgpt-r1-20261211",
+          "note": "written by the ChatGPT seat (Codex CLI, model gpt-6-astra) in its own worktree, 2026-12-11 about 22:34 to 22:36, taking its round-1 turn late after its credits came back; starts on the GEEKOM when the final test ends"
         }
       ]
     }
