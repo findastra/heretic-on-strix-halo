@@ -12,8 +12,9 @@
 # its score is read from its own checkpoint. Run it again after it stopped: a run whose folder already holds a job is
 # picked up where it is (watched and scored, never started a second time), and a folder set up but never started
 # (the GPU stayed busy) is started then, so only what is still missing runs. A job still running after 2 hours is
-# stopped the way its supervisor documents (TERM to its process group, from its own record, and KILL if it still runs
-# 60 s later), and the script waits for the supervisor to record it finished, which lets the GPU lock go.
+# stopped: TERM to its leader, and KILL if it still runs 60 s later, each through a pidfd after the job is checked
+# against its own record. Its supervisor stops whatever is left of the group and records the job finished only once
+# the group is empty, which lets the GPU lock go; the script waits for that record.
 # Usage: bash thinking-block-test-20261210.sh [AFTER_PID]   (with nohup; it prints one line per step)
 #   AFTER_PID  first wait for this process to end: the waiter that starts the Claude seat's run, so that run gets the
 #              GPU before this test
@@ -63,46 +64,57 @@ job_state() {  # FOLDER ID: "running", "finished EXIT", or nothing when there is
     "$1/jobs/$2.json" 2>/dev/null
 }
 
-job_group() {  # FOLDER ID: prints the job's process group, only while its record says running and names this folder,
-               # the group id is its own group's leader, and that leader's command line holds the record's wrapper
-  "$PY" -I - "$1" "$2" <<'PYEOF'
-import json, os, sys
-folder, job = sys.argv[1:]
+signal_leader() {  # FOLDER ID TERM|KILL: signals the job's leader (its process id is the group id), only while its
+                   # record says running and names this folder, the leader leads its own group and its command line
+                   # holds the record's wrapper; prints the leader's process id
+  "$PY" -I - "$1" "$2" "$3" <<'PYEOF'
+import json, os, signal, sys
+folder, job, name = sys.argv[1:]
+sig = {"TERM": signal.SIGTERM, "KILL": signal.SIGKILL}[name]
 try:
     with open(os.path.join(folder, "jobs", job + ".json"), encoding="utf-8") as f:
         record = json.load(f)
-    pg = int(record["process_group"])
-    with open(f"/proc/{pg}/cmdline", "rb") as f:
-        cmdline = f.read().split(b"\0")
-    same_group = os.getpgid(pg) == pg
+    leader = int(record["process_group"])
+    if record.get("state") != "running" or not record.get("wrapper") or not record.get("folder") \
+            or os.path.realpath(record["folder"]) != os.path.realpath(folder):
+        sys.exit(1)
+    # The pidfd comes first and the checks after it, so the signal can reach only the process that was checked: if
+    # the number were reused in between, the pidfd would still name the old, ended process and the signal would fail.
+    pidfd = os.pidfd_open(leader)
+    try:
+        with open(f"/proc/{leader}/cmdline", "rb") as f:
+            cmdline = f.read().split(b"\0")
+        if os.getpgid(leader) != leader or os.fsencode(record["wrapper"]) not in cmdline:
+            sys.exit(1)
+        signal.pidfd_send_signal(pidfd, sig)
+    finally:
+        os.close(pidfd)
 except (OSError, ValueError, KeyError, TypeError):
     sys.exit(1)
-if record.get("state") != "running" or not same_group or not record.get("wrapper") \
-        or os.fsencode(record["wrapper"]) not in cmdline or not record.get("folder") \
-        or os.path.realpath(record["folder"]) != os.path.realpath(folder):
-    sys.exit(1)
-print(pg)
+print(leader)
 PYEOF
 }
 
-stop_job() {  # FOLDER ID: TERM to the job's process group, then KILL if it still runs 60 s later, each signal only
-              # after job_group checks the job again; then up to 6 minutes in all for the supervisor to record it
-              # finished, which it does once it has reaped the job, stopped anything left of the group and let the
-              # GPU lock go
-  local pg i
-  pg=$(job_group "$1" "$2") \
-    || { say "job $2: nothing to stop (its record, process group or command line doesn't match a running job)"; return 1; }
-  say "job $2: stopping its process group $pg"
-  kill -TERM -- "-$pg" 2>/dev/null
+stop_job() {  # FOLDER ID: TERM to the job's leader, then KILL if the job still runs 60 s later, each through
+              # signal_leader. The supervisor, which keeps the leader unreaped, stops whatever is left of the group,
+              # records the job finished only once the group is empty, and then lets the GPU lock go. Waits up to 6
+              # minutes in all for that record.
+  local pid i state=""
+  pid=$(signal_leader "$1" "$2" TERM) \
+    || { say "job $2: nothing to stop (its record, leader or command line doesn't match a running job)"; return 1; }
+  say "job $2: sent TERM to its leader, process $pid"
   for i in $(seq 1 72); do
-    case $(job_state "$1" "$2") in finished*) say "job $2: stopped; its supervisor has let the GPU lock go"; return 0 ;; esac
-    if [ "$i" -eq 13 ] && pg=$(job_group "$1" "$2"); then
-      say "job $2: still running 60 s after TERM; killing its process group $pg"
-      kill -KILL -- "-$pg" 2>/dev/null
+    state=$(job_state "$1" "$2")
+    case $state in finished*) say "job $2: stopped; its supervisor recorded it finished and lets the GPU lock go"; return 0 ;; esac
+    if [ "$i" -eq 13 ] && pid=$(signal_leader "$1" "$2" KILL); then
+      say "job $2: still running 60 s after TERM; sent KILL to its leader, process $pid"
     fi
     sleep 5
   done
-  say "job $2: its record still doesn't say finished 6 minutes after TERM"
+  case $state in
+    stopping*) say "job $2: its supervisor still holds the GPU lock, waiting for processes stuck in the kernel" ;;
+    *) say "job $2: its record still doesn't say finished 6 minutes after TERM" ;;
+  esac
   return 1
 }
 
