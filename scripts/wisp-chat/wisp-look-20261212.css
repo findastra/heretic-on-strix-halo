@@ -1,0 +1,158 @@
+/* Wisp's Look: the Look button, its panel and the background picture, added to Llama Chat by
+   wisp-look-proxy-20261212.py. The colors themselves are set by wisp-look-20261212.js. By Astra.
+   This file is loaded twice: in the page (for the picture layer and the button's place) and inside the
+   button's own shadow root (for the panel), so the page's styles and these never mix. */
+
+/* In the page */
+#wisp-look-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-color: #1c1e22;
+  background-position: center;
+  background-size: cover;
+  background-repeat: no-repeat;
+}
+
+wisp-look {
+  position: fixed;
+  right: 14px;
+  bottom: 96px;
+  z-index: 2147483000;
+}
+
+/* In the shadow root */
+:host {
+  all: initial;
+  --wl-bg: #25282e;
+  --wl-raised: #2c3038;
+  --wl-line: #3a3f48;
+  --wl-fg: #eceef1;
+  --wl-muted: #b4bac4;
+  --wl-accent: var(--wisp-look-accent, #3df5a8);
+  --wl-on-accent: var(--wisp-look-on-accent, #102018);
+  font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Ubuntu, sans-serif;
+  color: var(--wl-fg);
+}
+
+.wl-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 14px 0 10px;
+  border-radius: 18px;
+  border: 1px solid var(--wl-line);
+  background: var(--wl-bg);
+  color: var(--wl-fg);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.35);
+}
+.wl-button:hover { border-color: var(--wl-accent); }
+.wl-button:focus-visible, .wl-panel :focus-visible { outline: 2px solid var(--wl-accent); outline-offset: 2px; }
+.wl-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--wl-accent);
+  box-shadow: 0 0 8px var(--wl-accent);
+}
+
+.wl-panel {
+  position: absolute;
+  right: 0;
+  bottom: 46px;
+  width: min(320px, calc(100vw - 28px));
+  max-height: calc(100vh - 160px);
+  overflow: auto;
+  box-sizing: border-box;
+  padding: 14px;
+  border-radius: 14px;
+  border: 1px solid var(--wl-line);
+  background: var(--wl-bg);
+  box-shadow: 0 12px 40px rgb(0 0 0 / 0.5);
+}
+.wl-panel[hidden] { display: none; }
+.wl-panel h2 {
+  margin: 0 0 10px;
+  font-size: 15px;
+  font-weight: 700;
+}
+.wl-panel h3 {
+  margin: 14px 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--wl-muted);
+}
+
+.wl-themes {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 6px;
+}
+.wl-theme {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--wl-line);
+  background: var(--wl-raised);
+  color: var(--wl-fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.wl-theme[aria-checked="true"] { border-color: var(--wl-accent); box-shadow: inset 0 0 0 1px var(--wl-accent); }
+.wl-swatch {
+  flex: none;
+  width: 34px;
+  height: 18px;
+  border-radius: 9px;
+  border: 1px solid rgb(255 255 255 / 0.15);
+}
+
+.wl-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.wl-action {
+  padding: 7px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--wl-line);
+  background: var(--wl-raised);
+  color: var(--wl-fg);
+  font: inherit;
+  cursor: pointer;
+}
+.wl-action.wl-primary { background: var(--wl-accent); border-color: var(--wl-accent); color: var(--wl-on-accent); font-weight: 600; }
+.wl-action:disabled { opacity: 0.45; cursor: default; }
+
+.wl-slider {
+  display: grid;
+  grid-template-columns: 52px 1fr 44px;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+.wl-slider input { width: 100%; accent-color: var(--wl-accent); }
+.wl-slider output { text-align: right; color: var(--wl-muted); font-variant-numeric: tabular-nums; }
+
+.wl-note {
+  margin: 12px 0 0;
+  font-size: 12px;
+  color: var(--wl-muted);
+}
+.wl-error { color: #ff8a8a; }
+.wl-file { display: none; }
+
+@media (max-width: 600px) {
+  :host { --wl-gap: 10px; }
+}
