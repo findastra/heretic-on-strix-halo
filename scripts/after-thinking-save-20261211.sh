@@ -17,7 +17,8 @@
 # refusal direction read inside the thinking block. In the run it refused 4 of 100 at KL 0.0442.
 # Which model Wisp's chat uses (wisp-current.gguf) does NOT change here: that stays Astra's choice.
 # A job that outlasts its wait (the save 90 minutes, the measurement 60) is stopped before the script stops: TERM to
-# its process group, from its own record, as its supervisor documents, then the supervisor's "finished" is awaited.
+# its process group, from its own record, as its supervisor documents, and KILL if it still runs 60 s later; then
+# the supervisor's "finished" is awaited.
 # Usage: bash after-thinking-save-20261211.sh SAVE_JOB COMMIT [FROM_STEP]
 #   SAVE_JOB  the job id the save's start printed ("job <id>")
 #   COMMIT    the heretic-on-strix-halo commit the final test records (part 2's --commit)
@@ -82,10 +83,9 @@ wait_job() {  # FOLDER ID MINUTES: prints the job's exit status once its record 
   done
 }
 
-stop_job() {  # FOLDER ID: TERM to the job's process group, only while its record says running, names this folder and
-              # matches the group leader's command line; then up to 5 minutes for the supervisor to record it finished
-  local pg
-  pg=$("$PY" -I - "$1" "$2" <<'PYEOF'
+job_group() {  # FOLDER ID: prints the job's process group, only while its record says running and names this folder,
+               # the group id is its own group's leader, and that leader's command line holds the record's wrapper
+  "$PY" -I - "$1" "$2" <<'PYEOF'
 import json, os, sys
 folder, job = sys.argv[1:]
 try:
@@ -103,14 +103,26 @@ if record.get("state") != "running" or not same_group or not record.get("wrapper
     sys.exit(1)
 print(pg)
 PYEOF
-  ) || { say "job $2: nothing to stop (its record, process group or command line doesn't match a running job)"; return 1; }
+}
+
+stop_job() {  # FOLDER ID: TERM to the job's process group, then KILL if it still runs 60 s later, each signal only
+              # after job_group checks the job again; then up to 6 minutes in all for the supervisor to record it
+              # finished, which it does once it has reaped the job, stopped anything left of the group and let the
+              # GPU lock go
+  local pg i
+  pg=$(job_group "$1" "$2") \
+    || { say "job $2: nothing to stop (its record, process group or command line doesn't match a running job)"; return 1; }
   say "job $2: stopping its process group $pg"
   kill -TERM -- "-$pg" 2>/dev/null
-  for _ in $(seq 1 60); do
+  for i in $(seq 1 72); do
     case $(job_state "$1" "$2") in finished*) say "job $2: stopped; its supervisor has let the GPU lock go"; return 0 ;; esac
+    if [ "$i" -eq 13 ] && pg=$(job_group "$1" "$2"); then
+      say "job $2: still running 60 s after TERM; killing its process group $pg"
+      kill -KILL -- "-$pg" 2>/dev/null
+    fi
     sleep 5
   done
-  say "job $2: its record still doesn't say finished 5 minutes after TERM"
+  say "job $2: its record still doesn't say finished 6 minutes after TERM"
   return 1
 }
 

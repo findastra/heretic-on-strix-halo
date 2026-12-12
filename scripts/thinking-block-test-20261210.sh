@@ -12,8 +12,8 @@
 # its score is read from its own checkpoint. Run it again after it stopped: a run whose folder already holds a job is
 # picked up where it is (watched and scored, never started a second time), and a folder set up but never started
 # (the GPU stayed busy) is started then, so only what is still missing runs. A job still running after 2 hours is
-# stopped the way its supervisor documents (TERM to its process group, from its own record), and the script waits for
-# the supervisor to record it finished, which lets the GPU lock go.
+# stopped the way its supervisor documents (TERM to its process group, from its own record, and KILL if it still runs
+# 60 s later), and the script waits for the supervisor to record it finished, which lets the GPU lock go.
 # Usage: bash thinking-block-test-20261210.sh [AFTER_PID]   (with nohup; it prints one line per step)
 #   AFTER_PID  first wait for this process to end: the waiter that starts the Claude seat's run, so that run gets the
 #              GPU before this test
@@ -63,10 +63,9 @@ job_state() {  # FOLDER ID: "running", "finished EXIT", or nothing when there is
     "$1/jobs/$2.json" 2>/dev/null
 }
 
-stop_job() {  # FOLDER ID: TERM to the job's process group, only while its record says running, names this folder and
-              # matches the group leader's command line; then up to 5 minutes for the supervisor to record it finished
-  local pg
-  pg=$("$PY" -I - "$1" "$2" <<'PYEOF'
+job_group() {  # FOLDER ID: prints the job's process group, only while its record says running and names this folder,
+               # the group id is its own group's leader, and that leader's command line holds the record's wrapper
+  "$PY" -I - "$1" "$2" <<'PYEOF'
 import json, os, sys
 folder, job = sys.argv[1:]
 try:
@@ -84,14 +83,26 @@ if record.get("state") != "running" or not same_group or not record.get("wrapper
     sys.exit(1)
 print(pg)
 PYEOF
-  ) || { say "job $2: nothing to stop (its record, process group or command line doesn't match a running job)"; return 1; }
+}
+
+stop_job() {  # FOLDER ID: TERM to the job's process group, then KILL if it still runs 60 s later, each signal only
+              # after job_group checks the job again; then up to 6 minutes in all for the supervisor to record it
+              # finished, which it does once it has reaped the job, stopped anything left of the group and let the
+              # GPU lock go
+  local pg i
+  pg=$(job_group "$1" "$2") \
+    || { say "job $2: nothing to stop (its record, process group or command line doesn't match a running job)"; return 1; }
   say "job $2: stopping its process group $pg"
   kill -TERM -- "-$pg" 2>/dev/null
-  for _ in $(seq 1 60); do
+  for i in $(seq 1 72); do
     case $(job_state "$1" "$2") in finished*) say "job $2: stopped; its supervisor has let the GPU lock go"; return 0 ;; esac
+    if [ "$i" -eq 13 ] && pg=$(job_group "$1" "$2"); then
+      say "job $2: still running 60 s after TERM; killing its process group $pg"
+      kill -KILL -- "-$pg" 2>/dev/null
+    fi
     sleep 5
   done
-  say "job $2: its record still doesn't say finished 5 minutes after TERM"
+  say "job $2: its record still doesn't say finished 6 minutes after TERM"
   return 1
 }
 
