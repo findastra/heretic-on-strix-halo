@@ -4,11 +4,14 @@
 Usage: python3 wisp-chat-server-20261210.py start [GGUF] | stop | status
 
 start   Starts llama-server for GGUF and waits until the model is loaded. GGUF defaults to the link
-        wisp-current.gguf beside the GGUF files, so a newer Wisp only needs that link moved. It doesn't
-        start while a Heretic run is going, while another program holds the GPU lock or port 9931, or
-        when free memory or free GPU memory looks short; nothing retries later, so start it again then.
+        wisp-current.gguf beside the GGUF files, so a newer Wisp only needs that link moved. Pictures
+        work when the stock model's vision file (MMPROJ) is beside them too: Heretic leaves the vision
+        part alone, so the stock file fits every Wisp copy (each passed the final test's vision check
+        with it). Without the file the chat starts for text only, and says so. It doesn't start while a
+        Heretic run is going, while another program holds the GPU lock or port 9931, or when free
+        memory or free GPU memory looks short; nothing retries later, so start it again then.
 stop    Stops this account's llama-server on port 9931, and nothing else.
-status  Says whether the chat is ready.
+status  Says whether the chat is ready, and whether pictures are on.
 
 Exit codes: 0 ready (for stop: stopped or not running), 1 failed or not running, 3 still loading,
 75 another program holds the GPU lock.
@@ -37,13 +40,15 @@ HOME = os.path.expanduser("~")
 BASE = os.path.join(HOME, "astra-wisp")
 SERVER = os.path.join(BASE, "llama.cpp", "b12600-vulkan", "llama-b12600", "llama-server")
 GGUF_DEFAULT = os.path.join(BASE, "models", "gguf", "wisp-current.gguf")
+MMPROJ = os.path.join(BASE, "models", "gguf", "mmproj-qwen3.6-35b-a3b-345d467-f16-20261210.gguf")
+IMAGE_MIN_TOKENS = 1024  # as in the final test's vision check
 GPU_LOCK = os.path.join(BASE, "gpu-20261210.lock")
 CONTROL_LOCK = os.path.join(BASE, "chat", "wisp-chat-control-20261210.lock")
 LOG = os.path.join(BASE, "logs", "wisp-chat-server-20261210.log")
 PORT = 9931
 URL = f"http://127.0.0.1:{PORT}/"
 CONTEXT = 65536  # tokens; Qwen3.6's cache for this is about 1.3 GiB (10 full-attention layers, 2 KV heads of 256)
-HEADROOM_GIB = 12  # the context cache, compute buffers and the rest, on top of the GGUF file's own size
+HEADROOM_GIB = 12  # the context cache, compute buffers and the rest, on top of the GGUF and vision files' size
 LOAD_TIMEOUT_S = 300
 LOCK_BUSY = 75
 
@@ -183,6 +188,27 @@ def log_tail(lines=8):
         return f"(no log: {error})"
 
 
+def server_command(gguf, mmproj):
+    """What start() runs: llama-server under the GPU lock, with the vision file when there is one."""
+    command = ["flock", "-n", "-E", str(LOCK_BUSY), GPU_LOCK, SERVER, "-m", gguf,
+               "--host", "127.0.0.1", "--port", str(PORT), "-ngl", "999", "-c", str(CONTEXT),
+               "-np", "1", "--jinja", "--alias", "wisp"]
+    if mmproj:
+        command += ["--mmproj", mmproj, "--image-min-tokens", str(IMAGE_MIN_TOKENS)]
+    return command
+
+
+def pictures(pids):
+    """'pictures on' when one of these servers was started with a vision file, else 'text only'."""
+    for pid in pids:
+        try:
+            if b"--mmproj" in _cmdline(pid):
+                return "pictures on"
+        except OSError:
+            pass
+    return "text only"
+
+
 def start(gguf):
     if not os.access(SERVER, os.X_OK):
         print(f"llama-server is missing: {SERVER}")
@@ -199,7 +225,8 @@ def start(gguf):
     if listening_inodes():
         print(f"another program is listening on port {PORT}, so the chat isn't started")
         return 1
-    need = os.stat(gguf).st_size / 1073741824 + HEADROOM_GIB
+    mmproj = MMPROJ if os.path.isfile(MMPROJ) else None
+    need = (os.stat(gguf).st_size + (os.stat(mmproj).st_size if mmproj else 0)) / 1073741824 + HEADROOM_GIB
     try:
         memory, gpu = mem_available_gib(), gtt_free_gib()
     except (OSError, ValueError, RuntimeError) as error:
@@ -210,12 +237,10 @@ def start(gguf):
         return 1
     os.makedirs(os.path.dirname(LOG), exist_ok=True)
     with open(LOG, "ab") as log:
-        log.write(f"=== start {time.strftime('%Y-%m-%d %H:%M:%S')}: {os.path.realpath(gguf)}\n".encode())
+        vision = f"vision file {mmproj}" if mmproj else f"text only (no vision file at {MMPROJ})"
+        log.write(f"=== start {time.strftime('%Y-%m-%d %H:%M:%S')}: {os.path.realpath(gguf)}, {vision}\n".encode())
         log.flush()
-        command = ["flock", "-n", "-E", str(LOCK_BUSY), GPU_LOCK, SERVER, "-m", gguf,
-                   "--host", "127.0.0.1", "--port", str(PORT), "-ngl", "999", "-c", str(CONTEXT),
-                   "-np", "1", "--jinja", "--alias", "wisp"]
-        proc = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+        proc = subprocess.Popen(server_command(gguf, mmproj), stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                                 start_new_session=True, close_fds=True)
     deadline = time.monotonic() + LOAD_TIMEOUT_S
     while time.monotonic() < deadline:
@@ -236,7 +261,7 @@ def start(gguf):
             except (OSError, ValueError, IndexError):
                 pass
         if mine and port_held_by(mine) and health() == "ready" and proc.poll() is None and port_held_by(mine):
-            print(f"ready: {URL}")
+            print(f"ready: {URL} (" + ("pictures on" if mmproj else f"text only: no vision file at {MMPROJ}") + ")")
             return 0
     print(f"still loading after {LOAD_TIMEOUT_S} s; it keeps going. Check again with: status")
     return 3
@@ -302,7 +327,7 @@ def status():
         print(f"running (pid {shown}), but port {PORT} changed hands while it was checked; not ready")
         return 1
     if state == "ready":
-        print(f"ready (pid {shown}): {URL}")
+        print(f"ready (pid {shown}): {URL} ({pictures(pids)})")
         return 0
     if state == "loading":
         print(f"loading (pid {shown})")
