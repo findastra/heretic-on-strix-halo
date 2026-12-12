@@ -1,20 +1,22 @@
 #!/usr/bin/env python3
 """Wisp's chat: llama.cpp's own chat server and chat page, on this computer only (http://127.0.0.1:9931/).
 
-Usage: python3 wisp-chat-server-20261210.py start [GGUF] | stop | status
+Usage: python3 wisp-chat-server-20261210.py start [--text-only] [GGUF] | stop | status
 
 start   Starts llama-server for GGUF and waits until the model is loaded. GGUF defaults to the link
         wisp-current.gguf beside the GGUF files, so a newer Wisp only needs that link moved. Pictures
         work when the stock model's vision file (MMPROJ) is beside them too: Heretic leaves the vision
         part alone, so the stock file fits every Wisp copy (each passed the final test's vision check
-        with it). Without the file the chat starts for text only, and says so. It doesn't start while a
-        Heretic run is going, while another program holds the GPU lock or port 9931, or when free
-        memory or free GPU memory looks short; nothing retries later, so start it again then.
+        with it). When that file is missing, can't be read or isn't a GGUF file, the chat starts for
+        text only and says why; --text-only leaves it out on purpose (say, when llama-server won't
+        start with it). It doesn't start while a Heretic run is going, while another program holds the
+        GPU lock or port 9931, or when free memory or free GPU memory looks short; nothing retries
+        later, so start it again then.
 stop    Stops this account's llama-server on port 9931, and nothing else.
-status  Says whether the chat is ready, and whether pictures are on.
+status  Says whether the chat is ready and, once it is, whether pictures are on.
 
-Exit codes: 0 ready (for stop: stopped or not running), 1 failed or not running, 3 still loading,
-75 another program holds the GPU lock.
+Exit codes: 0 ready (for stop: stopped or not running), 1 failed or not running, 2 wrong arguments,
+3 still loading, 75 another program holds the GPU lock.
 
 The chat and Heretic never hold the GPU's memory at the same time: both start under `flock -n` on the same
 lock file (GPU_LOCK; the README's run commands use it too). A run started without the lock is caught by the
@@ -30,6 +32,7 @@ import os
 import re
 import select
 import signal
+import stat
 import subprocess
 import sys
 import time
@@ -198,18 +201,50 @@ def server_command(gguf, mmproj):
     return command
 
 
+def vision_file():
+    """(size in bytes, None) when MMPROJ can be read and starts like a GGUF file, else (None, why not).
+
+    The file is opened once and measured through that open file, so it can't change between the check and
+    the measuring; O_NONBLOCK keeps a pipe at that path from hanging the start. llama-server opens the path
+    again later: if the file breaks in between, the server stops while starting and start() says so."""
+    try:
+        fd = os.open(MMPROJ, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+    except FileNotFoundError:
+        return None, f"no vision file at {MMPROJ}"
+    except OSError as error:
+        return None, f"the vision file can't be opened ({error.strerror})"
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            return None, "the vision file isn't a regular file"
+        if os.read(fd, 4) != b"GGUF":
+            return None, "the vision file isn't a GGUF file"
+        return info.st_size, None
+    except OSError as error:
+        return None, f"the vision file can't be read ({error.strerror})"
+    finally:
+        os.close(fd)
+
+
 def pictures(pids):
-    """'pictures on' when one of these servers was started with a vision file, else 'text only'."""
+    """'pictures on' or 'text only' for the server holding the chat's port, read from its command line;
+    'pictures unknown' when that one server can't be found or read."""
+    listening, owners = listening_inodes(), []
     for pid in pids:
         try:
-            if b"--mmproj" in _cmdline(pid):
-                return "pictures on"
+            if _socket_inodes(pid) & listening:
+                owners.append(pid)
         except OSError:
-            pass
-    return "text only"
+            return "pictures unknown"
+    if len(owners) != 1:
+        return "pictures unknown"
+    try:
+        return "pictures on" if b"--mmproj" in _cmdline(owners[0]) else "text only"
+    except OSError:
+        return "pictures unknown"
 
 
-def start(gguf):
+def start(gguf, text_only=False):
     if not os.access(SERVER, os.X_OK):
         print(f"llama-server is missing: {SERVER}")
         return 1
@@ -225,8 +260,17 @@ def start(gguf):
     if listening_inodes():
         print(f"another program is listening on port {PORT}, so the chat isn't started")
         return 1
-    mmproj = MMPROJ if os.path.isfile(MMPROJ) else None
-    need = (os.stat(gguf).st_size + (os.stat(mmproj).st_size if mmproj else 0)) / 1073741824 + HEADROOM_GIB
+    if text_only:
+        mmproj_size, no_pictures = None, "--text-only"
+    else:
+        mmproj_size, no_pictures = vision_file()
+    mmproj = MMPROJ if mmproj_size is not None else None
+    try:
+        gguf_size = os.stat(gguf).st_size
+    except OSError as error:
+        print(f"can't read the GGUF at {gguf} ({error.strerror}); not starting")
+        return 1
+    need = (gguf_size + (mmproj_size or 0)) / 1073741824 + HEADROOM_GIB
     try:
         memory, gpu = mem_available_gib(), gtt_free_gib()
     except (OSError, ValueError, RuntimeError) as error:
@@ -237,7 +281,7 @@ def start(gguf):
         return 1
     os.makedirs(os.path.dirname(LOG), exist_ok=True)
     with open(LOG, "ab") as log:
-        vision = f"vision file {mmproj}" if mmproj else f"text only (no vision file at {MMPROJ})"
+        vision = f"vision file {mmproj}" if mmproj else f"text only ({no_pictures})"
         log.write(f"=== start {time.strftime('%Y-%m-%d %H:%M:%S')}: {os.path.realpath(gguf)}, {vision}\n".encode())
         log.flush()
         proc = subprocess.Popen(server_command(gguf, mmproj), stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
@@ -251,6 +295,8 @@ def start(gguf):
             return LOCK_BUSY
         if code is not None:
             print(f"llama-server stopped while starting (exit {code}). The end of {LOG}:\n{log_tail()}")
+            if mmproj:
+                print("If the vision file is the cause, start the chat for text only: start --text-only")
             return 1
         # flock runs the server as its child; only that server's own listening socket may answer.
         mine = []
@@ -261,7 +307,7 @@ def start(gguf):
             except (OSError, ValueError, IndexError):
                 pass
         if mine and port_held_by(mine) and health() == "ready" and proc.poll() is None and port_held_by(mine):
-            print(f"ready: {URL} (" + ("pictures on" if mmproj else f"text only: no vision file at {MMPROJ}") + ")")
+            print(f"ready: {URL} (" + ("pictures on" if mmproj else f"text only: {no_pictures}") + ")")
             return 0
     print(f"still loading after {LOAD_TIMEOUT_S} s; it keeps going. Check again with: status")
     return 3
@@ -323,11 +369,12 @@ def status():
         print(f"starting (pid {shown}): not listening on port {PORT} yet")
         return 3
     state = health()
+    vision = pictures(pids)  # read before the last check below, so that check covers this read too
     if sorted(server_pids()) != sorted(pids) or not port_held_by(pids):
         print(f"running (pid {shown}), but port {PORT} changed hands while it was checked; not ready")
         return 1
     if state == "ready":
-        print(f"ready (pid {shown}): {URL} ({pictures(pids)})")
+        print(f"ready (pid {shown}): {URL} ({vision})")
         return 0
     if state == "loading":
         print(f"loading (pid {shown})")
@@ -338,6 +385,9 @@ def status():
 
 def main():
     args = sys.argv[1:]
+    text_only = bool(args) and args[0] == "start" and "--text-only" in args[1:]
+    if text_only:
+        args = args[:1] + [a for a in args[1:] if a != "--text-only"]
     if not args or args[0] not in ("start", "stop", "status") or len(args) > (2 if args[0] == "start" else 1):
         print(__doc__.split("\n\n")[1])
         return 2
@@ -350,7 +400,7 @@ def main():
     except BlockingIOError:
         print("another start or stop is running")
         return 1
-    return start(args[1] if len(args) > 1 else GGUF_DEFAULT) if args[0] == "start" else stop()
+    return start(args[1] if len(args) > 1 else GGUF_DEFAULT, text_only) if args[0] == "start" else stop()
 
 
 if __name__ == "__main__":
