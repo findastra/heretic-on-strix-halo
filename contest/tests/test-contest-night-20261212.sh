@@ -75,8 +75,10 @@ if cmd == "start":
     open(log, "a").write("fake chat started\n"); sys.exit(0)
 sys.exit(2)
 EOF
-# Heretic: one finished trial every 0.5 s in the run's journal (Optuna's journal records), until n_trials are done.
-# With ~/fake-crash it exits 1 at once, before any trial.
+# Heretic: one finished trial every 0.5 s in the run's journal (Optuna's journal records), until n_trials are done,
+# then exit 1, as a real contest run ends: after its last trial Heretic asks which trial to save, and with no console
+# that question ends the job with exit 1 (ChatGPT's and Claude's round-1 runs both did). With ~/fake-crash it exits 1
+# at once, before any trial.
 cat > "$T/repo/fake-runner-20261212.py" <<'EOF'
 import json, os, sys, time, tomllib
 if os.path.exists(os.path.join(os.path.expanduser("~"), "fake-crash")):
@@ -96,6 +98,7 @@ with open(path, "a") as j:
         j.write(json.dumps({"op_code": 4, "study_id": 0, "state": 0}) + "\n")
         j.write(json.dumps({"op_code": 6, "trial_id": trial, "state": 1}) + "\n"); j.flush()
         trial += 1; done += 1
+sys.exit(1)
 EOF
 # The job supervisor, by its real name: writes the job record as the real one does (folder and wrapper as real
 # paths), runs the leader (python3 WRAPPER FOLDER) in a session of its own, and records "finished" with the leader's
@@ -223,10 +226,11 @@ check "night's run" "$(field run)" None
 age_chat_log "2026-12-14 05:00"; night tick "2026-12-14 06:30"
 check "night's run" "$(field run)" None; check "chat" "$(chat_is)" on
 
-echo "9. A short run finishes at night, then the chat comes back"
-state_set resume null; queue_config 02 wisp-short-r2-20261212 4
+echo "9. A short run finishes at night (exit 1 at the save question, as real runs end), then the chat comes back"
+state_set resume null; F9=$(count failed); queue_config 02 wisp-short-r2-20261212 4
 age_chat_log "2026-12-14 21:00"; night tick "2026-12-14 22:20"; sleep 4; night tick "2026-12-14 22:35"
-check "finished" "$(python3 -I -c 'import json, sys; print(" ".join("{} {}/{}".format(f["run"], f["trials"], f["n_trials"]) for f in json.load(open(sys.argv[1]))["finished"]))' "$STATE")" "wisp-short-r2-20261212 4/4"
+check "finished" "$(python3 -I -c 'import json, sys; print(" ".join("{} {}/{} exit {}".format(f["run"], f["trials"], f["n_trials"], f["exit"]) for f in json.load(open(sys.argv[1]))["finished"]))' "$STATE")" "wisp-short-r2-20261212 4/4 exit 1"
+check "not failed" "$(count failed)" "$F9"
 check "chat" "$(chat_is)" on
 
 echo "10. A refused config goes to refused/ and the next is tried at the next tick; after two refusals in a night, nothing more starts that night"
