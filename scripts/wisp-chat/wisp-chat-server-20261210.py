@@ -7,9 +7,9 @@ start   Starts llama-server for GGUF and waits until the model is loaded. GGUF d
         wisp-current.gguf beside the GGUF files, so a newer Wisp only needs that link moved. Pictures
         work when the stock model's vision file (MMPROJ) is beside them too: Heretic leaves the vision
         part alone, so the stock file fits every Wisp copy (each passed the final test's vision check
-        with it). When that file is missing, can't be read or isn't a GGUF file, the chat starts for
-        text only and says why; --text-only leaves it out on purpose (say, when llama-server won't
-        start with it). It doesn't start while a Heretic run is going, while another program holds the
+        with it). Only that exact file is used, checked by its size and SHA-256: when it is missing,
+        can't be read or has other bytes (a damaged copy, say), the chat starts for text only and says
+        why; --text-only leaves it out on purpose. It doesn't start while a Heretic run is going, while another program holds the
         GPU lock or port 9931, or when free memory or free GPU memory looks short; nothing retries
         later, so start it again then.
 stop    Stops this account's llama-server on port 9931, and nothing else.
@@ -28,6 +28,7 @@ By Astra.
 """
 import fcntl
 import glob
+import hashlib
 import os
 import re
 import select
@@ -44,6 +45,10 @@ BASE = os.path.join(HOME, "astra-wisp")
 SERVER = os.path.join(BASE, "llama.cpp", "b12600-vulkan", "llama-b12600", "llama-server")
 GGUF_DEFAULT = os.path.join(BASE, "models", "gguf", "wisp-current.gguf")
 MMPROJ = os.path.join(BASE, "models", "gguf", "mmproj-qwen3.6-35b-a3b-345d467-f16-20261210.gguf")
+# The exact file the final test's vision check used with this llama-server build (unchanged since 2026-12-10 10:03,
+# hashed 2026-12-11): any other bytes at MMPROJ, a damaged copy included, start the chat for text only.
+MMPROJ_BYTES = 899283360
+MMPROJ_SHA256 = "2963c3b5dd26c1aeaa856a26dd2f95f0d73a9600c059f43d45e403a078cea8b8"
 IMAGE_MIN_TOKENS = 1024  # as in the final test's vision check
 GPU_LOCK = os.path.join(BASE, "gpu-20261210.lock")
 CONTROL_LOCK = os.path.join(BASE, "chat", "wisp-chat-control-20261210.lock")
@@ -202,11 +207,12 @@ def server_command(gguf, mmproj):
 
 
 def vision_file():
-    """(size in bytes, None) when MMPROJ can be read and starts like a GGUF file, else (None, why not).
+    """(size in bytes, None) when MMPROJ is the exact file the vision check used (MMPROJ_BYTES, MMPROJ_SHA256),
+    else (None, why not).
 
-    The file is opened once and measured through that open file, so it can't change between the check and
-    the measuring; O_NONBLOCK keeps a pipe at that path from hanging the start. llama-server opens the path
-    again later: if the file breaks in between, the server stops while starting and start() says so."""
+    The file is opened once, then measured and hashed through that open file (under a second for 0.9 GB), so
+    what is checked is one file; O_NONBLOCK keeps a pipe at that path from hanging the start. llama-server opens
+    the path again later: if the file changes in between, the server stops while starting and start() says so."""
     try:
         fd = os.open(MMPROJ, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
     except FileNotFoundError:
@@ -217,8 +223,13 @@ def vision_file():
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode):
             return None, "the vision file isn't a regular file"
-        if os.read(fd, 4) != b"GGUF":
-            return None, "the vision file isn't a GGUF file"
+        if info.st_size != MMPROJ_BYTES:
+            return None, "the vision file isn't the one the vision check used (its size differs)"
+        digest = hashlib.sha256()
+        while chunk := os.read(fd, 1 << 24):
+            digest.update(chunk)
+        if digest.hexdigest() != MMPROJ_SHA256:
+            return None, "the vision file isn't the one the vision check used (its SHA-256 differs: damaged?)"
         return info.st_size, None
     except OSError as error:
         return None, f"the vision file can't be read ({error.strerror})"
