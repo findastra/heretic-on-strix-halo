@@ -30,7 +30,13 @@ for _ in $(seq 1 240); do
   sleep 60
 done
 pgrep -f "$AFTER_SAVE" > /dev/null && stop "after-thinking-save is still running after 4 hours"
-grep -q '=== after-thinking-save done' "$SAVE_LOG" || stop "after-thinking-save did not end cleanly: $(tail -n 1 "$SAVE_LOG")"
+# Every run of after-thinking-save appends to its log, so only the newest run counts: the last of its start, stop and
+# done lines must be "done" (an older run's "done" says nothing about a newer run that stopped).
+last=$(grep -a -E '^[0-9]{2}:[0-9]{2}:[0-9]{2} (=== after-thinking-save (starts|done)|stopped)' "$SAVE_LOG" 2>/dev/null | tail -n 1)
+case $last in
+  *"=== after-thinking-save done") ;;
+  *) stop "after-thinking-save's newest run did not end cleanly: ${last:-no start or end line in $SAVE_LOG}" ;;
+esac
 say "after-thinking-save done"
 
 cd "$FT" || stop "no $FT"
@@ -52,6 +58,8 @@ for name in ("speed", "vision", "broken", "mtp-draft"):
         sys.exit(f"{name}: no result ({type(error).__name__})")
     if "error" in result:
         sys.exit(f"{name}: {result['error']}")
+    if result.get("errors"):
+        sys.exit(f"{name}: {result['errors']} prompts failed")
 print("results: speed, vision, broken and mtp-draft, none failed")
 PYEOF
 say "=== part 1 on $KEY done"

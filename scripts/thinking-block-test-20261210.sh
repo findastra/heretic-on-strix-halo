@@ -10,7 +10,10 @@
 # fixed-trials-20261210.json from this kit's configs folder, and its own log, ~/astra-wisp/logs/wisp-trial47-<reading>-
 # 20261210.log. A run stops at Heretic's trial menu on purpose (its log ends "exit 1"), as every run here does, and
 # its score is read from its own checkpoint. Run it again after it stopped: a run whose folder already holds a job is
-# picked up where it is (watched and scored, never started a second time), so only what is still missing runs.
+# picked up where it is (watched and scored, never started a second time), and a folder set up but never started
+# (the GPU stayed busy) is started then, so only what is still missing runs. A job still running after 2 hours is
+# stopped the way its supervisor documents (TERM to its process group, from its own record), and the script waits for
+# the supervisor to record it finished, which lets the GPU lock go.
 # Usage: bash thinking-block-test-20261210.sh [AFTER_PID]   (with nohup; it prints one line per step)
 #   AFTER_PID  first wait for this process to end: the waiter that starts the Claude seat's run, so that run gets the
 #              GPU before this test
@@ -55,18 +58,63 @@ sys.exit(f"no complete trial labelled {label}")
 EOF
 }
 
+job_state() {  # FOLDER ID: "running", "finished EXIT", or nothing when there is no record
+  "$PY" -I -c 'import json, sys; r = json.load(open(sys.argv[1])); print(r["state"], r.get("exit", ""))' \
+    "$1/jobs/$2.json" 2>/dev/null
+}
+
+stop_job() {  # FOLDER ID: TERM to the job's process group, only while its record says running, names this folder and
+              # matches the group leader's command line; then up to 5 minutes for the supervisor to record it finished
+  local pg
+  pg=$("$PY" -I - "$1" "$2" <<'PYEOF'
+import json, os, sys
+folder, job = sys.argv[1:]
+try:
+    with open(os.path.join(folder, "jobs", job + ".json"), encoding="utf-8") as f:
+        record = json.load(f)
+    pg = int(record["process_group"])
+    with open(f"/proc/{pg}/cmdline", "rb") as f:
+        cmdline = f.read().split(b"\0")
+    same_group = os.getpgid(pg) == pg
+except (OSError, ValueError, KeyError, TypeError):
+    sys.exit(1)
+if record.get("state") != "running" or not same_group or not record.get("wrapper") \
+        or os.fsencode(record["wrapper"]) not in cmdline or not record.get("folder") \
+        or os.path.realpath(record["folder"]) != os.path.realpath(folder):
+    sys.exit(1)
+print(pg)
+PYEOF
+  ) || { say "job $2: nothing to stop (its record, process group or command line doesn't match a running job)"; return 1; }
+  say "job $2: stopping its process group $pg"
+  kill -TERM -- "-$pg" 2>/dev/null
+  for _ in $(seq 1 60); do
+    case $(job_state "$1" "$2") in finished*) say "job $2: stopped; its supervisor has let the GPU lock go"; return 0 ;; esac
+    sleep 5
+  done
+  say "job $2: its record still doesn't say finished 5 minutes after TERM"
+  return 1
+}
+
 run() {  # READING: one run, from its new folder to its score. A folder that already holds a job (this script stopped
          # while the job went on) is picked up: watched and scored, never started a second time.
   local reading=$1 folder=$A/runs/wisp-trial47-$1-20261210 log=$A/logs/wisp-trial47-$1-20261210.log
-  local out code job state tries=0 waited=0 missing=0
-  if [ -e "$folder" ]; then
-    job=$(ls "$folder/jobs" 2>/dev/null | sed -n 's/^\([0-9-]*\)\.json$/\1/p' | tail -n 1)
-    [ -n "$job" ] || { say "stopped: $folder already exists, with no job in it"; return 1; }
+  local trials=$KIT/configs/fixed-trials-trial47-$1-20261210.json
+  local out code job="" state tries=0 waited=0 missing=0
+  [ -e "$folder" ] && job=$(ls "$folder/jobs" 2>/dev/null | sed -n 's/^\([0-9-]*\)\.json$/\1/p' | tail -n 1)
+  if [ -n "$job" ]; then
     say "$reading: picking up job $job, started earlier in $folder"
   else
-    mkdir -p "$folder" && cp "$CONFIG" "$folder/config.toml" \
-      && cp "$KIT/configs/fixed-trials-trial47-$reading-20261210.json" "$folder/fixed-trials-20261210.json" \
-      || { say "stopped: could not set up $folder"; return 1; }
+    if [ -e "$folder" ]; then
+      # Set up by an earlier run of this script that stopped before its job started (the GPU stayed busy): reused
+      # only while it holds this kit's two files, unchanged, and nothing else.
+      cmp -s "$CONFIG" "$folder/config.toml" && cmp -s "$trials" "$folder/fixed-trials-20261210.json" \
+        && [ "$(ls -A "$folder" | sort | tr '\n' ' ')" = "config.toml fixed-trials-20261210.json " ] \
+        || { say "stopped: $folder already exists with no job in it, and it isn't this kit's untouched setup"; return 1; }
+      say "$reading: $folder was set up earlier but never started; starting it now"
+    else
+      mkdir -p "$folder" && cp "$CONFIG" "$folder/config.toml" && cp "$trials" "$folder/fixed-trials-20261210.json" \
+        || { say "stopped: could not set up $folder"; return 1; }
+    fi
     while :; do
       out=$(bash "$START" "$folder" "$log" "$WRAPPER" 2>&1)
       code=$?
@@ -101,7 +149,7 @@ run() {  # READING: one run, from its new folder to its score. A folder that alr
     esac
     sleep 30
     waited=$((waited + 30))
-    [ $waited -lt 7200 ] || { say "stopped: job $job still running after 2 hours (left running)"; return 1; }
+    [ $waited -lt 7200 ] || { say "stopped: job $job still running after 2 hours"; stop_job "$folder" "$job"; return 1; }
   done
   say "$reading: job $job finished, exit ${state#finished } (1 is the trial menu, as planned)"
   out=$(score "$folder" trial47 2>&1) || { say "stopped: $reading has no score: $out"; return 1; }
