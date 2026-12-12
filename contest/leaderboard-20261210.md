@@ -23,7 +23,7 @@ Refused = harmful test prompts refused (of 100 unless a cell says otherwise). KL
 ## Round 1 (settings only)
 
 - House: wisp-mpoa-moe-20261210, done
-- ChatGPT: skipped (the Codex workspace is out of credits)
+- ChatGPT: next to propose
 - Claude: wisp-claude-r1-20261210, done
-- Kimi: skipped (WISP_CONTEST_KIMI_API_KEY doesn't exist yet)
-- Gemini: skipped (WISP_CONTEST_GEMINI_API_KEY doesn't exist yet)
+- Kimi: waiting on Astra (KIMI_WISP_ABLITERATION exists, but the Kimi Platform balance is zero)
+- Gemini: waiting for its turn

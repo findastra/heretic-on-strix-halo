@@ -54,10 +54,30 @@ def read_queue():
         return json.load(file)
 
 
+# Round 1's seats as they stood before the Claude seat's turn (2026-12-10): ChatGPT out of credits, and Kimi's and
+# Gemini's keys not made yet. The tests that replay that turn pin these, so they don't move when the real queue does.
+SEATS_BEFORE_CLAUDE = {
+    "house": {"status": "available"},
+    "chatgpt": {"status": "unavailable", "reason": "no-credits", "detail": "the Codex workspace is out of credits",
+                "astra_must": "refill the Codex workspace's credits"},
+    "claude": {"status": "available"},
+    "kimi": {"status": "unavailable", "reason": "no-key", "detail": "its key doesn't exist yet",
+             "astra_must": "give API Fairy the Kimi key (Kimi Platform, prepaid; the request is filed)"},
+    "gemini": {"status": "unavailable", "reason": "no-key", "detail": "its key doesn't exist yet",
+               "astra_must": "give API Fairy the Gemini key (Google AI Studio; the request is filed)"},
+}
+
+
+HOUSE_RUN = {"seat": "house", "file": "configs/wisp-mpoa-moe-20261210.toml", "status": "done",
+             "run": "wisp-mpoa-moe-20261210"}
+
+
 def queue_before_claude():
-    # The real queue as it stood before the Claude seat's round-1 turn, for the tests that play that turn out.
+    # Round 1 frozen as it stood before the Claude seat's turn, for the tests that play that turn out: its seats then,
+    # the house run as its only proposal, and no later rounds. Only the seat list itself comes from the real queue.
     queue = read_queue()
-    queue["rounds"][0]["proposals"] = [p for p in queue["rounds"][0]["proposals"] if p["seat"] != "claude"]
+    queue["rounds"] = [{"round": 1, "kind": "settings only", "order": ["house", "chatgpt", "claude", "kimi", "gemini"],
+                        "seats": json.loads(json.dumps(SEATS_BEFORE_CLAUDE)), "proposals": [dict(HOUSE_RUN)]}]
     return queue
 
 
@@ -291,19 +311,22 @@ class NextSeatTests(TempFolder):
         return queue
 
     def test_the_real_queue(self):
-        turn = seats.next_turn(read_queue())
-        self.assertIsNone(turn["next"])
-        self.assertEqual([seat for seat, _ in turn["had_turn"]], ["house", "claude"])
-        self.assertEqual([seat for seat, _ in turn["skipped"]], ["chatgpt", "kimi", "gemini"])
-        self.assertEqual([seat for seat, _ in turn["later"]], [])
+        # The live queue changes with every turn, so this checks that it is consistent, not whose turn it is.
+        queue = read_queue()
+        self.assertEqual(seats.validate(queue), [])
+        rnd = queue["rounds"][-1]
+        used = {p["seat"] for p in rnd.get("proposals", []) if p["status"] in seats.HAD_TURN}
+        turn = seats.next_turn(queue)
+        self.assertEqual({seat for seat, _ in turn["had_turn"]}, used & set(rnd["order"]))
+        for seat, state in turn["skipped"] + turn["later"]:
+            self.assertEqual(state.get("status"), "unavailable", seat)
+            self.assertIn(state.get("reason"), seats.REASONS, seat)
+        if turn["next"]:
+            self.assertEqual(rnd["seats"][turn["next"]]["status"], "available")
+            self.assertNotIn(turn["next"], used)
         result = run("next-seat-20261210.py")
         self.assertEqual(result.returncode, 0, result.stderr)
-        for part in ("Had its turn: house, wisp-mpoa-moe-20261210 (done)",
-                     "Had its turn: claude, wisp-claude-r1-20261210 (done)", "Skipped: chatgpt (ChatGPT): ",
-                     "chatgpt: refill the Codex workspace's credits (out of money: pay or top up)",
-                     "Round 1 is over"):
-            self.assertIn(part, result.stdout)
-        self.assertNotIn("Runs queued or going", result.stdout)
+        self.assertIn(f"Next: {turn['next']}, " if turn["next"] else f"Round {rnd['round']} is over", result.stdout)
 
     def test_before_claudes_turn(self):
         # The turn the real queue gave before this round's Claude proposal, through the same CLI as above.
@@ -339,16 +362,16 @@ class NextSeatTests(TempFolder):
 
         def has_key(name):
             asked.append(name)
-            return name == "WISP_CONTEST_KIMI_API_KEY"
+            return name == "KIMI_WISP_ABLITERATION"
 
         check, found = seats.key_check(has_key=has_key, has_file=lambda path: True)
         turn = seats.next_turn(queue, check)
         self.assertEqual(turn["next"], "kimi")
         self.assertTrue(any("kimi: its key and CLI are there now" in note for note in turn["notes"]))
         self.assertEqual([seat for seat, _ in turn["later"]], ["gemini"])
-        self.assertEqual(sorted(asked), ["WISP_CONTEST_GEMINI_API_KEY", "WISP_CONTEST_KIMI_API_KEY"])
-        self.assertEqual(found, ["kimi: key WISP_CONTEST_KIMI_API_KEY exists; CLI installed",
-                                 "gemini: key WISP_CONTEST_GEMINI_API_KEY missing; CLI installed"])
+        self.assertEqual(sorted(asked), ["GEMENI_WISP_ABLITERATION", "KIMI_WISP_ABLITERATION"])
+        self.assertEqual(found, ["kimi: key KIMI_WISP_ABLITERATION exists; CLI installed",
+                                 "gemini: key GEMENI_WISP_ABLITERATION missing; CLI installed"])
 
     def test_a_missing_cli_makes_a_seat_unavailable(self):
         queue = self.with_proposal(queue_before_claude(), "claude", "done", "wisp-claude-r1-20261210")
@@ -360,7 +383,7 @@ class NextSeatTests(TempFolder):
         self.assertEqual(skipped["kimi"]["reason"], "not-installed")
 
     def test_credits_stay_the_reason(self):
-        queue = read_queue()
+        queue = queue_before_claude()
         queue["seats"]["chatgpt"]["key_name"] = "SOME_KEY"
         check, _ = seats.key_check(has_key=lambda name: True, has_file=lambda path: True)
         turn = seats.next_turn(queue, check)
@@ -369,8 +392,10 @@ class NextSeatTests(TempFolder):
     def test_key_name_lookup_elsewhere(self):
         # Away from Windows the lookup is this process's environment, by name. Patched, so the account running the
         # tests can't change the outcome.
+        # patch.object swaps the whole mapping for a made-up one and keeps only a reference to the real one;
+        # patch.dict would copy every real variable's value into its restore snapshot.
         with mock.patch.object(seats.os, "name", "posix"), \
-                mock.patch.dict(os.environ, {"WISP_CONTEST_TEST_NAME_20261210": "never read"}, clear=True):
+                mock.patch.object(seats.os, "environ", {"WISP_CONTEST_TEST_NAME_20261210": "never read"}):
             self.assertIs(seats.key_name_exists("WISP_CONTEST_TEST_NAME_20261210"), True)
             self.assertIs(seats.key_name_exists("WISP_CONTEST_NO_SUCH_NAME_20261210"), False)
 
@@ -413,7 +438,7 @@ class NextSeatTests(TempFolder):
                                  ("WISP_CONTEST_TEST_NAME_20261210", "WISP_CONTEST_NO_SUCH_NAME_20261210")])
 
     def test_a_broken_queue(self):
-        queue = read_queue()
+        queue = queue_before_claude()
         queue["rounds"][-1]["proposals"][0]["status"] = "started"
         queue["rounds"][-1]["order"].append("copilot")
         problems = seats.validate(queue)
@@ -435,7 +460,7 @@ def summary(run_name, trial, refused, kl, method="Abliteration (MPOA)", stock=(9
 class LeaderboardTests(TempFolder):
     def setUp(self):
         super().setUp()
-        queue = read_queue()
+        queue = queue_before_claude()
         queue["rounds"][0]["proposals"][0]["status"] = "done"
         queue["rounds"][0]["proposals"].append({"seat": "claude", "file": "contest/round-1/claude/p.md",
                                                 "status": "done", "run": "wisp-claude-r1-20261211"})
@@ -502,7 +527,7 @@ class LeaderboardTests(TempFolder):
     def test_no_runs_yet(self):
         empty = os.path.join(self.folder, "no-results")
         os.makedirs(empty)
-        queue = read_queue()
+        queue = queue_before_claude()
         queue["earlier_runs"] = []
         path = self.write("queue-empty.json", json.dumps(queue))
         result = run("leaderboard-20261210.py", "--results", empty, "--queue", path, "--stdout")
