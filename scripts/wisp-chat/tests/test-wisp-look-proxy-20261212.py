@@ -11,6 +11,7 @@ import importlib.util
 import json
 import pathlib
 import socket
+import struct
 import threading
 import time
 import unittest
@@ -133,7 +134,8 @@ class ProxyTests(unittest.TestCase):
 
     def test_addon_files_and_health(self):
         for path, ctype in (("/wisp-look/wisp-look-20261212.css", "text/css"),
-                            ("/wisp-look/wisp-look-20261212.js", "text/javascript")):
+                            ("/wisp-look/wisp-look-20261212.js", "text/javascript"),
+                            ("/wisp-look/wisp-look-background-20261213.png", "image/png")):
             reply, body = self.request("GET", path)
             self.assertEqual(reply.status, 200, path)
             self.assertTrue(reply.getheader("Content-Type").startswith(ctype))
@@ -143,6 +145,21 @@ class ProxyTests(unittest.TestCase):
         self.assertEqual(self.request("GET", "/wisp-look/../wisp-look-proxy-20261212.py")[0].status, 404)
         self.assertEqual(self.request("GET", "/wisp-look/other.js")[0].status, 404)
         self.assertEqual(FakeChat.seen, [])  # none of these reached the chat
+
+    def test_one_fixed_look_with_a_dark_switch(self):
+        """Astra's look is fixed (2026-12-13): no Look button, colors or picture chooser; one DARK switch; the wisp."""
+        js = self.request("GET", "/wisp-look/wisp-look-20261212.js")[1].decode()
+        css = self.request("GET", "/wisp-look/wisp-look-20261212.css")[1].decode()
+        png = self.request("GET", "/wisp-look/wisp-look-background-20261213.png")[1]
+        self.assertIn('role="switch"', js)
+        self.assertIn(">DARK<", js)
+        for gone in ("indexedDB", 'type="file"', "Choose a picture", "wl-panel", "radiogroup", ">Look"):
+            self.assertNotIn(gone, js)
+        self.assertIn('url("./wisp-look-background-20261213.png")', css)
+        self.assertIn('#wisp-look-backdrop[data-dark="on"]', css)
+        self.assertTrue(png.startswith(b"\x89PNG\r\n\x1a\n"))
+        self.assertEqual(struct.unpack(">II", png[16:24]), (400, 400))  # the square with the wisp in its middle
+        self.assertEqual(FakeChat.seen, [])
 
     def test_api_passes_through_with_its_own_origin(self):
         origin = f"http://127.0.0.1:{self.port}"

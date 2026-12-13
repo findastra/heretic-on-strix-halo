@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""Wisp's Look: Llama Chat with a Look button (colors and a background picture), at http://127.0.0.1:9932/.
+"""Wisp's Look: Llama Chat in Astra's look (the wisp behind it, a small DARK switch), at http://127.0.0.1:9932/.
 
 Usage: python3 wisp-look-proxy-20261212.py start | stop | status | serve [--port N] [--upstream HOST:PORT]
 
 A small proxy in front of Wisp's chat server (127.0.0.1:9931). It passes every request through unchanged, except:
 - the chat page itself (GET /), into which it adds two lines that load the Look add-on;
-- /wisp-look/..., where it serves the add-on's two files (wisp-look-20261212.css and .js, beside this file) and
-  /wisp-look/health.
-The chat on port 9931 keeps working without it. The add-on keeps its settings and the picture in Astra's browser
-(localStorage and IndexedDB): nothing is uploaded, to the mini PC or anywhere else.
+- /wisp-look/..., where it serves the add-on's three files (wisp-look-20261212.css and .js and the wisp picture,
+  wisp-look-background-20261213.png, all beside this file) and /wisp-look/health.
+The chat on port 9931 keeps working without it. The look is fixed (Astra's gray with the neon blue accent, the wisp
+on black); a visitor's one choice is the DARK switch (top right: all black, no wisp), which their browser keeps
+(localStorage). Nothing is uploaded, to the mini PC or anywhere else.
 
 start    Starts the proxy in the background and waits until it answers. The chat's start runs this.
 stop     Stops this account's proxy, and nothing else. The chat's stop runs this.
@@ -43,7 +44,8 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 PORT = 9932
 UPSTREAM = ("127.0.0.1", 9931)
 ADDON = {"/wisp-look/wisp-look-20261212.css": ("wisp-look-20261212.css", "text/css; charset=utf-8"),
-         "/wisp-look/wisp-look-20261212.js": ("wisp-look-20261212.js", "text/javascript; charset=utf-8")}
+         "/wisp-look/wisp-look-20261212.js": ("wisp-look-20261212.js", "text/javascript; charset=utf-8"),
+         "/wisp-look/wisp-look-background-20261213.png": ("wisp-look-background-20261213.png", "image/png")}
 INJECT = (b'<link rel="stylesheet" href="./wisp-look/wisp-look-20261212.css">'
           b'<script src="./wisp-look/wisp-look-20261212.js" defer></script>')
 LOG = os.path.join(os.path.expanduser("~"), "astra-wisp", "logs", "wisp-look-proxy-20261212.log")
