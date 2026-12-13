@@ -390,11 +390,13 @@ night tick "2026-12-16 23:45"; check "night's run" "$(field run)" None
 night unpause "2026-12-16 23:50"; night tick "2026-12-17 00:00"
 check "after unpause, it carries on" "$(field run)" wisp-boot-r2-20261212
 
-echo "15. Its supervisor dies but the job runs on (unsupervised): still the night's run; 07:00 stops it all the same"
+echo "15. Its supervisor dies but the job runs on (unsupervised): nothing watches its memory, so the next tick stops it; it carries on another night, and 07:00 brings the chat back"
 sleep 1; REC=$(cur_rec); kill_supervisor wisp-boot-r2-20261212; rec_set "$REC" state '"unsupervised"'
-night tick "2026-12-17 00:15"; check "night's run" "$(field run)" wisp-boot-r2-20261212
+night tick "2026-12-17 00:15"
+check "night's run" "$(field run)" None; check "carries on" "$(field resume)" wisp-boot-r2-20261212
+check_has "hold" "$(field held_why)" "supervisor"
 night tick "2026-12-17 07:00"
-check "carries on" "$(field resume)" wisp-boot-r2-20261212; check "chat" "$(chat_is)" on
+check "chat" "$(chat_is)" on
 check "the same model, with pictures" "$(last_start)" "start $W/models/wisp-current.gguf"; check "failed" "$(count failed)" 0
 
 echo "16. Someone else stops the run with a signal: it carries on another night; nothing more starts tonight"
@@ -622,18 +624,17 @@ check "night's run" "$(field run)" wisp-ack-r2-20261212; check "job" "$(rec_get 
 check "the config moved to started/" "$(ls "$W/contest-queue/started" 2>/dev/null)" 01-wisp-ack-r2-20261212.toml
 check "refused" "$(count refused)" 0
 night tick "2027-01-09 07:00"; check "07:00 stops it as the night's own" "$(field resume)" wisp-ack-r2-20261212
-echo "   ... and when it stops before writing the record, the job is the night's all the same, known by its mark: nothing else starts while it runs, and stopped by someone else, it carries on another night"
+echo "   ... and when it stops before writing the record, the job is the night's all the same, known by its mark; stopped by someone else, it carries on another night, and nothing else starts"
 new_home h12; queue_config 01 wisp-norec-r2-20261212 1000; age_chat_log "2027-01-09 21:00"; touch "$HOME/fake-no-record"
 night tick "2027-01-09 22:30"; rm -f "$HOME/fake-no-record"; sleep 1
 check "refused" "$(count refused)" 0; check "night's run" "$(field run)" wisp-norec-r2-20261212; check "no record" "$(field job)" None
 check "no start left unsettled" "$(starting_run)" None
 check "the config moved to started/" "$(ls "$W/contest-queue/started" 2>/dev/null)" 01-wisp-norec-r2-20261212.toml
-queue_config 02 wisp-other-r2-20261212 4; night tick "2027-01-09 22:45"
-check "nothing else starts meanwhile" "$(runs)" 1
+queue_config 02 wisp-other-r2-20261212 4
 kill -TERM "$(runner_pid wisp-norec-r2-20261212)"; sleep 1
-night tick "2027-01-09 23:00"
+night tick "2027-01-09 22:45"
 check "it carries on another night" "$(field resume)" wisp-norec-r2-20261212; check_has "hold" "$(field held_why)" "stopped by someone else"
-check "refused" "$(count refused)" 0; check "failed" "$(count failed)" 0
+check "refused" "$(count refused)" 0; check "failed" "$(count failed)" 0; check "nothing else starts" "$(runs)" 1
 
 echo "39. A chat kit whose stop leaves the model servers of a router that died (as main's does): nothing starts, the chat stays owed, and it isn't started beside them"
 new_home h13; touch "$HOME/fake-router" "$HOME/fake-stop-leaves-models"; kit start --text-only "$W/models/other-20261212.gguf" > /dev/null
@@ -703,7 +704,7 @@ night tick "2027-01-15 22:30"
 check "chat" "$(chat_is)" on; check "night's run" "$(field run)" None; check "carries on" "$(field resume)" wisp-rel-r2-20261212
 kill "$OTHER"; wait "$OTHER" 2>/dev/null
 
-echo "44. The job supervisor stops after starting the job, before writing its record, and the job runs on: the night shift takes it on by its mark; 07:00 stops it, the chat comes back as it was, and the run carries on"
+echo "44. The job supervisor stops after starting the job, before writing its record, and the job runs on: the night shift takes it on by its mark; with no supervisor left to watch its memory, the next tick stops it, it carries on another night, nothing more starts that night, and 07:00 brings the chat back as it was"
 new_home h18; kit start --text-only "$W/models/other-20261212.gguf" > /dev/null
 queue_config 01 wisp-adopt-r2-20261212 1000; queue_config 02 wisp-behind-r2-20261212 4; age_chat_log "2027-01-16 21:00"
 touch "$HOME/fake-no-record"; night tick "2027-01-16 22:30"; rm -f "$HOME/fake-no-record"; sleep 1
@@ -711,10 +712,11 @@ LEADER=$(runner_pid wisp-adopt-r2-20261212)
 check "night's run" "$(field run)" wisp-adopt-r2-20261212; check "known by its leader" "$(field leader)" "$LEADER"
 check "no start left unsettled" "$(starting_run)" None; check "refused" "$(count refused)" 0
 check "the config moved to started/" "$(ls "$W/contest-queue/started" 2>/dev/null)" 01-wisp-adopt-r2-20261212.toml
-night tick "2027-01-16 22:45"; check "nothing else starts meanwhile" "$(runs)" 1
+night tick "2027-01-16 22:45"
+check "the next tick stops it" "$(alive "$LEADER")" no; check "it carries on" "$(field resume)" wisp-adopt-r2-20261212
+check "night's run" "$(field run)" None; check "failed" "$(count failed)" 0; check_has "hold" "$(field held_why)" "supervisor"
+night tick "2027-01-16 23:00"; check "nothing more starts tonight" "$(runs)" 1
 night tick "2027-01-17 07:00"
-check "07:00 stops it" "$(alive "$LEADER")" no; check "it carries on" "$(field resume)" wisp-adopt-r2-20261212
-check "night's run" "$(field run)" None; check "failed" "$(count failed)" 0
 check "chat" "$(chat_is)" on; check "the same model, text only" "$(last_start)" "start --text-only $W/models/other-20261212.gguf"
 echo "   ... and chat-now stops such a job too: here a carry-on whose supervisor stopped before writing its record"
 age_chat_log "2027-01-17 21:00"; touch "$HOME/fake-no-record"; night tick "2027-01-17 22:30"; rm -f "$HOME/fake-no-record"; sleep 1
@@ -754,8 +756,27 @@ check "not carried on" "$(field resume)" None; check "night's run" "$(field run)
 check "not filed in started/" "$(ls "$W/contest-queue/started" 2>/dev/null)" ""
 check_has "refused: its name is taken" "$(last_refusal)" "already exists"
 
-echo "47. Nothing left running"
-for h in h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16 h17 h18 h19 h20 h21; do HOME=$T/$h kit stop > /dev/null; done; sleep 1
+echo "47. The night's job supervisor is killed while its job runs on: nothing watches the job's memory, so the next tick stops it; it carries on another night, nothing more starts that night (the queue untouched), and 07:00 brings the chat back as it was"
+new_home h22; kit start --text-only "$W/models/other-20261212.gguf" > /dev/null
+queue_config 01 wisp-nosup-r2-20261212 1000; queue_config 02 wisp-waits-r2-20261212 4; age_chat_log "2027-01-21 21:00"
+night tick "2027-01-21 22:30"; sleep 1
+check "night's run" "$(field run)" wisp-nosup-r2-20261212; check "chat" "$(chat_is)" off
+LEADER=$(runner_pid wisp-nosup-r2-20261212); SUP=$(pgrep -f "heretic-job-supervisor-20261210.py $W/runs/wisp-nosup-r2-20261212 ")
+check "its own supervisor stand-in, and only that" "$(echo "$SUP" | wc -w)" 1
+kill -KILL "$SUP"; sleep 0.5
+check "the job runs on without it" "$(alive "$LEADER")" yes
+night tick "2027-01-21 22:45"
+check "the next tick stops the job" "$(alive "$LEADER")" no; check "night's run" "$(field run)" None
+check "it carries on" "$(field resume)" wisp-nosup-r2-20261212; check "failed" "$(count failed)" 0; check "refused" "$(count refused)" 0
+check_has "hold" "$(field held_why)" "supervisor"; check "the queue is untouched" "$(queued_names)" "02-wisp-waits-r2-20261212.toml "
+check "the chat stays off for the night" "$(chat_is)" off
+night tick "2027-01-21 23:00"; check "nothing more starts tonight" "$(runs)" 1; check "night's run" "$(field run)" None
+night tick "2027-01-22 07:00"
+check "chat" "$(chat_is)" on; check "the same model, text only" "$(last_start)" "start --text-only $W/models/other-20261212.gguf"
+check "the hold ends at 07:00" "$(field held_why)" None
+
+echo "48. Nothing left running"
+for h in h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16 h17 h18 h19 h20 h21 h22; do HOME=$T/$h kit stop > /dev/null; done; sleep 1
 check "stand-ins running" "$(pgrep -f "$TAG" | wc -l)" 0
 
 echo

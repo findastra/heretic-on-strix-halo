@@ -50,12 +50,13 @@ new run folder it makes, before anything runs there (night-shift-mark-20261212.t
 it into the job's record ("night_shift"). Whatever the run script says, what the start left is looked at first (its
 supervisor can stop after starting the job, before saying so), and only by that mark, never by what is missing: the
 job record carrying it makes that job the night's, and its config moves to started/; with no such record, the job's
-processes, carrying the mark in the run's folder, make it the night's all the same (its supervisor stopped between
-starting it and writing the record), so 07:00, chat-now and pause stop it as any night's job; while other programs
-of that start still run, nothing else starts; work left without a job in the new folder that the start made (its
-mark is there) carries on from there, even when the run script called the start a refusal; and a new folder holding
-nothing a job began (nothing yet, its config.toml, the mark, an empty jobs/) is taken back, and the start is tried
-again. A job record or a folder without the start's mark is never taken for its own and never moves its config.
+processes, carrying the mark in the run's folder, make it the night's all the same (its supervisor is slow, or
+stopped between starting it and writing the record), so 07:00, chat-now and pause stop it as any night's job; while
+other programs of that start still run, nothing else starts; work left without a job in the new folder that the
+start made (its mark is there) carries on from there, even when the run script called the start a refusal; and a new
+folder holding nothing a job began (nothing yet, its config.toml, the mark, an empty jobs/) is taken back, and the
+start is tried again. A job record or a folder without the start's mark is never taken for its own and never moves
+its config.
 
 The night's job is its leader (the process its record names or, with no record, the one that leads the process group
 of the start's oldest process in the run's folder, checked to be that same process by its start time in the same
@@ -63,8 +64,10 @@ boot), its job supervisor, and the rest of its process group, the last two found
 running while any of them is alive, whatever its record says, and only they ever get a signal, each through a pidfd
 opened before the check: TERM to the leader, which its supervisor answers by stopping the rest of the group, then
 KILL if it still runs 60 s later. With no supervisor left, the night shift stops what is left of the group itself,
-as the supervisor would have: after the leader at a stop, or as soon as it finds the leader gone. When the night's
-run ends without the night shift stopping it:
+as the supervisor would have: after the leader at a stop, or as soon as it finds the leader gone. A night's run
+whose job supervisor is gone (no live supervisor carries the start's mark) is stopped at the next tick, since nothing
+watches its memory: it carries on another night, and nothing more starts that night. When the night's run ends
+without the night shift stopping it:
 - all its trials done, or exit 0: finished;
 - stopped by the job supervisor's memory watch: failed, and nothing more starts that night;
 - gone because the computer restarted (its job began in an earlier boot): it carries on at the next tick;
@@ -831,8 +834,8 @@ def finish_start(now, state):
 def took_job(now, state, job, group=None):
     """Puts the job that the start noted in state["starting"] began on record as the night's job (with its leader's
     process number and start time, and this boot), then files its config in started/. The job is its record's
-    (JOB), or, for a job whose supervisor stopped before writing its record (JOB None), its process group's (GROUP,
-    found by the start's mark)."""
+    (JOB), or, for a job with no record yet (JOB None: its supervisor is slow, or stopped before writing one), its
+    process group's (GROUP, found by the start's mark)."""
     intent = state["starting"]
     run, kind, mark = intent["run"], intent["kind"], intent["mark"]
     if job:
@@ -845,8 +848,7 @@ def took_job(now, state, job, group=None):
     intent["outcome"] = "started"
     save_state(state)  # first: the night's job is on record before anything else can fail
     say(now, f"{'carried on' if kind == 'resume' else 'started'} {run} as "
-             + (f"job {job}" if job else f"the job of process group {group}, which has no record: its job supervisor "
-                                          "stopped before writing one, so nothing watches its memory"))
+             + (f"job {job}" if job else f"the job of process group {group}, which has no record yet"))
     finish_start(now, state)
 
 
@@ -878,10 +880,10 @@ def refuse(now, state, detail):
 
 
 def unrecorded_group(folder, mark, procs):
-    """The process group of a job that this start began but no record names (its supervisor stopped between starting
-    the job and writing the record), found by the start's mark: the group of the oldest live process that carries the
-    mark and works in the run's folder, where the job supervisor starts each job (the run script and the supervisor
-    work in the home folder), and isn't a job supervisor. None when there is none."""
+    """The process group of a job that this start began but no record names (its supervisor is slow, or stopped
+    between starting the job and writing the record), found by the start's mark: the group of the oldest live process
+    that carries the mark and works in the run's folder, where the job supervisor starts each job (the run script and
+    the supervisor work in the home folder), and isn't a job supervisor. None when there is none."""
     if not mark:
         return None
     where = os.fsencode(os.path.realpath(folder))
@@ -1240,9 +1242,18 @@ def tick(now):
     night, asked = in_window(now), asked_for_chat(now, state)
     if running:
         if night and not asked and not held(now, state):
-            return 0
-        why = "Astra asked for the chat" if asked else "the night is over" if not night \
-            else f"the night shift is holding ({state.get('held_why')})"
+            leader, others, supervisor = job_parts(state, processes())
+            if supervisor or not (leader or others):
+                return 0
+            # No job supervisor carrying the start's mark is left (it was killed, or it stopped before writing the
+            # record), so nothing watches the job's memory: it stops now and carries on another night, and nothing
+            # more starts tonight. The hold is written down first, so it stands even while the stop is retried.
+            hold(now, state, f"{state['run']}'s job supervisor was gone")
+            save_state(state)
+            why = "its job supervisor is gone, so nothing watches its memory"
+        else:
+            why = "Astra asked for the chat" if asked else "the night is over" if not night \
+                else f"the night shift is holding ({state.get('held_why')})"
         if not stop_for(now, state, why):
             if night and not asked:
                 return 1
