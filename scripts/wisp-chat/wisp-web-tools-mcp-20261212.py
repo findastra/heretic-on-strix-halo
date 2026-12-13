@@ -152,6 +152,11 @@ class _Clock:
     def too_slow(self):
         return TooSlow(f"it took longer than {self.seconds:g} seconds")
 
+    def over(self):
+        """True once the time is up, even a moment before the timer has run: a socket's own timeout, set to what is
+        left, can end a wait at the deadline just before the timer does."""
+        return self.up or time.monotonic() >= self.deadline
+
     def left(self):
         """Seconds for the next wait (at most SOCKET_TIMEOUT_S); raises TooSlow once the time is up."""
         left = self.deadline - time.monotonic()
@@ -329,7 +334,7 @@ def _connect(scheme, host, port, addresses, clock):
         except OSError as error:  # ssl.SSLError, a refused connection, a timeout...
             clock.watch(None)
             conn.close()
-            if clock.up:
+            if clock.over():
                 raise clock.too_slow() from None
             last = error
     reason = (getattr(last, "verify_message", None) or getattr(last, "reason", None) or getattr(last, "strerror", None)
@@ -361,7 +366,7 @@ def _read_capped(response, clock):
         if size > MAX_BYTES or (inflate is not None and inflate.unconsumed_tail):
             cut = True
             break
-    if clock.up:  # the clock shut the socket: what came is only part of the page
+    if clock.over():  # the clock shut the socket: what came is only part of the page
         raise clock.too_slow()
     return b"".join(out)[:MAX_BYTES], cut
 
@@ -423,7 +428,7 @@ def fetch(url, clock, entry):
             entry["bytes"] = len(body)
             return current, ctype, charset, body, cut
         except (http.client.HTTPException, OSError) as error:
-            if clock.up:
+            if clock.over():
                 raise clock.too_slow() from None
             if isinstance(error, TimeoutError):
                 raise Failed("the page took too long to answer") from None
@@ -606,14 +611,14 @@ def search(query, count, entry):
         entry["status"] = response.status
         data = response.read(MAX_BYTES + 1)
     except (OSError, http.client.HTTPException):
-        if clock.up:
+        if clock.over():
             raise clock.too_slow() from None
         raise Failed("the search service on the mini PC isn't answering (start it: wisp-search-20261212.py start)") \
             from None
     finally:
         clock.stop()
         conn.close()
-    if clock.up:
+    if clock.over():
         raise clock.too_slow()
     if response.status != 200:
         raise Failed(f"the search service answered HTTP {response.status}")
