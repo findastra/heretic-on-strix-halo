@@ -366,8 +366,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     del waiting[side][:sent]
                     quiet_since = time.monotonic()
                 for side in readable:
-                    try:
-                        data = side.recv(65536)
+                    try:  # never more than the room left, so at most VOICE_BUFFER bytes wait for a side
+                        data = side.recv(min(65536, VOICE_BUFFER - len(waiting[other[side]])))
                     except (BlockingIOError, InterruptedError):
                         continue
                     quiet_since = time.monotonic()

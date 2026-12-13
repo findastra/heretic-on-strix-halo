@@ -302,6 +302,15 @@ class ModelStateTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("model list can't be read", said)
 
+    def test_models_the_chat_did_not_give_it(self):
+        """A model the router found in its model folder (Codex round 2): named safely, and not ready."""
+        code, said = self.status(model("wisp", "loaded"), model(chat.VOICE_NAME, "loaded"),
+                                 model("evil/model:Q8_0", "unloaded"), model("\x1b[2Jodd", "unloaded"))
+        self.assertEqual(code, 1)
+        self.assertIn("didn't give it ('\\x1b[2Jodd', 'evil/model:Q8_0')", said)
+        self.assertNotIn("\x1b", said)
+        self.assertNotIn("ready", said)
+
 
 class FakeProc:
     pid = 4242
@@ -430,6 +439,35 @@ class StartStopTests(unittest.TestCase):
                                 stop_chat=lambda: stopped.append(1) or 0)
         self.assertEqual((code, stopped), (1, [1]))
         self.assertIn("Wisp's model didn't load", said)
+
+    def test_refuses_a_model_folder_that_isnt_empty(self):
+        """The router would offer and load any model in it (Codex round 2)."""
+        os.makedirs(os.path.join(chat.CACHE, "models--evil--model", "snapshots"))
+        code, said = self.start(None)
+        self.assertEqual((code, self.launched), (1, []))
+        self.assertIn("isn't empty (1 item)", said)
+
+    def test_refuses_a_model_folder_that_is_a_link(self):
+        elsewhere = os.path.join(self.tmp.name, "elsewhere")
+        os.makedirs(elsewhere)
+        os.makedirs(os.path.dirname(chat.CACHE), exist_ok=True)
+        try:
+            os.symlink(elsewhere, chat.CACHE, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("this computer doesn't let the tests make links")
+        code, said = self.start(None)
+        self.assertEqual((code, self.launched), (1, []))
+        self.assertIn("is a link", said)
+
+    def test_a_router_offering_other_models_is_stopped(self):
+        stopped = []
+        models = {"wisp": ("loaded", []), chat.VOICE_NAME: ("loaded", []), "evil/model:Q8_0": ("unloaded", [])}
+        code, said = self.start(None, server_pids=self.router_after_launch, _parent_pid=lambda pid: FakeProc.pid,
+                                port_held_by=lambda pids: True, health=lambda: "ready",
+                                models_state=lambda: models, stop_chat=lambda: stopped.append(1) or 0)
+        self.assertEqual((code, stopped), (1, [1]))
+        self.assertIn("models it wasn't given ('evil/model:Q8_0')", said)
+        self.assertNotIn("ready:", said)
 
     def test_refuses_while_an_earlier_chats_model_server_runs(self):
         code, said = self.start(None, model_server_pids=lambda: [777])

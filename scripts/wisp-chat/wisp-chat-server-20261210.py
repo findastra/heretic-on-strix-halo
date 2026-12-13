@@ -34,9 +34,11 @@ Exit codes: 0 ready (for stop: stopped or not running), 1 failed or not running,
 Router mode: one llama-server (the router) answers on port 9931 and serves the chat page. It starts one llama-server
 per model on a free port of 127.0.0.1 (each one's environment says LLAMA_SERVER_ROUTER_PORT=9931) and passes each
 request to the model it names. The models come from a preset file this script writes at each start (PRESET). The
-router's own model folder (CACHE) stays empty and its download address (NO_DOWNLOADS) has nothing behind it, so it
-lists no other model and can't download one, and it deletes only downloaded models (none). The models' settings
-(SETTINGS) are written beside the preset for the night shift, which restarts the chat as it was.
+router's download address (NO_DOWNLOADS) has nothing behind it, so it can't download a model, and it deletes only
+downloaded models (none). The router also offers, and loads on request, every model it finds in its own model folder
+(CACHE), so the chat starts only while that folder is empty and is stopped again when the router offers a model the
+preset didn't name; `status` says so too. The models' settings (SETTINGS) are written beside the preset for the night
+shift, which restarts the chat as it was.
 
 The chat and Heretic never hold the GPU's memory at the same time: both start under `flock -n` on the same
 lock file (GPU_LOCK; the README's run commands use it too). A run started without the lock is caught by the
@@ -100,7 +102,7 @@ VOICE_CONTEXT = 16384  # tokens: about 15 minutes of speech (13 audio tokens a s
 VOICE_HEADROOM_GIB = 4  # its context cache (about 1.8 GiB) and compute buffers, on top of its two files
 PRESET = os.path.join(BASE, "chat", "wisp-chat-models-20261212.ini")
 SETTINGS = os.path.join(BASE, "chat", "wisp-chat-settings-20261212.json")
-CACHE = os.path.join(BASE, "chat", "llama-cache-20261212")  # LLAMA_CACHE: kept empty
+CACHE = os.path.join(BASE, "chat", "llama-cache-20261212")  # LLAMA_CACHE: must be empty (cache_problem)
 NO_DOWNLOADS = "http://127.0.0.1:9/"  # MODEL_ENDPOINT: nothing listens on port 9, so every download fails at once
 PLAIN_PATH = re.compile(r"/[A-Za-z0-9._/+-]+")  # what a model's path may hold in the preset file
 LOADED = ("loaded", "sleeping")  # a router's states for a model that answers
@@ -477,6 +479,33 @@ def _ready(models, mmproj, no_pictures, voice, no_voice, web, no_web):
     return 0
 
 
+def cache_problem():
+    """What keeps the chat from starting because of its model folder (CACHE, the router's LLAMA_CACHE), or None when
+    that is an empty folder of its own (made if missing). The router offers every model it finds there next to the
+    preset's, and loads any of them on request (llama.cpp b12600, server-models.cpp load_models), so the chat starts
+    only while the folder holds nothing at all. Nothing fills it while the chat runs: downloads are closed
+    (NO_DOWNLOADS) and the Look page refuses them."""
+    if os.path.islink(CACHE):
+        return f"the chat's model folder {CACHE} is a link to another folder, so the chat isn't started"
+    try:
+        os.makedirs(CACHE, mode=0o700, exist_ok=True)
+        with os.scandir(CACHE) as entries:
+            count = sum(1 for _ in entries)
+    except OSError as error:
+        return f"the chat's model folder {CACHE} can't be read ({error.strerror or error}), so the chat isn't started"
+    if count:
+        return (f"the chat's model folder {CACHE} isn't empty ({count} item{'' if count == 1 else 's'}), so the chat "
+                "isn't started: it would offer every model in it. Move what is there somewhere else, then start")
+    return None
+
+
+def _not_ours(models, voice):
+    """The model names in a router's model list the preset didn't give it, shown safely ("" when there are none)."""
+    extra = sorted(set(models) - ({"wisp", VOICE_NAME} if voice else {"wisp"}))
+    shown = ", ".join(ascii(name)[:80] for name in extra[:3])
+    return shown + (f" and {len(extra) - 3} more" if len(extra) > 3 else "")
+
+
 def _look(proc):
     """The router's model list, read now, when the router proc started is running, alone holds the chat's port and
     is healthy, and still holds the port once the list is read; else None."""
@@ -520,6 +549,10 @@ def start(gguf, text_only=False):
     if listening_inodes():
         print(f"another program is listening on port {PORT}, so the chat isn't started")
         return 1
+    problem = cache_problem()
+    if problem:
+        print(problem)
+        return 1
     if text_only:
         mmproj_size, no_pictures = None, "--text-only"
     else:
@@ -550,7 +583,6 @@ def start(gguf, text_only=False):
         write_private(PRESET, preset_text(gguf, mmproj, voice))
         write_private(SETTINGS, json.dumps({"gguf": gguf, "text_only": mmproj is None, "voice": voice,
                                             "written": time.strftime("%Y-%m-%d %H:%M:%S")}) + "\n")
-        os.makedirs(CACHE, mode=0o700, exist_ok=True)
     except (OSError, ValueError) as error:
         print(f"can't write the chat's model list ({error}); not starting")
         return 1
@@ -577,6 +609,12 @@ def start(gguf, text_only=False):
             return 1
         models = _look(proc)  # every look is a fresh one: an earlier answer may be out of date
         if models is not None:
+            extra = _not_ours(models, voice)
+            if extra:
+                print(f"the chat offers models it wasn't given ({extra}), so it is stopped again. Move what is in "
+                      f"{CACHE} somewhere else, then start")
+                stop_chat()
+                return 1
             wisp = models.get("wisp", ("missing", []))[0]
             if wisp == "failed":
                 print(f"Wisp's model didn't load. The end of {LOG}:\n{log_tail()}")
@@ -676,6 +714,11 @@ def status():
         return 1
     if models is None or args is None:
         print(f"running (pid {shown}) but its model list can't be read at {URL}models")
+        return 1
+    extra = _not_ours(models, voice=True)
+    if extra:
+        print(f"running (pid {shown}), but it offers models the chat didn't give it ({extra}): stop it, move what is"
+              f" in {CACHE} somewhere else, then start")
         return 1
     wisp = models.get("wisp", ("missing", []))[0]
     if wisp == "loading":

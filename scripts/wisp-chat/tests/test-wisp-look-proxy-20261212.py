@@ -17,6 +17,7 @@ import re
 import socket
 import threading
 import time
+import types
 import unittest
 
 SCRIPT = pathlib.Path(__file__).resolve().parent.parent / "wisp-look-proxy-20261212.py"
@@ -476,6 +477,97 @@ class ProxyTests(unittest.TestCase):
                               capture_output=True, text=True, timeout=30)
         self.assertEqual(done.returncode, 2)
         self.assertIn("must be on this computer", done.stdout)
+
+
+class Counted:
+    """A socket that reports every byte it receives or sends, for the relay's own test."""
+
+    def __init__(self, sock, on_recv=None, on_send=None):
+        self.sock, self.on_recv, self.on_send = sock, on_recv, on_send
+
+    def fileno(self):
+        return self.sock.fileno()
+
+    def setblocking(self, flag):
+        self.sock.setblocking(flag)
+
+    def settimeout(self, value):
+        self.sock.settimeout(value)
+
+    def shutdown(self, how):
+        self.sock.shutdown(how)
+
+    def recv(self, size):
+        data = self.sock.recv(size)
+        if self.on_recv:
+            self.on_recv(len(data))
+        return data
+
+    def send(self, data):
+        sent = self.sock.send(data)
+        if self.on_send:
+            self.on_send(sent)
+        return sent
+
+
+class RelayQueueTests(unittest.TestCase):
+    """The voice relay itself, with sockets that count what passes."""
+
+    def test_no_more_than_voice_buffer_waits_for_a_side(self):
+        """Never more than VOICE_BUFFER bytes wait for the browser, not even by one read (Codex round 2), and every
+        byte still arrives."""
+        limit = 100_000
+        proxy_browser, browser = socket.socketpair()  # the browser's leg: the proxy's end, the browser's end
+        proxy_up, chat_server = socket.socketpair()  # the chat server's leg
+        for sock in (proxy_browser, browser, proxy_up, chat_server):
+            self.addCleanup(sock.close)
+            sock.settimeout(15)
+        count = {"from_up": 0, "to_browser": 0, "peak": 0, "flooded": 0}
+
+        def got(size):
+            count["from_up"] += size
+            count["peak"] = max(count["peak"], count["from_up"] - count["to_browser"])
+
+        def gave(size):
+            count["to_browser"] += size
+        saved = look.VOICE_BUFFER
+        look.VOICE_BUFFER = limit
+        self.addCleanup(setattr, look, "VOICE_BUFFER", saved)
+        handler = types.SimpleNamespace(connection=Counted(proxy_browser, on_send=gave), timeout=5)
+        relay = threading.Thread(target=look.Handler._both_ways, daemon=True,
+                                 args=(handler, Counted(proxy_up, on_recv=got), b""))
+        relay.start()
+        stop = threading.Event()
+
+        def flood():
+            piece = bytes(range(256)) * 256
+            try:
+                while not stop.is_set():
+                    chat_server.sendall(piece)
+                    count["flooded"] += len(piece)
+                chat_server.shutdown(socket.SHUT_WR)
+            except OSError:
+                pass
+        flooding = threading.Thread(target=flood, daemon=True)
+        flooding.start()
+        deadline = time.monotonic() + 10
+        while count["peak"] < limit * 0.9 and time.monotonic() < deadline:  # the browser reads nothing yet
+            time.sleep(0.01)
+        stop.set()
+        received = 0
+        while True:  # now the browser reads it all, to the chat server's end
+            data = browser.recv(65536)
+            if not data:
+                break
+            received += len(data)
+        browser.shutdown(socket.SHUT_WR)
+        self.assertEqual(chat_server.recv(10), b"")  # the browser's end reached the chat server
+        relay.join(10)
+        flooding.join(10)
+        self.assertFalse(relay.is_alive())
+        self.assertGreaterEqual(count["peak"], limit * 0.9, "the browser's queue never filled")
+        self.assertLessEqual(count["peak"], limit)
+        self.assertEqual(received, count["flooded"])
 
 
 if __name__ == "__main__":
