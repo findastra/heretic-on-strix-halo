@@ -21,7 +21,8 @@ stop    Stops this account's llama-server on port 9931, then the search service 
 status  Says whether the chat is ready and, once it is, whether pictures and the web tools are on, and
         how the search service and the Look page are doing.
 web-off Switches the web tools off at once: they refuse every call from then on, mid-chat included,
-        the search service stops, and the chat's next start leaves them out, until web-on.
+        the search service stops, and the chat's next start leaves them out, until web-on. Exit 1 when
+        the switch is on but the search service didn't stop (it says how to stop it).
 web-on  Switches them back on from the chat's next start (stop and start the chat to have them now).
 
 Exit codes: 0 ready (for stop: stopped or not running), 1 failed or not running, 2 wrong arguments,
@@ -246,7 +247,7 @@ def helper(script, action):
         return None, f"{name} is missing"
     try:
         done = subprocess.run([sys.executable, "-I", script, action], stdin=subprocess.DEVNULL,
-                              capture_output=True, text=True, timeout=120)
+                              capture_output=True, text=True, timeout=150)  # a stop may wait ~105 s for a start
     except (OSError, subprocess.TimeoutExpired) as error:
         return None, f"{name} {action} didn't finish ({type(error).__name__})"
     lines = (done.stdout + done.stderr).strip().splitlines()
@@ -474,7 +475,11 @@ def web_off():
         pass
     print("web tools switched off: they refuse every call from now on, mid-chat included, until web-on")
     if os.path.isfile(SEARCH):
-        print(helper(SEARCH, "stop")[1])
+        code, said = helper(SEARCH, "stop")
+        print(said)
+        if code != 0:
+            print(f"the search service may still be running; stop it with: python3 -I {SEARCH} stop")
+            return 1
     return 0
 
 

@@ -9,11 +9,14 @@ install  Fetches SearXNG at one pinned commit (COMMIT) from GitHub, and the Pyth
          reads, no debug mode, its own new secret key. Needs the internet; no sudo. Running it again keeps the
          settings and their key.
 start    Starts it and waits until it answers (seconds). The chat's start runs this, so it isn't needed by hand.
-stop     Stops this account's SearXNG, and nothing else. The chat's stop runs this.
+         While the web tools are switched off (the chat kit's web-off: OFF_SWITCH exists) it doesn't start, and
+         when they are switched off while it starts, it stops SearXNG again.
+stop     Stops this account's SearXNG, and nothing else. The chat's stop and web-off run this. A start or install
+         that is running is waited for first (up to STOP_WAIT_S), so a stop is never lost to one.
 status   Says whether it is running and answering.
 
 Exit codes: 0 done (for status: running and answering), 1 failed or not running, 2 wrong arguments,
-75 another install, start or stop is running.
+75 another install, start or stop is running (for stop: still, after STOP_WAIT_S).
 
 SearXNG sends the search words to public search engines (the ones SearXNG turns on by default: Google, Bing,
 DuckDuckGo, Wikipedia and others) from this computer's internet address, with no cookies and no account. It
@@ -43,6 +46,8 @@ PYTHON = os.path.join(VENV, "bin", "python")
 SETTINGS = os.path.join(BASE, "settings-20261212.yml")
 CACHE = os.path.join(BASE, "cache")
 CONTROL_LOCK = os.path.join(BASE, "wisp-search-control-20261212.lock")
+# The chat kit's web-off switch (wisp-chat-server-20261210.py WEB_OFF): while it exists, search doesn't start.
+OFF_SWITCH = os.path.join(HOME, "astra-wisp", "chat", "web-tools-off-20261212")
 LOG = os.path.join(HOME, "astra-wisp", "logs", "wisp-search-20261212.log")
 REPO = "https://github.com/searxng/searxng.git"
 COMMIT = "24d2ed53d4df3d2693700beae5c2db3a610e67e3"  # SearXNG's master on 2026-12-12 (12:28 UTC)
@@ -50,6 +55,7 @@ BUILD_TOOLS = ["setuptools==84.2.1", "wheel==0.48.0"]  # what SearXNG's own setu
 PORT = 8888
 URL = f"http://127.0.0.1:{PORT}/"
 START_TIMEOUT_S = 90
+STOP_WAIT_S = START_TIMEOUT_S + 15  # how long a stop waits for a start or install to finish
 LOCK_BUSY = 75
 COMMAND = [PYTHON, "-I", "-m", "searx.webapp"]
 TOOL_ENV = {"HOME": HOME, "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "GIT_TERMINAL_PROMPT": "0",
@@ -238,7 +244,24 @@ def install():
     return 0
 
 
+def switched_off():
+    return os.path.lexists(OFF_SWITCH)
+
+
+def _end(proc):
+    """Stops a SearXNG this start began (its own child, so the pid can't belong to another process yet)."""
+    proc.terminate()
+    try:
+        proc.wait(10)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait(5)
+
+
 def start():
+    if switched_off():
+        print("the web tools are switched off (web-off), so search isn't started")
+        return 1
     if not os.path.exists(PYTHON) or head() != COMMIT:
         print("SearXNG isn't installed at the pinned commit (run: install)")
         return 1
@@ -267,6 +290,10 @@ def start():
         code = proc.poll()
         if code is not None:
             print(f"SearXNG stopped while starting (exit {code}). The end of {LOG}:\n{log_tail()}")
+            return 1
+        if switched_off():  # web-off ran meanwhile; its stop waits for this start, but stop here at once
+            _end(proc)
+            print("the web tools were switched off while search started, so it stopped again")
             return 1
         # Only an answer from SearXNG's own listening socket counts: check before and after asking.
         if port_held_by([proc.pid]) and healthy() and port_held_by([proc.pid]) and proc.poll() is None:
@@ -347,11 +374,16 @@ def main():
         return status()
     os.makedirs(BASE, mode=0o700, exist_ok=True)
     control = os.open(CONTROL_LOCK, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
-    try:
-        fcntl.flock(control, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        print("another install, start or stop of the search service is running")
-        return LOCK_BUSY
+    give_up = time.monotonic() + (STOP_WAIT_S if args[0] == "stop" else 0)
+    while True:
+        try:
+            fcntl.flock(control, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except BlockingIOError:
+            if time.monotonic() >= give_up:
+                print("another install, start or stop of the search service is running")
+                return LOCK_BUSY
+            time.sleep(0.25)
     return {"install": install, "start": start, "stop": stop}[args[0]]()
 
 

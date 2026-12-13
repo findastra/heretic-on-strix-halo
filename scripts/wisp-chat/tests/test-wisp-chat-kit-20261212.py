@@ -13,6 +13,8 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import types
 import unittest
 
@@ -99,10 +101,16 @@ class OffSwitchTests(unittest.TestCase):
         self.assertFalse(os.path.exists(chat.WEB_OFF))
         self.assertEqual(chat.web_on(), 0)
 
+    def test_web_off_says_when_search_did_not_stop(self):
+        chat.helper = lambda script, action: (75, "another install, start or stop of the search service is running")
+        self.assertEqual(chat.web_off(), 1)
+        self.assertTrue(os.path.exists(chat.WEB_OFF))  # the tools refuse every call all the same
+
     def test_tools_obey_the_same_switch(self):
         tools = load("wisp_web_tools", "wisp-web-tools-mcp-20261212.py")
         home = os.path.expanduser("~")
         self.assertEqual(os.path.relpath(tools.OFF_SWITCH, home), os.path.relpath(self.saved[0], home))
+        self.assertEqual(os.path.relpath(search.OFF_SWITCH, home), os.path.relpath(self.saved[0], home))
         saved_switch, saved_log = tools.OFF_SWITCH, tools.LOG
         tools.OFF_SWITCH = chat.WEB_OFF
         tools.LOG = os.path.join(self.tmp.name, "logs", "web.log")
@@ -121,6 +129,73 @@ class OffSwitchTests(unittest.TestCase):
 
 
 class SearchScriptTests(unittest.TestCase):
+    def test_start_obeys_the_off_switch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            saved, search.OFF_SWITCH = search.OFF_SWITCH, os.path.join(tmp, "web-tools-off")
+            try:
+                pathlib.Path(search.OFF_SWITCH).touch()
+                self.assertEqual(search.start(), 1)
+            finally:
+                search.OFF_SWITCH = saved
+
+    def test_switched_off_while_starting_stops_it_again(self):
+        made = []
+
+        class FakeProc:
+            pid = 4242
+
+            def __init__(self, *args, **kwargs):
+                self.ended = False
+                made.append(self)
+
+            def poll(self):
+                return -15 if self.ended else None
+
+            def terminate(self):
+                self.ended = True
+
+            kill = terminate
+
+            def wait(self, timeout=None):
+                return -15
+        names = ("OFF_SWITCH", "PYTHON", "head", "settings_problem", "searx_pids", "listening_inodes",
+                 "port_held_by", "CACHE", "LOG", "BASE")
+        saved = {name: getattr(search, name) for name in names}
+        popen = search.subprocess.Popen
+        with tempfile.TemporaryDirectory() as tmp:
+            switch = os.path.join(tmp, "web-tools-off")
+            search.OFF_SWITCH, search.PYTHON = switch, sys.executable
+            search.head, search.settings_problem = (lambda: search.COMMIT), (lambda: None)
+            search.searx_pids = search.listening_inodes = lambda: []
+            search.port_held_by = lambda pids: pathlib.Path(switch).touch() or False  # web-off lands mid-start
+            search.CACHE, search.LOG, search.BASE = os.path.join(tmp, "cache"), os.path.join(tmp, "s.log"), tmp
+            search.subprocess.Popen = FakeProc
+            try:
+                self.assertEqual(search.start(), 1)
+            finally:
+                search.subprocess.Popen = popen
+                for name, value in saved.items():
+                    setattr(search, name, value)
+        self.assertTrue(made and made[0].ended)
+
+    @unittest.skipUnless(hasattr(sys.modules["fcntl"], "flock"), "needs Linux's flock")
+    def test_stop_waits_for_a_start_that_is_running(self):
+        import fcntl
+        with tempfile.TemporaryDirectory() as tmp:
+            saved = (search.BASE, search.CONTROL_LOCK, search.searx_pids, sys.argv)
+            search.BASE, search.CONTROL_LOCK = tmp, os.path.join(tmp, "control.lock")
+            search.searx_pids = lambda: []
+            holder = os.open(search.CONTROL_LOCK, os.O_RDWR | os.O_CREAT, 0o600)
+            fcntl.flock(holder, fcntl.LOCK_EX)  # a start holds the lock...
+            threading.Timer(1.0, os.close, [holder]).start()  # ...for one more second
+            sys.argv = ["wisp-search-20261212.py", "stop"]
+            try:
+                started = time.monotonic()
+                self.assertEqual(search.main(), 0)
+                self.assertGreaterEqual(time.monotonic() - started, 0.9)
+            finally:
+                search.BASE, search.CONTROL_LOCK, search.searx_pids, sys.argv = saved
+
     def test_settings_template_passes_its_own_guard_rails(self):
         text = search.SETTINGS_TEMPLATE.format(port=search.PORT, secret="ab" * 32)
         self.assertIn('  bind_address: "127.0.0.1"', text.splitlines())
