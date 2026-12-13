@@ -1,2 +1,9 @@
 # Shell scripts run on Linux: keep LF line endings even in a Windows checkout.
 *.sh text eol=lf
+# The same for the Python scripts, pages and Markdown: Git saves them with LF whatever editor wrote them.
+*.py text eol=lf
+*.md text eol=lf
+*.js text eol=lf
+*.css text eol=lf
+*.html text eol=lf
+*.json text eol=lf
