@@ -2,7 +2,8 @@
 """Tests for wisp-web-tools-mcp-20261212.py, with a fake search service and a fake web server on 127.0.0.1.
 
 Run:  python3 -I scripts/wisp-chat/tests/test-wisp-web-tools-20261212.py
-Needs only Python (Linux or Windows). With WISP_LIVE_WEB=1 it also reads one real public page (https://example.com/).
+Needs only Python (Linux or Windows; the real hop checks run on Linux only). With WISP_LIVE_WEB=1 it also reads one
+real public page (https://example.com/) and walks the path to a real site (1.1.1.1).
 """
 import errno
 import gzip
@@ -12,7 +13,9 @@ import ipaddress
 import json
 import os
 import pathlib
+import select
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -130,22 +133,54 @@ def strict_json(line):
 
 class AddressTests(unittest.TestCase):
     def setUp(self):
-        self.saved = (web.LOCAL_NETWORKS, web.PROC_ADDRESSES_V6, web.PROC_ROUTES_V6, web.PROC_ROUTES_V4,
-                      web.PROC_FIB_V4)
+        self.saved = (web.LOCAL_NETWORKS, web.HOME_NETWORKS, web.HOME_LIST, web.PROC_ADDRESSES_V6, web.PROC_ROUTES_V6,
+                      web.PROC_ROUTES_V4, web.PROC_FIB_V4)
         web.LOCAL_NETWORKS = lambda: []  # the computer running the tests has a network of its own
+        web.HOME_NETWORKS = lambda: []  # and maybe a list of its own
 
     def tearDown(self):
-        web.LOCAL_NETWORKS, web.PROC_ADDRESSES_V6, web.PROC_ROUTES_V6, web.PROC_ROUTES_V4, web.PROC_FIB_V4 = self.saved
+        (web.LOCAL_NETWORKS, web.HOME_NETWORKS, web.HOME_LIST, web.PROC_ADDRESSES_V6, web.PROC_ROUTES_V6,
+         web.PROC_ROUTES_V4, web.PROC_FIB_V4) = self.saved
 
     def test_home_network_addresses_are_not_public(self):
         """A public IPv6 prefix the internet provider gave the home network, a public IPv4 network on the link and
-        the gateway: on the mini PC's own network, so not public for these tools."""
+        the gateway: on the mini PC's own network, so not public for these tools. So are the networks in Astra's
+        list (Codex round 4)."""
         web.LOCAL_NETWORKS = lambda: [ipaddress.ip_network("2001:4860:1234:5678::/64"),
                                       ipaddress.ip_network("8.8.4.0/24"), ipaddress.ip_network("9.9.9.1/32")]
-        for a in ("2001:4860:1234:5678::abcd", "8.8.4.4", "::ffff:8.8.4.4", "9.9.9.1"):
+        web.HOME_NETWORKS = lambda: [ipaddress.ip_network("1.0.0.0/29"), ipaddress.ip_network("2606:4700:aaaa::/48")]
+        for a in ("2001:4860:1234:5678::abcd", "8.8.4.4", "::ffff:8.8.4.4", "9.9.9.1", "1.0.0.7", "2606:4700:aaaa::1"):
             self.assertFalse(web.address_is_public(a), a)
-        for a in ("2001:4860:1234:5679::1", "8.8.8.8", "9.9.9.9"):
+        for a in ("2001:4860:1234:5679::1", "8.8.8.8", "9.9.9.9", "1.0.0.8", "2606:4700:aaab::1"):
             self.assertTrue(web.address_is_public(a), a)
+
+    def test_the_home_networks_list(self):
+        """Astra's list: one network or address a line, comments, no file at all; a mistake refuses every page
+        (Codex round 4)."""
+        web.HOME_NETWORKS = web.home_networks
+        with tempfile.TemporaryDirectory() as tmp:
+            web.HOME_LIST = os.path.join(tmp, "home-networks-20261213.txt")
+            self.assertEqual(web.home_networks(), [])  # no file: none
+            pathlib.Path(web.HOME_LIST).write_text("# the block the provider routes here\n1.0.0.0/29  # static\n\n"
+                                                   "  2606:4700:aaaa::/48\n8.8.8.8\n", encoding="utf-8")
+            self.assertEqual(web.home_networks(), [ipaddress.ip_network(n) for n in
+                                                   ("1.0.0.0/29", "2606:4700:aaaa::/48", "8.8.8.8/32")])
+            self.assertFalse(web.address_is_public("8.8.8.8"))  # the real list, through address_is_public
+            self.assertTrue(web.address_is_public("8.8.4.4"))
+            for text, words in (("1.0.0.0/29\nnot a network\n", "line 2"), ("x" * (web.HOME_LIST_MAX_BYTES + 1),
+                                                                             "over")):
+                pathlib.Path(web.HOME_LIST).write_text(text, encoding="utf-8")
+                with self.assertRaises(ValueError) as caught:
+                    web.home_networks()
+                self.assertIn(words, str(caught.exception))
+                self.assertFalse(web.address_is_public("8.8.4.4"))  # nothing is public while the list is wrong
+                with self.assertRaises(web.Refused) as caught:
+                    web.check_target("https://example.com/")
+                self.assertIn("home networks list", str(caught.exception))
+            os.remove(web.HOME_LIST)
+            os.mkdir(web.HOME_LIST)  # there, but not readable as a file
+            with self.assertRaises(ValueError):
+                web.home_networks()
 
     def test_reads_the_home_network_from_proc(self):
         def v4(text):  # /proc/net/route writes IPv4 addresses as hex in the computer's own byte order
@@ -155,7 +190,8 @@ class AddressTests(unittest.TestCase):
             files = {name: os.path.join(tmp, name) for name in ("if_inet6", "ipv6_route", "route", "fib_trie")}
             pathlib.Path(files["if_inet6"]).write_text(
                 "fe800000000000000000000000000001 02 40 20 80 eth0\n"
-                "20014860123456780000000000000042 02 40 00 00 eth0\n")
+                "20014860123456780000000000000042 02 40 00 00 eth0\n"
+                "fd123456789a00010000000000000005 02 40 00 00 eth0\n")  # a unique local address: no /48 added
             pathlib.Path(files["ipv6_route"]).write_text(
                 f"20014860aaaabbbb0000000000000000 40 {zero} 00 {zero} 00000100 00000001 00000000 00000001 eth0\n"
                 f"{zero} 00 {zero} 00 fe800000000000000000000000000009 00000400 00000001 00000000 00000003 eth0\n"
@@ -175,11 +211,16 @@ class AddressTests(unittest.TestCase):
                 files["if_inet6"], files["ipv6_route"], files["route"], files["fib_trie"])
             found = set(web.local_networks())
         for net in ("2001:4860:1234:5678::/64", "2001:4860:aaaa:bbbb::/64", "fe80::9/128", "8.8.4.0/24",
-                    "8.8.4.1/32", "9.9.9.10/32", "9.9.9.0/24", "8.8.6.0/24"):
+                    "8.8.4.1/32", "9.9.9.10/32", "9.9.9.0/24", "8.8.6.0/24",
+                    "2001:4860:1234::/48"):  # the home's whole IPv6 prefix, from this computer's public address
             self.assertIn(ipaddress.ip_network(net), found, net)
         # Default routes never make every address local, and a broadcast address isn't this computer's.
-        for net in ("::/0", "0.0.0.0/0", "9.9.9.0/32", "9.9.9.255/32"):
+        for net in ("::/0", "0.0.0.0/0", "9.9.9.0/32", "9.9.9.255/32", "fe80::/48", "fd12:3456:789a::/48"):
             self.assertNotIn(ipaddress.ip_network(net), found, net)
+        # A device behind a second router at home, in another part of the home's prefix (Codex round 4).
+        web.LOCAL_NETWORKS = lambda: found
+        self.assertFalse(web.address_is_public("2001:4860:1234:9999::7"))
+        self.assertTrue(web.address_is_public("2001:4860:1235::7"))
 
     def test_public(self):
         for a in ("8.8.8.8", "1.1.1.1", "93.184.215.14", "2606:4700:4700::1111", "::ffff:8.8.8.8"):
@@ -196,13 +237,15 @@ class AddressTests(unittest.TestCase):
 
 
 class FakeProbe:
-    """A socket for how_near: records what it was asked; each connect answers with the next of answers (None:
-    accepted; a function is called first, and what it returns is raised)."""
+    """A socket for _probe: records what it was asked. Each connect answers with the next of answers, a pair: what
+    connect does (None: it accepts; an exception, or a function returning one, is raised) and what the kernel queued
+    on the socket (recvmsg's ancillary data, or None: nothing)."""
     made = []
     answers = []
 
     def __init__(self, family, kind):
         self.family, self.options, self.timeout, self.address, self.closed = family, [], None, None, False
+        self.blocking, self.queued = True, None
         FakeProbe.made.append(self)
 
     def setsockopt(self, level, option, value):
@@ -211,23 +254,44 @@ class FakeProbe:
     def settimeout(self, value):
         self.timeout = value
 
+    def setblocking(self, flag):
+        self.blocking = flag
+
     def connect(self, address):
         self.address = address
-        answer = FakeProbe.answers.pop(0)
-        if callable(answer):
-            answer = answer()
-        if answer is not None:
-            raise answer
+        outcome, self.queued = FakeProbe.answers.pop(0)
+        if callable(outcome):
+            outcome = outcome()
+        if outcome is not None:
+            raise outcome
+
+    def recvmsg(self, size, ancillary_size, flags):
+        assert flags == web.MSG_ERRQUEUE and not self.blocking, (flags, self.blocking)
+        if self.queued is None:
+            raise BlockingIOError(errno.EAGAIN, "nothing queued")
+        return b"", self.queued, 0, None
 
     def close(self):
         self.closed = True
 
 
-class NearTests(unittest.TestCase):
-    """The two-hop check (Codex round 3)."""
+def queued(origin, icmp_type, code, router):
+    """What Linux queues for an ICMP message: struct sock_extended_err, then the address of the router that sent it."""
+    ip = ipaddress.ip_address(router)
+    head = struct.pack("=IBBBBII", errno.EHOSTUNREACH, origin, icmp_type, code, 0, 0, 0)
+    if ip.version == 4:  # struct sockaddr_in
+        return [(socket.IPPROTO_IP, web.IP_RECVERR,
+                 head + struct.pack("=H", socket.AF_INET) + b"\0\0" + ip.packed + b"\0" * 8)]
+    return [(socket.IPPROTO_IPV6, web.IPV6_RECVERR,  # struct sockaddr_in6
+             head + struct.pack("=H", socket.AF_INET6) + b"\0" * 6 + ip.packed + b"\0" * 4)]
+
+
+class ProbeTests(unittest.TestCase):
+    """One hop check, and how what came back is read (Codex round 4)."""
 
     def setUp(self):
         self.saved = web.PROBE_SOCKET
+        web.PROBE_SOCKET = FakeProbe
         self.clock = web._Clock(10)
         self.addCleanup(self.clock.stop)
 
@@ -235,51 +299,198 @@ class NearTests(unittest.TestCase):
         web.PROBE_SOCKET = self.saved
         FakeProbe.made, FakeProbe.answers = [], []
 
-    def test_how_the_answer_is_read(self):
-        web.PROBE_SOCKET = FakeProbe
-        no_route = OSError(errno.EHOSTUNREACH, "No route to host")
-        for answers, distance in (([None], "near"), ([ConnectionRefusedError()], "near"), ([no_route], "far"),
-                                  ([TimeoutError(), None], "near"), ([TimeoutError(), no_route], "far"),
-                                  ([TimeoutError(), TimeoutError()], "unsure")):
-            FakeProbe.made, FakeProbe.answers = [], list(answers)
-            self.assertEqual(web.how_near("8.8.8.8", 443, self.clock), distance, answers)
-            self.assertEqual((len(FakeProbe.made), FakeProbe.answers), (len(answers), []), answers)
-            for probe in FakeProbe.made:
-                self.assertEqual((probe.family, probe.address), (socket.AF_INET, ("8.8.8.8", 443)))
-                self.assertEqual(probe.options, [(socket.IPPROTO_IP, socket.IP_TTL, 2)])
-                self.assertLessEqual(probe.timeout, web.PROBE_S)
-                self.assertTrue(probe.closed)
-        FakeProbe.answers = [None]
-        web.how_near("2606:4700:4700::1111", 80, self.clock)
-        probe = FakeProbe.made[-1]
-        self.assertEqual((probe.family, probe.options), (socket.AF_INET6,
-                                                         [(socket.IPPROTO_IPV6, socket.IPV6_UNICAST_HOPS, 2)]))
-        FakeProbe.answers = [None]
-        web.how_near("::ffff:8.8.4.4", 80, self.clock)  # an IPv4 address written as IPv6 is tried as IPv4
-        self.assertEqual((FakeProbe.made[-1].family, FakeProbe.made[-1].address), (socket.AF_INET, ("8.8.4.4", 80)))
+    def probe(self, address, outcome, report, hops=3, port=443):
+        FakeProbe.made, FakeProbe.answers = [], [(outcome, report)]
+        what = web._probe(ipaddress.ip_address(address), port, hops, self.clock)
+        self.assertEqual((len(FakeProbe.made), FakeProbe.answers), (1, []))
+        self.assertTrue(FakeProbe.made[0].closed)
+        self.assertLessEqual(FakeProbe.made[0].timeout, web.PROBE_S)
+        return what
+
+    def test_what_came_back(self):
+        unreachable = OSError(errno.EHOSTUNREACH, "No route to host")
+        for outcome, report, expected in (
+                (None, None, ("answered", None)),  # the host accepted
+                (ConnectionRefusedError(), None, ("answered", None)),  # the host's own reset
+                (TimeoutError(), None, ("silent", None)),
+                (unreachable, queued(2, 11, 0, "1.1.1.1"), ("expired", ipaddress.ip_address("1.1.1.1"))),
+                # Codex round 4: "host unreachable" or "prohibited" from a firewall is not "time exceeded".
+                (unreachable, queued(2, 3, 1, "1.1.1.1"), ("other", "ICMP origin 2 type 3 code 1")),
+                (unreachable, queued(2, 3, 13, "1.1.1.1"), ("other", "ICMP origin 2 type 3 code 13")),
+                (ConnectionRefusedError(), queued(2, 3, 3, "1.1.1.1"), ("other", "ICMP origin 2 type 3 code 3")),
+                (unreachable, queued(2, 11, 1, "1.1.1.1"), ("other", "ICMP origin 2 type 11 code 1")),
+                (unreachable, queued(1, 0, 0, "1.1.1.1"), ("other", "ICMP origin 1 type 0 code 0")),
+                (unreachable, [(socket.IPPROTO_IP, web.IP_RECVERR, b"short")],
+                 ("other", "ICMP origin None type None code None")),
+                (unreachable, [(socket.SOL_SOCKET, 99, b"\0" * 40)], ("other", "ICMP origin None type None code None")),
+                (unreachable, None, ("no route", None)),  # nothing left this computer
+                (OSError(errno.ENETUNREACH, "Network is unreachable"), None, ("no route", None)),
+                (OSError(errno.EPERM, "Operation not permitted"), None, ("other", "EPERM")),  # a firewall here
+        ):
+            self.assertEqual(self.probe("8.8.8.8", outcome, report), expected, (outcome, report))
+            probe = FakeProbe.made[0]
+            self.assertEqual((probe.family, probe.address), (socket.AF_INET, ("8.8.8.8", 443)))
+            self.assertEqual(probe.options, [(socket.IPPROTO_IP, web.IP_RECVERR, 1),
+                                             (socket.IPPROTO_IP, socket.IP_TTL, 3)])
+
+    def test_ipv6(self):
+        unreachable = OSError(errno.EHOSTUNREACH, "No route to host")
+        self.assertEqual(self.probe("2606:4700:4700::1111", unreachable, queued(3, 3, 0, "2001:4860::1"), 2, 80),
+                         ("expired", ipaddress.ip_address("2001:4860::1")))
+        probe = FakeProbe.made[0]
+        self.assertEqual((probe.family, probe.address, probe.options), (
+            socket.AF_INET6, ("2606:4700:4700::1111", 80),
+            [(socket.IPPROTO_IPV6, web.IPV6_RECVERR, 1), (socket.IPPROTO_IPV6, socket.IPV6_UNICAST_HOPS, 2)]))
+        # ICMPv6 "unreachable" (type 1), and the IPv4 and IPv6 type numbers swapped, aren't "time exceeded".
+        for report in (queued(3, 1, 0, "2001:4860::1"), queued(3, 11, 0, "2001:4860::1"), queued(2, 3, 0, "1.1.1.1")):
+            self.assertEqual(self.probe("2606:4700:4700::1111", unreachable, report)[0], "other", report)
 
     def test_no_answer_by_the_deadline_is_too_slow(self):
-        web.PROBE_SOCKET = FakeProbe
-
         def time_runs_out():
             self.clock.deadline = time.monotonic() - 1
             return TimeoutError()
 
-        FakeProbe.answers = [time_runs_out, None]
         with self.assertRaises(web.TooSlow):
-            web.how_near("8.8.8.8", 443, self.clock)
-        self.assertEqual(len(FakeProbe.made), 1)  # no second try once the time is up
+            self.probe("8.8.8.8", time_runs_out, None)
+
+
+def expired(router):
+    return "expired", ipaddress.ip_address(router)
+
+
+class WalkTests(unittest.TestCase):
+    """The walk to the host a hop at a time (Codex rounds 3 and 4), with each hop check scripted."""
+
+    def setUp(self):
+        self.saved = (web.PROBE, web.ERROR_QUEUE, web.LOCAL_NETWORKS, web.HOME_NETWORKS)
+        web.ERROR_QUEUE = True
+        web.LOCAL_NETWORKS = lambda: [ipaddress.ip_network("2001:4860:1234::/48")]  # the home's IPv6 prefix
+        web.HOME_NETWORKS = lambda: []
+        self.clock = web._Clock(10)
+        self.addCleanup(self.clock.stop)
+
+    def tearDown(self):
+        web.PROBE, web.ERROR_QUEUE, web.LOCAL_NETWORKS, web.HOME_NETWORKS = self.saved
+
+    def walk(self, address, *script):
+        """how_near(address, 443), each hop check answering the next of script; and the hop limits asked for."""
+        asked, answers = [], list(script)
+
+        def probe(ip, port, hops, clock):
+            self.assertIs(clock, self.clock)
+            asked.append((str(ip), port, hops))
+            what = answers.pop(0)
+            return (what, None) if isinstance(what, str) else what
+        web.PROBE = probe
+        distance = web.how_near(address, 443, self.clock)
+        self.assertEqual(answers, [], "every scripted answer is used")
+        self.assertEqual([a[2] for a in asked], list(range(1, len(asked) + 1)), "hop limits 1, 2, 3 and on")
+        if asked:
+            self.assertEqual({a[:2] for a in asked}, {(str(ipaddress.ip_address(address.replace("::ffff:", ""))), 443)})
+        return distance, len(asked)
+
+    def test_a_site_on_the_internet_is_far(self):
+        """The shape of the mini PC's own network: two routers at home with private addresses, then the internet
+        provider's routers with public ones."""
+        self.assertEqual(self.walk("93.184.215.14", expired("10.0.0.1"), expired("172.16.0.1"), expired("1.1.1.1"),
+                                   expired("8.8.8.8")), ("far", 4))
+        self.assertEqual(self.walk("2606:4700:4700::1111", expired("fe80::1"), expired("2001:4860:1234:1::1"),
+                                   expired("2001:4860:9999::1"), expired("2606:4700::1")), ("far", 4))
+
+    def test_a_device_behind_the_routers_is_near(self):
+        """Codex round 4: a device the router forwards its public address to, or a device behind two routers, is
+        reached before the path leaves the home, at any depth."""
+        self.assertEqual(self.walk("9.9.9.9", expired("10.0.0.1"), expired("172.16.0.1"), "answered"), ("near", 3))
+        self.assertEqual(self.walk("9.9.9.9", expired("10.0.0.1"), expired("172.16.0.1"), expired("10.1.0.1"),
+                                   "answered"), ("near", 4))
+        self.assertEqual(self.walk("2606:4700:aaaa::7", expired("2001:4860:1234:1::1"),
+                                   expired("2001:4860:1234:2::1"), "answered"), ("near", 3))
+        # The router forwarding what reaches its public address reports from that address.
+        self.assertEqual(self.walk("9.9.9.9", expired("10.0.0.1"), expired("9.9.9.9")), ("near", 2))
+
+    def test_a_firewall_saying_unreachable_is_refused(self):
+        """Codex round 4: a router that turns away packets whose hop limit is low says nothing about distance."""
+        self.assertEqual(self.walk("9.9.9.9", expired("10.0.0.1"), ("other", "ICMP origin 2 type 3 code 1")),
+                         ("unsure", 2))
+        self.assertEqual(self.walk("9.9.9.9", expired("10.0.0.1"), expired("1.1.1.1"), ("other", "EPERM")),
+                         ("unsure", 3))
+
+    def test_one_public_router_is_not_enough(self):
+        """A router at home answering from a public address of its own: one outside router doesn't make the host
+        far; two different ones in a row do."""
+        self.assertEqual(self.walk("9.9.9.9", expired("10.0.0.1"), expired("8.8.8.8"), "answered"), ("near", 3))
+        self.assertEqual(self.walk("9.9.9.9", expired("1.1.1.1"), expired("1.1.1.1"), expired("8.8.8.8")), ("far", 3))
+        # A private hop (carrier-grade NAT) starts the count again.
+        self.assertEqual(self.walk("9.9.9.9", expired("10.0.0.1"), expired("1.1.1.1"), expired("100.64.0.1"),
+                                   expired("8.8.8.8"), expired("8.8.4.4")), ("far", 5))
+
+    def test_routers_in_astras_list_are_at_home(self):
+        web.HOME_NETWORKS = lambda: [ipaddress.ip_network("1.1.1.0/24")]
+        self.assertEqual(self.walk("9.9.9.9", expired("1.1.1.1"), expired("8.8.8.8"), "answered"), ("near", 3))
+        web.HOME_NETWORKS = lambda: []
+        self.assertEqual(self.walk("9.9.9.9", expired("1.1.1.1"), expired("8.8.8.8")), ("far", 2))
+
+    def test_silence(self):
+        self.assertEqual(self.walk("9.9.9.9", expired("10.0.0.1"), "silent", expired("1.1.1.1"), expired("8.8.8.8")),
+                         ("far", 4))
+        self.assertEqual(self.walk("9.9.9.9", "silent", "silent"), ("unsure", 2))
+        self.assertEqual(self.walk("9.9.9.9", expired("10.0.0.1"), "silent", expired("1.1.1.1"), "silent"),
+                         ("unsure", 4))
+
+    def test_no_route_and_the_ends(self):
+        self.assertEqual(self.walk("2606:4700:4700::1111", "no route"), ("unreachable", 1))
+        self.assertEqual(self.walk("9.9.9.9", *[expired("10.0.0.1")] * web.MAX_HOPS), ("unsure", web.MAX_HOPS))
+        self.assertEqual(self.walk("9.9.9.9", ("expired", None)), ("unsure", 1))
+        self.assertEqual(self.walk("9.9.9.9", ("whatever", None)), ("unsure", 1))
+        self.assertEqual(self.walk("::ffff:8.8.4.4", "answered"), ("near", 1))  # tried as the IPv4 address it is
+        web.ERROR_QUEUE = False  # a system that doesn't queue ICMP messages: refused without a try
+        self.assertEqual(self.walk("9.9.9.9"), ("unsure", 0))
+
+
+@unittest.skipUnless(web.ERROR_QUEUE, "only Linux queues ICMP messages on a socket")
+class RealProbeTests(unittest.TestCase):
+    """The real hop check against this computer itself, and the kernel's own layout of an ICMP report."""
+
+    def setUp(self):
+        self.clock = web._Clock(10)
+        self.addCleanup(self.clock.stop)
 
     def test_a_host_this_close_is_near(self):
         with socket.create_server(("127.0.0.1", 0)) as server:
             self.assertEqual(web.how_near("127.0.0.1", server.getsockname()[1], self.clock), "near")
-
-    @unittest.skipIf(os.name == "nt", "Windows tries a refused connection to itself again for about 2 s")
-    def test_a_closed_port_this_close_is_near(self):
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             closed = s.getsockname()[1]
-        self.assertEqual(web.how_near("127.0.0.1", closed, self.clock), "near")
+        self.assertEqual(web.how_near("127.0.0.1", closed, self.clock), "near")  # a reset from this computer
+
+    def report_for_a_closed_udp_port(self, family, host, level, option):
+        """A datagram to a closed port on this computer comes back as an ICMP "port unreachable" from it, queued."""
+        with socket.socket(family, socket.SOCK_DGRAM) as s:
+            s.bind((host, 0))
+            closed = s.getsockname()[1]
+        with socket.socket(family, socket.SOCK_DGRAM) as u:
+            u.setsockopt(level, option, 1)
+            u.connect((host, closed))
+            u.send(b"x")
+            poll = select.poll()
+            poll.register(u, select.POLLERR)
+            self.assertTrue(poll.poll(2000), "the ICMP message came back")
+            return web._icmp_report(u)
+
+    def test_the_kernels_report_is_read(self):
+        self.assertEqual(self.report_for_a_closed_udp_port(socket.AF_INET, "127.0.0.1", socket.IPPROTO_IP,
+                                                           web.IP_RECVERR),
+                         (web.SO_EE_ORIGIN_ICMP, 3, 3, ipaddress.ip_address("127.0.0.1")))
+
+    def test_the_kernels_ipv6_report_is_read(self):
+        try:
+            with socket.socket(socket.AF_INET6, socket.SOCK_DGRAM) as s:
+                s.bind(("::1", 0))
+        except OSError:
+            self.skipTest("no IPv6 here")
+        self.assertEqual(self.report_for_a_closed_udp_port(socket.AF_INET6, "::1", socket.IPPROTO_IPV6,
+                                                           web.IPV6_RECVERR),
+                         (web.SO_EE_ORIGIN_ICMP6, 1, 4, ipaddress.ip_address("::1")))
 
 
 class TargetTests(unittest.TestCase):
@@ -338,11 +549,12 @@ class FetchTests(unittest.TestCase):
 
     def setUp(self):
         self._saved = (web.RESOLVE, web.PORTS, web.address_is_public, web.NEAR)
-        table = {"public.test": "127.0.0.1", "private.test": "10.0.0.1"}
+        table = {"public.test": ["127.0.0.1"], "private.test": ["10.0.0.1"], "dual.test": ["8.8.8.8", "127.0.0.1"],
+                 "noroute.test": ["8.8.8.8", "8.8.4.4"]}
 
         def fake(host, port, type=0):
             if host in table:
-                return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (table[host], port))]
+                return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (a, port)) for a in table[host]]
             raise socket.gaierror("unknown")
         real = web.address_is_public
         web.RESOLVE = fake
@@ -380,8 +592,28 @@ class FetchTests(unittest.TestCase):
         self.assertIn(f"Host=public.test:{self.port}", text)  # connected to the checked address, under the name
         self.assertIn("Cookie=None", text)
 
+    def test_addresses_without_a_route_are_skipped(self):
+        """An address this computer has no route to (IPv6 on a network without it) is skipped and never connected
+        to; the next one is tried, and with none left the read fails (Codex round 4)."""
+        tried = []
+
+        def near(address, port, clock):
+            tried.append(address)
+            return "unreachable" if address.startswith("8.8.") else "far"
+        web.NEAR = near
+        text = web.read_page(f"http://dual.test:{self.port}/page", {})
+        self.assertIn("Big heading", text)
+        self.assertEqual(tried, ["8.8.8.8", "127.0.0.1"])
+        with self.assertRaises(web.Failed) as caught:
+            web.read_page(f"http://noroute.test:{self.port}/page", {})
+        self.assertIn("no route", str(caught.exception))
+        self.assertEqual(tried[2:], ["8.8.8.8", "8.8.4.4"])
+        web.NEAR = lambda address, port, clock: "near" if address == "127.0.0.1" else "unreachable"
+        with self.assertRaises(web.Refused):  # a skipped address never lets a later one at home through
+            web.read_page(f"http://dual.test:{self.port}/page", {})
+
     def test_hosts_at_home_are_refused(self):
-        """A host that answers within two hops is the router or a device behind it (Codex round 3)."""
+        """A host reached before the path leaves the home is the router or a device behind it (Codex rounds 3, 4)."""
         for distance, words in (("near", "answers from"), ("unsure", "couldn't be told apart from"), (None, "apart")):
             web.NEAR = lambda address, port, clock: distance
             with self.assertRaises(web.Refused, msg=distance) as caught:
@@ -648,6 +880,13 @@ class LiveTests(unittest.TestCase):
         text = web.read_page("https://example.com/", entry)
         self.assertIn("Example Domain", text)
         self.assertEqual(entry["status"], 200)
+
+    @unittest.skipUnless(web.ERROR_QUEUE, "only Linux queues ICMP messages on a socket")
+    def test_a_real_site_is_far(self):
+        clock = web._Clock(10)
+        self.addCleanup(clock.stop)
+        for port in (80, 443):
+            self.assertEqual(web.how_near("1.1.1.1", port, clock), "far", port)
 
     def test_names_that_point_home_are_refused(self):
         for url in ("http://localhost/", "http://127.0.0.1.nip.io/", "http://2130706433/", "http://0x7f.1/"):
