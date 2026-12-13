@@ -321,6 +321,7 @@ class StartStopTests(unittest.TestCase):
         self.gguf = os.path.join(self.tmp.name, "wisp.gguf")
         for path in (server, self.gguf):
             pathlib.Path(path).write_bytes(b"GGUF" * 256)
+        os.chmod(server, 0o755)  # start() looks for an executable llama-server (on Windows any file passes)
         self.launched = []
         chat_dir = os.path.join(self.tmp.name, "chat")
         patches = {"SERVER": server, "PRESET": os.path.join(chat_dir, "models.ini"),
@@ -402,6 +403,24 @@ class StartStopTests(unittest.TestCase):
         self.assertEqual(code, 0, said)
         self.assertIn("pictures on, speech to text on, web tools off: switched off", said)
         self.assertIn("wisp-look-proxy-20261212.py start ok", said)
+
+    def test_at_the_deadline_an_old_answer_does_not_count(self):
+        """Wisp loaded and speech loading once, then the model list stops answering: at the deadline that old answer
+        must not make the chat ready (Codex round 1)."""
+        answers = iter([{"wisp": ("loaded", []), chat.VOICE_NAME: ("loading", [])}])
+        code, said = self.start(None, server_pids=self.router_after_launch, _parent_pid=lambda pid: FakeProc.pid,
+                                port_held_by=lambda pids: True, health=lambda: "ready",
+                                models_state=lambda: next(answers, None), LOAD_TIMEOUT_S=0.05)
+        self.assertEqual(code, 3, said)
+        self.assertIn("still loading", said)
+
+    def test_speech_still_loading_at_the_deadline(self):
+        models = {"wisp": ("loaded", ["--model", self.gguf]), chat.VOICE_NAME: ("loading", [])}
+        code, said = self.start(None, server_pids=self.router_after_launch, _parent_pid=lambda pid: FakeProc.pid,
+                                port_held_by=lambda pids: True, health=lambda: "ready",
+                                models_state=lambda: models, LOAD_TIMEOUT_S=0.05)
+        self.assertEqual(code, 0, said)
+        self.assertIn("speech to text still loading", said)
 
     def test_wisp_failing_to_load_stops_the_router(self):
         stopped = []

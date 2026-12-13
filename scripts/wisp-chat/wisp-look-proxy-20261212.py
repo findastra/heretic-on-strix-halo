@@ -10,7 +10,10 @@ A small proxy in front of Wisp's chat server (127.0.0.1:9931). It passes every r
 - requests to download or delete a model (POST or DELETE /models), which it refuses: the chat has only its own
   models (the chat kit closes downloads in the server too).
 Live voice (Llama Chat's microphone, a WebSocket at /v1/realtime) is passed through as it is, both ways, after the
-same checks as every other request. Other WebSocket addresses aren't passed through.
+same checks as every other request. Neither way waits on the other: bytes one side can't take yet wait in the proxy
+(at most 1 MB a side, and meanwhile it reads no more from the sender), and a side that ends its sending (a half-close)
+still gets the other side's last replies. The chat server's answer to the voice connection must come within 30
+seconds, with headers of at most 64 KiB. Other WebSocket addresses aren't passed through.
 The chat on port 9931 keeps working without it. The add-on keeps its settings and the picture in Astra's browser
 (localStorage and IndexedDB): nothing is uploaded, to the mini PC or anywhere else.
 
@@ -62,6 +65,37 @@ VOICE_PATH = "/v1/realtime"  # Llama Chat's live voice: a WebSocket
 WS_HEADERS = ("Sec-WebSocket-Key", "Sec-WebSocket-Version", "Sec-WebSocket-Protocol", "Sec-WebSocket-Extensions",
               "User-Agent")  # what the voice WebSocket's request passes on, besides Host and Origin
 HEAD_MAX = 65536  # the chat server's reply to it starts with a few hundred bytes of headers
+HANDSHAKE_S = 30  # the chat server's whole answer to a voice connection: its headers and a refusal's text
+VOICE_BUFFER = 1 << 20  # bytes waiting in the proxy for one side; at this, it stops reading from the other
+
+
+def _left(deadline):
+    """Seconds until deadline; TimeoutError once it has passed."""
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise TimeoutError("the voice connection's answer took too long")
+    return left
+
+
+def _reply_head(up, deadline):
+    """The chat server's answer to the voice connection: its headers and whatever came in the same reads. Refuses
+    headers over HEAD_MAX, counted to the end of the blank line that ends them, and an answer slower than deadline,
+    however slowly it trickles in (each read waits only for what is left)."""
+    head = b""
+    while True:
+        up.settimeout(_left(deadline))
+        chunk = up.recv(65536)
+        if not chunk:
+            raise ConnectionError("it closed the connection")
+        searched = max(0, len(head) - 3)
+        head += chunk
+        end = head.find(b"\r\n\r\n", searched)
+        if end >= 0:
+            if end + 4 > HEAD_MAX:
+                raise ConnectionError("its reply's headers are too long")
+            return head
+        if len(head) >= HEAD_MAX:  # the blank line can't end within HEAD_MAX any more
+            raise ConnectionError("its reply's headers are too long")
 
 
 def listener_uid(port):
@@ -254,8 +288,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def relay(self):
         """Live voice: the WebSocket goes to the chat server with this page's Host and Origin swapped for the chat
         server's (as forward() does). Its reply and every byte after it come back unchanged, and the browser's bytes go
-        on unchanged, until either side closes or nothing passes for READ_TIMEOUT_S. A reply other than 101 (a refusal)
-        comes back as it is, and the connection closes."""
+        on unchanged (_both_ways). A reply other than 101 (a refusal) comes back as it is, and the connection closes.
+        The answer, a refusal's text included, must come within HANDSHAKE_S."""
         upstream_host = f"{UPSTREAM[0]}:{UPSTREAM[1]}"
         lines = [f"GET {self.path} HTTP/1.1", f"Host: {upstream_host}", "Upgrade: websocket", "Connection: Upgrade"]
         if self.headers.get("Origin") is not None:
@@ -267,21 +301,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if any(ch in line for line in lines for ch in "\r\n\0") or not request.isascii():
             return self._plain(400, "Bad request: a header the voice connection can't pass on.")
         early = self._early_bytes()
+        deadline = time.monotonic() + HANDSHAKE_S
         try:
-            up = socket.create_connection(UPSTREAM, timeout=30)
+            up = socket.create_connection(UPSTREAM, timeout=HANDSHAKE_S)
         except OSError as error:
             return self._plain(502, f"Wisp's chat didn't answer ({type(error).__name__}).")
         try:
             try:
+                up.settimeout(_left(deadline))
                 up.sendall(request.encode("ascii"))
-                head = b""
-                while b"\r\n\r\n" not in head:
-                    if len(head) > HEAD_MAX:
-                        raise ConnectionError("its reply's headers are too long")
-                    chunk = up.recv(65536)
-                    if not chunk:
-                        raise ConnectionError("it closed the connection")
-                    head += chunk
+                head = _reply_head(up, deadline)
                 status = head.split(b"\r\n", 1)[0].split(b" ", 2)
                 if len(status) < 2 or not status[0].startswith(b"HTTP/1.") or not status[1].isdigit():
                     raise ConnectionError("its reply isn't HTTP")
@@ -293,30 +322,65 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 end = head.index(b"\r\n\r\n") + 4
                 length = re.search(rb"\r\ncontent-length: *(\d+)\r\n", head[:end].lower())
                 left = min(int(length.group(1)), 1 << 20) - (len(head) - end) if length else 0
-                up.settimeout(5)
                 while left > 0:
+                    up.settimeout(min(5, _left(deadline)))
                     chunk = up.recv(min(left, 65536))
                     if not chunk:
                         break
                     self.wfile.write(chunk)
                     left -= len(chunk)
                 return
-            if early:
-                up.sendall(early)
-            browser = self.connection
-            while True:
-                ready, _, _ = select.select([browser, up], [], [], READ_TIMEOUT_S)
-                if not ready:
-                    return  # quiet too long
-                for side in ready:
-                    data = side.recv(65536)
-                    if not data:
-                        return
-                    (up if side is browser else browser).sendall(data)
+            self._both_ways(up, early)
         except OSError:
             pass  # either side went away: closing both ends the voice connection
         finally:
             up.close()
+
+    def _both_ways(self, up, early):
+        """The voice connection after its 101: bytes each way as they come, and one way never waits on the other.
+        Bytes a side can't take yet wait here (at most VOICE_BUFFER), and meanwhile no more is read from their sender.
+        When a side ends its sending (a half-close), its last bytes go on, then its end does, and the other way keeps
+        going. Over when both ways have ended, when either side breaks off (an OSError), or when nothing passes for
+        READ_TIMEOUT_S."""
+        browser = self.connection
+        other = {browser: up, up: browser}
+        waiting = {browser: bytearray(), up: bytearray(early)}  # bytes for that side
+        ended = {browser: False, up: False}  # that side has sent its last byte
+        passed_on = {browser: False, up: False}  # the other side's end was passed on to it
+        browser.setblocking(False)
+        up.setblocking(False)
+        try:
+            quiet_since = time.monotonic()
+            while not all(passed_on.values()):
+                readers = [s for s in (browser, up) if not ended[s] and len(waiting[other[s]]) < VOICE_BUFFER]
+                writers = [s for s in (browser, up) if waiting[s]]
+                left = READ_TIMEOUT_S - (time.monotonic() - quiet_since)
+                if left <= 0 or not (readers or writers):
+                    return  # quiet too long
+                readable, writable, _ = select.select(readers, writers, [], left)
+                for side in writable:
+                    try:
+                        sent = side.send(waiting[side])
+                    except (BlockingIOError, InterruptedError):
+                        continue
+                    del waiting[side][:sent]
+                    quiet_since = time.monotonic()
+                for side in readable:
+                    try:
+                        data = side.recv(65536)
+                    except (BlockingIOError, InterruptedError):
+                        continue
+                    quiet_since = time.monotonic()
+                    if data:
+                        waiting[other[side]] += data
+                    else:
+                        ended[side] = True
+                for side in (browser, up):
+                    if ended[other[side]] and not waiting[side] and not passed_on[side]:
+                        side.shutdown(socket.SHUT_WR)
+                        passed_on[side] = True
+        finally:
+            browser.settimeout(self.timeout)
 
     def page(self, reply):
         """The chat page with the Look add-on's two lines added before </head>."""

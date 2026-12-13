@@ -477,6 +477,26 @@ def _ready(models, mmproj, no_pictures, voice, no_voice, web, no_web):
     return 0
 
 
+def _look(proc):
+    """The router's model list, read now, when the router proc started is running, alone holds the chat's port and
+    is healthy, and still holds the port once the list is read; else None."""
+    if proc.poll() is not None:
+        return None
+    mine = []  # flock runs the router as its child; only that router's own listening socket may answer
+    for pid in server_pids():
+        try:
+            if _parent_pid(pid) == proc.pid:
+                mine.append(pid)
+        except (OSError, ValueError, IndexError):
+            pass
+    if not (mine and port_held_by(mine) and health() == "ready"):
+        return None
+    found = models_state()
+    if found is None or proc.poll() is not None or not port_held_by(mine):
+        return None
+    return found
+
+
 def start(gguf, text_only=False):
     if not os.access(SERVER, os.X_OK):
         print(f"llama-server is missing: {SERVER}")
@@ -544,9 +564,10 @@ def start(gguf, text_only=False):
         log.flush()
         proc = subprocess.Popen(server_command(web, voice), stdin=subprocess.DEVNULL, stdout=log,
                                 stderr=subprocess.STDOUT, start_new_session=True, close_fds=True, env=server_env())
-    deadline, models = time.monotonic() + LOAD_TIMEOUT_S, None
-    while time.monotonic() < deadline:
+    deadline = time.monotonic() + LOAD_TIMEOUT_S
+    while True:
         time.sleep(1)
+        last = time.monotonic() >= deadline  # the last look: Wisp loaded is enough then (speech takes longer)
         code = proc.poll()
         if code == LOCK_BUSY:
             print("another program holds the GPU lock (a Heretic run?), so the chat isn't started; start it again once that ends")
@@ -554,34 +575,21 @@ def start(gguf, text_only=False):
         if code is not None:
             print(f"llama-server stopped while starting (exit {code}). The end of {LOG}:\n{log_tail()}")
             return 1
-        # flock runs the router as its child; only that router's own listening socket may answer.
-        mine = []
-        for pid in server_pids():
-            try:
-                if _parent_pid(pid) == proc.pid:
-                    mine.append(pid)
-            except (OSError, ValueError, IndexError):
-                pass
-        if not (mine and port_held_by(mine) and health() == "ready"):
-            continue
-        found = models_state()
-        if found is None or proc.poll() is not None or not port_held_by(mine):
-            continue
-        models = found
-        wisp = models.get("wisp", ("missing", []))[0]
-        if wisp == "failed":
-            print(f"Wisp's model didn't load. The end of {LOG}:\n{log_tail()}")
-            if mmproj:
-                print("If the vision file is the cause, start the chat for text only: start --text-only")
-            stop_chat()
-            return 1
-        speech = models.get(VOICE_NAME, ("missing", []))[0] if voice else "off"
-        if wisp in LOADED and speech not in ("loading", "unloaded"):
-            return _ready(models, mmproj, no_pictures, voice, no_voice, web, no_web)
-    if models is not None and models.get("wisp", ("missing", []))[0] in LOADED and server_pids():
-        return _ready(models, mmproj, no_pictures, voice, no_voice, web, no_web)  # the speech model takes longer
-    print(f"still loading after {LOAD_TIMEOUT_S} s; it keeps going. Check again with: status")
-    return 3
+        models = _look(proc)  # every look is a fresh one: an earlier answer may be out of date
+        if models is not None:
+            wisp = models.get("wisp", ("missing", []))[0]
+            if wisp == "failed":
+                print(f"Wisp's model didn't load. The end of {LOG}:\n{log_tail()}")
+                if mmproj:
+                    print("If the vision file is the cause, start the chat for text only: start --text-only")
+                stop_chat()
+                return 1
+            speech = models.get(VOICE_NAME, ("missing", []))[0] if voice else "off"
+            if wisp in LOADED and (last or speech not in ("loading", "unloaded")):
+                return _ready(models, mmproj, no_pictures, voice, no_voice, web, no_web)
+        if last:
+            print(f"still loading after {LOAD_TIMEOUT_S} s; it keeps going. Check again with: status")
+            return 3
 
 
 def _wait_exit(pidfd, seconds):

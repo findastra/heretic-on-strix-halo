@@ -25,6 +25,7 @@ look = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(look)
 
 PAGE = b"<!doctype html><html><head><title>llama-ui</title><script>boot()</script></head><body>hi</body></html>"
+FLOOD = bytes(range(256)) * 131072  # 32 MB: more than the sockets on both legs can hold, either way
 
 
 class FakeChat(http.server.BaseHTTPRequestHandler):
@@ -80,13 +81,18 @@ class FakeChat(http.server.BaseHTTPRequestHandler):
 
 class FakeVoice:
     """llama-server's live voice (/v1/realtime) as far as the proxy sees it: a raw socket server that reads the
-    upgrade request, answers 101 with a first frame in the same packet, then echoes every byte. With refuse, it answers
-    403 instead and keeps the connection open, as a keep-alive server does."""
+    upgrade request, answers 101 with a first frame in the same packet, then, by mode:
+    echo       echoes every byte;
+    flood      sends FLOOD before it reads anything, then reads to the end (received: how much);
+    after-end  reads to the end (received), then sends a last frame and closes;
+    big-head   sends exactly 65,536 bytes of headers, pauses, then ends them (too long, however they're read);
+    slow-head  sends its headers a byte every 0.1 s.
+    With refuse, it answers 403 instead and keeps the connection open, as a keep-alive server does."""
 
-    def __init__(self, refuse=False):
+    def __init__(self, refuse=False, mode="echo"):
         self.sock = socket.create_server(("127.0.0.1", 0))
         self.port = self.sock.getsockname()[1]
-        self.refuse, self.requests = refuse, []
+        self.refuse, self.mode, self.requests, self.received = refuse, mode, [], None
         threading.Thread(target=self.serve, daemon=True).start()
 
     def serve(self):
@@ -112,10 +118,39 @@ class FakeVoice:
                              b"Content-Length: %d\r\n\r\n%s" % (len(body), body))
                 time.sleep(3)
                 return
+            if self.mode in ("big-head", "slow-head"):
+                start = b"HTTP/1.1 101 Switching Protocols\r\nX-Pad: "
+                try:
+                    if self.mode == "big-head":
+                        conn.sendall(start + b"a" * (65536 - len(start)))
+                        time.sleep(0.3)
+                        conn.sendall(b"\r\n\r\n\x81\x05hello")
+                        time.sleep(1)
+                    else:
+                        conn.sendall(start)
+                        for _ in range(100):
+                            time.sleep(0.1)
+                            conn.sendall(b"a")
+                except OSError:
+                    pass
+                return
             key = re.search(r"(?im)^sec-websocket-key: *(\S+)", head.decode()).group(1)
             accept = base64.b64encode(hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest())
             conn.sendall(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                          b"Sec-WebSocket-Accept: " + accept + b"\r\n\r\n" + b"\x81\x05hello")
+            if self.mode == "flood":
+                conn.sendall(FLOOD)
+            if self.mode in ("flood", "after-end"):
+                received = 0
+                while True:
+                    data = conn.recv(1 << 16)
+                    if not data:
+                        break
+                    received += len(data)
+                self.received = received
+                if self.mode == "after-end":
+                    conn.sendall(b"\x81\x03bye")
+                return
             while True:
                 data = conn.recv(65536)
                 if not data:
@@ -330,6 +365,70 @@ class ProxyTests(unittest.TestCase):
             while len(rest) < 12:
                 rest += sock.recv(65536)
         self.assertEqual(rest, b"\x81\x05helloEARLY")
+
+    def test_voice_one_way_never_waits_on_the_other(self):
+        """The chat server sends 32 MB before it reads anything while the browser sends 32 MB: both ways must keep
+        moving (a relay that blocks writing one way stalls both)."""
+        fake = FakeVoice(mode="flood")
+        self.with_voice(fake)
+        sock, _, head, rest = self.voice()
+        with sock:
+            self.assertTrue(head.startswith(b"HTTP/1.1 101 "), head)
+            sock.settimeout(20)
+
+            def send_all():
+                try:
+                    sock.sendall(FLOOD)
+                    sock.shutdown(socket.SHUT_WR)  # done sending; the replies still come
+                except OSError:
+                    pass
+            sender = threading.Thread(target=send_all, daemon=True)
+            sender.start()
+            got = bytearray(rest)
+            while True:
+                chunk = sock.recv(1 << 16)
+                if not chunk:
+                    break
+                got += chunk
+            sender.join(5)
+        self.assertEqual(len(got), 7 + len(FLOOD))
+        self.assertTrue(bytes(got) == b"\x81\x05hello" + FLOOD)
+        self.assertEqual(fake.received, len(FLOOD))
+
+    def test_voice_half_close_still_gets_the_last_replies(self):
+        fake = FakeVoice(mode="after-end")
+        self.with_voice(fake)
+        sock, _, head, rest = self.voice()
+        with sock:
+            self.assertTrue(head.startswith(b"HTTP/1.1 101 "), head)
+            sock.sendall(b"\x82\x83\x01\x02\x03\x04abc")  # the browser's last frame...
+            sock.shutdown(socket.SHUT_WR)  # ...and the end of its sending; it still listens
+            got = rest
+            while True:
+                chunk = sock.recv(65536)
+                if not chunk:
+                    break
+                got += chunk
+        self.assertEqual(got, b"\x81\x05hello\x81\x03bye")
+        self.assertEqual(fake.received, 9)  # the whole last frame reached the chat server
+
+    def test_voice_answer_with_headers_too_long_is_refused(self):
+        fake = FakeVoice(mode="big-head")
+        self.with_voice(fake)
+        sock, _, head, _ = self.voice()
+        sock.close()
+        self.assertTrue(head.startswith(b"HTTP/1.0 502 "), head[:80])
+
+    def test_voice_answer_trickling_in_is_cut_off(self):
+        fake = FakeVoice(mode="slow-head")
+        self.with_voice(fake)
+        saved, look.HANDSHAKE_S = getattr(look, "HANDSHAKE_S", None), 1
+        self.addCleanup(setattr, look, "HANDSHAKE_S", saved)
+        started = time.monotonic()
+        sock, _, head, _ = self.voice()
+        sock.close()
+        self.assertTrue(head.startswith(b"HTTP/1.0 502 "), head[:80])
+        self.assertLess(time.monotonic() - started, 3)  # the fake trickles for 10 s
 
     def test_voice_refusals(self):
         fake = FakeVoice()
