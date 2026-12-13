@@ -129,11 +129,12 @@ def strict_json(line):
 
 class AddressTests(unittest.TestCase):
     def setUp(self):
-        self.saved = (web.LOCAL_NETWORKS, web.PROC_ADDRESSES_V6, web.PROC_ROUTES_V6, web.PROC_ROUTES_V4)
+        self.saved = (web.LOCAL_NETWORKS, web.PROC_ADDRESSES_V6, web.PROC_ROUTES_V6, web.PROC_ROUTES_V4,
+                      web.PROC_FIB_V4)
         web.LOCAL_NETWORKS = lambda: []  # the computer running the tests has a network of its own
 
     def tearDown(self):
-        web.LOCAL_NETWORKS, web.PROC_ADDRESSES_V6, web.PROC_ROUTES_V6, web.PROC_ROUTES_V4 = self.saved
+        web.LOCAL_NETWORKS, web.PROC_ADDRESSES_V6, web.PROC_ROUTES_V6, web.PROC_ROUTES_V4, web.PROC_FIB_V4 = self.saved
 
     def test_home_network_addresses_are_not_public(self):
         """A public IPv6 prefix the internet provider gave the home network, a public IPv4 network on the link and
@@ -150,7 +151,7 @@ class AddressTests(unittest.TestCase):
             return "%08X" % int.from_bytes(ipaddress.ip_address(text).packed, sys.byteorder)
         zero = "0" * 32
         with tempfile.TemporaryDirectory() as tmp:
-            files = {name: os.path.join(tmp, name) for name in ("if_inet6", "ipv6_route", "route")}
+            files = {name: os.path.join(tmp, name) for name in ("if_inet6", "ipv6_route", "route", "fib_trie")}
             pathlib.Path(files["if_inet6"]).write_text(
                 "fe800000000000000000000000000001 02 40 20 80 eth0\n"
                 "20014860123456780000000000000042 02 40 00 00 eth0\n")
@@ -162,13 +163,19 @@ class AddressTests(unittest.TestCase):
                 "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n"
                 f"eth0\t{v4('0.0.0.0')}\t{v4('8.8.4.1')}\t0003\t0\t0\t100\t{v4('0.0.0.0')}\t0\t0\t0\n"
                 f"eth0\t{v4('8.8.4.0')}\t{v4('0.0.0.0')}\t0001\t0\t0\t100\t{v4('255.255.255.0')}\t0\t0\t0\n")
-            web.PROC_ADDRESSES_V6, web.PROC_ROUTES_V6, web.PROC_ROUTES_V4 = (
-                files["if_inet6"], files["ipv6_route"], files["route"])
+            pathlib.Path(files["fib_trie"]).write_text(  # a public address of this computer's own, on a /32
+                "Main:\n  +-- 0.0.0.0/0 3 0 5\n     |-- 0.0.0.0\n        /0 universe UNICAST\n"
+                "     +-- 9.9.9.0/24 2 0 2\n        |-- 9.9.9.0\n           /24 link UNICAST\n"
+                "        |-- 9.9.9.10\n           /32 host LOCAL\n        |-- 9.9.9.255\n"
+                "           /32 link BROADCAST\n")
+            web.PROC_ADDRESSES_V6, web.PROC_ROUTES_V6, web.PROC_ROUTES_V4, web.PROC_FIB_V4 = (
+                files["if_inet6"], files["ipv6_route"], files["route"], files["fib_trie"])
             found = set(web.local_networks())
         for net in ("2001:4860:1234:5678::/64", "2001:4860:aaaa:bbbb::/64", "fe80::9/128", "8.8.4.0/24",
-                    "8.8.4.1/32"):
+                    "8.8.4.1/32", "9.9.9.10/32"):
             self.assertIn(ipaddress.ip_network(net), found, net)
-        for net in ("::/0", "0.0.0.0/0"):  # default routes never make every address local
+        # Default routes never make every address local, and a broadcast address isn't this computer's.
+        for net in ("::/0", "0.0.0.0/0", "9.9.9.0/32", "9.9.9.255/32"):
             self.assertNotIn(ipaddress.ip_network(net), found, net)
 
     def test_public(self):

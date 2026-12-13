@@ -222,6 +222,7 @@ def _said(text, known, otherwise):
 PROC_ADDRESSES_V6 = "/proc/net/if_inet6"  # this computer's IPv6 addresses and their prefixes (Linux)
 PROC_ROUTES_V6 = "/proc/net/ipv6_route"
 PROC_ROUTES_V4 = "/proc/net/route"
+PROC_FIB_V4 = "/proc/net/fib_trie"  # this computer's IPv4 addresses: "|-- address", then "/32 host LOCAL"
 
 
 def _proc_lines(path):
@@ -233,9 +234,9 @@ def _proc_lines(path):
 
 
 def local_networks():
-    """The networks this computer reaches without going through a router: its own addresses with their prefixes,
-    every route with no gateway (on the link) and the gateways themselves, IPv4 and IPv6, read from /proc at each
-    call (Linux; none elsewhere). A public address can be on the home network: the internet provider may give it
+    """The networks this computer reaches without going through a router: its own addresses (IPv6 ones with their
+    prefixes), every route with no gateway (on the link) and the gateways themselves, IPv4 and IPv6, read from /proc
+    at each call (Linux; none elsewhere). A public address can be on the home network: the internet provider may give it
     public IPv6 addresses, and a device there with one isn't on the public internet for these tools. A default
     route is never counted (it would make every address local), but a VPN that routes the whole internet through
     a link of its own would make every address local, and the tools would refuse every page (they fail closed)."""
@@ -266,6 +267,18 @@ def local_networks():
                 nets.append(ipaddress.IPv4Network((dest, bin(mask).count("1")), strict=False))
         except (IndexError, ValueError):
             continue
+    leaf = None
+    for line in _proc_lines(PROC_FIB_V4):
+        text = line.strip()
+        if text.startswith("|-- "):
+            leaf = text[4:].strip()
+        elif text.startswith("+-- "):
+            leaf = None
+        elif leaf and text.split()[:3] == ["/32", "host", "LOCAL"]:
+            try:
+                nets.append(ipaddress.IPv4Network((leaf, 32)))
+            except ValueError:
+                continue
     return nets
 
 
