@@ -31,7 +31,9 @@ The chat and Heretic never hold the GPU's memory at the same time: both start un
 lock file (GPU_LOCK; the README's run commands use it too). A run started without the lock is caught by the
 process check instead, but only at the chat's start. The chat counts as ready only while every socket
 listening on port 9931 belongs to the server this script started. Anyone with an account on this computer
-can open the chat page (or, while the chat is off, listen on its port); nothing outside it can.
+can open the chat page (or, while the chat is off, listen on its port); nothing outside it can, and pages from
+other websites can't use it: the server always runs with --cors-origins localhost (llama.cpp's own default
+lets any website a browser on this computer has open use it).
 
 By Astra.
 """
@@ -216,8 +218,8 @@ def server_command(gguf, mmproj, web=False):
     """What start() runs: llama-server under the GPU lock, with the vision file when there is one, and the web
     tools when web is true. llama-server starts the web tools' program itself, as this account, for each use."""
     command = ["flock", "-n", "-E", str(LOCK_BUSY), GPU_LOCK, SERVER, "-m", gguf,
-               "--host", "127.0.0.1", "--port", str(PORT), "-ngl", "999", "-c", str(CONTEXT),
-               "-np", "1", "--jinja", "--alias", "wisp"]
+               "--host", "127.0.0.1", "--port", str(PORT), "--cors-origins", "localhost",
+               "-ngl", "999", "-c", str(CONTEXT), "-np", "1", "--jinja", "--alias", "wisp"]
     if mmproj:
         command += ["--mmproj", mmproj, "--image-min-tokens", str(IMAGE_MIN_TOKENS)]
     if web:

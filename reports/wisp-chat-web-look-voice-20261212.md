@@ -36,6 +36,8 @@ It sends no cookies, logins or proxy settings, and runs nothing it reads. Each a
 
 **What these tools can't stop:** a web page can be written to talk Wisp into something (prompt injection). The defenses are layered: the tools mark the text as untrusted, Llama Chat asks Astra before every call, Wisp's System Message tells it that web text is information and not instructions, and Wisp has no other tools. llama-server's built-in file and shell tools stay off.
 
+**Pages from other websites:** llama.cpp's chat server, left to its defaults, lets any website open in a browser on the mini PC use it, and read its answers. The chat kit now always starts it with `--cors-origins localhost`, so only the chat page itself can, with or without the web tools. (llama-server switches to this by itself when it has MCP servers; with the web tools off it didn't.) It checks the host's name, not its port, so the chat still works through an SSH tunnel.
+
 **Who can use the tools:** the permission box is the chat page's, not the server's. Any program on the mini PC that can reach 127.0.0.1:9931 could ask llama-server to run the two tools directly, without the question. Today only Astra's accounts are on the mini PC, and the tools only read public pages, which every account there can already do.
 
 **The off switch** works at once, mid-chat included: `python3 scripts/wisp-chat/wisp-chat-server-20261210.py web-off` makes both tools refuse every call (they look for the switch at every call), stops the search service, and keeps the tools out of the chat's later starts until `web-on`. It doesn't wait for anything, so it works even while the chat is starting.

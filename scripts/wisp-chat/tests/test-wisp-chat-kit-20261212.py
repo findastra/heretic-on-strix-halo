@@ -40,6 +40,8 @@ class ServerCommandTests(unittest.TestCase):
         command = chat.server_command("/m.gguf", None, web=False)
         self.assertNotIn("--mcp-servers-json", command)
         self.assertEqual(command[command.index("--host") + 1], "127.0.0.1")
+        # without MCP servers llama-server would let any website use it; the kit always says localhost
+        self.assertEqual(command[command.index("--cors-origins") + 1], "localhost")
 
     def test_with_web(self):
         command = chat.server_command("/m.gguf", "/v.gguf", web=True)

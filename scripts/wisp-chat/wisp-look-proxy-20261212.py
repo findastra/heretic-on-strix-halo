@@ -91,7 +91,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def refusal(self):
         """Why this request may not reach the chat, or None. The same checks llama-server makes with
-        --cors-origins localhost (which it uses whenever it has MCP servers)."""
+        --cors-origins localhost (which the chat kit always gives it)."""
         host = self.headers.get("Host", "")
         name, _, port = host.rpartition(":") if not host.endswith("]") else (host, "", "")
         if name not in LOOPBACK_NAMES or port != str(self.server.server_address[1]):
