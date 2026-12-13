@@ -27,6 +27,7 @@ SCRIPT = pathlib.Path(__file__).resolve().parent.parent / "wisp-web-tools-mcp-20
 _spec = importlib.util.spec_from_file_location("wisp_web_tools", SCRIPT)
 web = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(web)
+web.HOME_NETWORKS = lambda: []  # the tests' list of the home's public networks: "none" (AddressTests read real ones)
 
 PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>Test &amp; page</title>
 <style>body { color: red }</style><script>var secret = "SCRIPT TEXT";</script></head>
@@ -136,7 +137,7 @@ class AddressTests(unittest.TestCase):
         self.saved = (web.LOCAL_NETWORKS, web.HOME_NETWORKS, web.HOME_LIST, web.PROC_ADDRESSES_V6, web.PROC_ROUTES_V6,
                       web.PROC_ROUTES_V4, web.PROC_FIB_V4)
         web.LOCAL_NETWORKS = lambda: []  # the computer running the tests has a network of its own
-        web.HOME_NETWORKS = lambda: []  # and maybe a list of its own
+        web.HOME_NETWORKS = lambda: []  # and Astra's list says none
 
     def tearDown(self):
         (web.LOCAL_NETWORKS, web.HOME_NETWORKS, web.HOME_LIST, web.PROC_ADDRESSES_V6, web.PROC_ROUTES_V6,
@@ -155,21 +156,28 @@ class AddressTests(unittest.TestCase):
             self.assertTrue(web.address_is_public(a), a)
 
     def test_the_home_networks_list(self):
-        """Astra's list: one network or address a line, comments, no file at all; a mistake refuses every page
-        (Codex round 4)."""
+        """Astra's statement of the home's public networks: one network or address a line, or the word none, with
+        comments. No page is read without it, and a mistake in it refuses every page (Codex rounds 4 and 5)."""
         web.HOME_NETWORKS = web.home_networks
         with tempfile.TemporaryDirectory() as tmp:
             web.HOME_LIST = os.path.join(tmp, "home-networks-20261213.txt")
-            self.assertEqual(web.home_networks(), [])  # no file: none
-            pathlib.Path(web.HOME_LIST).write_text("# the block the provider routes here\n1.0.0.0/29  # static\n\n"
-                                                   "  2606:4700:aaaa::/48\n8.8.8.8\n", encoding="utf-8")
-            self.assertEqual(web.home_networks(), [ipaddress.ip_network(n) for n in
-                                                   ("1.0.0.0/29", "2606:4700:aaaa::/48", "8.8.8.8/32")])
-            self.assertFalse(web.address_is_public("8.8.8.8"))  # the real list, through address_is_public
-            self.assertTrue(web.address_is_public("8.8.4.4"))
-            for text, words in (("1.0.0.0/29\nnot a network\n", "line 2"), ("x" * (web.HOME_LIST_MAX_BYTES + 1),
-                                                                             "over")):
+            for text, expected in (("none\n", []), ("# checked 12-13: no public networks, no IPv6\nNONE  # all\n", []),
+                                   ("# the block the provider routes here\n1.0.0.0/29  # static\n\n"
+                                    "  2606:4700:aaaa::/48\n8.8.8.8\n",
+                                    [ipaddress.ip_network(n) for n in ("1.0.0.0/29", "2606:4700:aaaa::/48",
+                                                                       "8.8.8.8/32")])):
                 pathlib.Path(web.HOME_LIST).write_text(text, encoding="utf-8")
+                self.assertEqual(web.home_networks(), expected, text)
+                self.assertTrue(web.address_is_public("8.8.4.4"))
+            self.assertFalse(web.address_is_public("8.8.8.8"))  # the real list, through address_is_public
+            for text, words in (("1.0.0.0/29\nnot a network\n", "line 2"), ("x" * (web.HOME_LIST_MAX_BYTES + 1),
+                                                                             "over"),
+                                ("", "empty"), ("# only a comment\n\n", "empty"), ("none\n8.8.8.8\n", "says none"),
+                                (None, "no home networks list yet")):
+                if text is None:
+                    os.remove(web.HOME_LIST)
+                else:
+                    pathlib.Path(web.HOME_LIST).write_text(text, encoding="utf-8")
                 with self.assertRaises(ValueError) as caught:
                     web.home_networks()
                 self.assertIn(words, str(caught.exception))
@@ -177,7 +185,7 @@ class AddressTests(unittest.TestCase):
                 with self.assertRaises(web.Refused) as caught:
                     web.check_target("https://example.com/")
                 self.assertIn("home networks list", str(caught.exception))
-            os.remove(web.HOME_LIST)
+                self.assertIn("no page is read", str(caught.exception))
             os.mkdir(web.HOME_LIST)  # there, but not readable as a file
             with self.assertRaises(ValueError):
                 web.home_networks()
@@ -425,6 +433,9 @@ class WalkTests(unittest.TestCase):
                                    expired("8.8.8.8"), expired("8.8.4.4")), ("far", 5))
 
     def test_routers_in_astras_list_are_at_home(self):
+        """Astra's list is the authority on where the home ends (Codex round 5): the walk alone can't tell a router at
+        home answering from a public address from the provider's. The same reports are "near" when the list names the
+        first router's network and "far" when the list says none."""
         web.HOME_NETWORKS = lambda: [ipaddress.ip_network("1.1.1.0/24")]
         self.assertEqual(self.walk("9.9.9.9", expired("1.1.1.1"), expired("8.8.8.8"), "answered"), ("near", 3))
         web.HOME_NETWORKS = lambda: []
@@ -796,8 +807,30 @@ class ProtocolTests(unittest.TestCase):
                               capture_output=True, text=True, timeout=60, encoding="utf-8")
         return [strict_json(line) for line in proc.stdout.splitlines()], proc
 
+    @staticmethod
+    def write_home_list(home, text="none\n"):
+        folder = pathlib.Path(home, "astra-wisp", "chat")
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "home-networks-20261213.txt").write_text(text, encoding="utf-8")
+
+    def test_no_home_list_no_page(self):
+        """Until Astra has written the home networks list, every page is refused, with the reason (Codex round 5)."""
+        with tempfile.TemporaryDirectory() as home:
+            replies, proc = self.run_server([json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+                "name": "read_page", "arguments": {"url": "https://example.com/"}}})], home)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            text = replies[0]["result"]["content"][0]["text"]
+            self.assertTrue(replies[0]["result"]["isError"])
+            self.assertIn("no home networks list yet", text)
+            self.assertIn("home-networks-20261213.txt", text)
+            log = pathlib.Path(home, "astra-wisp", "logs", "wisp-web-tools-20261212.log").read_text("utf-8")
+            entries = [json.loads(line) for line in log.splitlines()]
+            self.assertEqual([e["event"] for e in entries], ["call", "done"])
+            self.assertTrue(entries[1]["outcome"].startswith("refused:"))
+
     def test_conversation(self):
         with tempfile.TemporaryDirectory() as home:
+            self.write_home_list(home)
             replies, proc = self.run_server([
                 json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize",
                             "params": {"protocolVersion": "2025-06-18", "capabilities": {},
