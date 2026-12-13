@@ -12,14 +12,18 @@ read_page  Reads one public web page and returns its text and its first links.
 What read_page refuses, all checked in this file:
 - anything but http:// and https:// on the standard ports (80 and 443), and addresses holding a user name or password;
 - a name that resolves to any address that isn't public: this computer, the home network, link-local, carrier-grade
-  NAT, multicast, documentation, reserved, NAT64, 6to4 and Teredo ranges, and any network this computer reaches
-  directly (its own addresses, the networks on its links and its router, even public ones). It then connects to an
-  address it checked, so the name can't point somewhere else between the check and the connection;
-- an address that answers from within two hops: the router itself (its public address too) or a device behind it,
+  NAT, multicast, documentation, reserved, NAT64, 6to4 and Teredo ranges, any network this computer reaches
+  directly (its own addresses, the networks on its links and its router, even public ones), the /48 around each of
+  its public IPv6 addresses (the home's whole IPv6 prefix) and the networks in Astra's own list (HOME_LIST). It then
+  connects to an address it checked, so the name can't point somewhere else between the check and the connection;
+- an address that answers from inside the home: the router itself (its public address too) or a device behind it,
   such as another home network or a device the router forwards its public address to. Their addresses can look like
-  any other, so before each connection a connection is tried that can travel two hops only. An internet host is
-  further away: that packet runs out of hops on the way and never reaches it, and no request is sent. When that check
-  gets no answer at all, twice, the address is refused too;
+  any other, so before each connection the path is walked a hop at a time with connection tries whose hop limit is
+  1, 2, 3 and on. The host answering first means it is at home. Only two routers in a row outside the home saying
+  "time exceeded" (read with the router's address from the socket's error queue) let the connection go ahead: the
+  packet left the home without reaching the host, and no request was sent. Anything else refuses the address: a
+  router or firewall saying "unreachable", no answer at all, twice, or a system that can't read ICMP messages (only
+  Linux can). An address this computer has no route to at all (IPv6 without IPv6) is skipped;
 - more than 5 redirects; each redirect's target is checked the same way;
 - anything but text (HTML, plain text, Markdown, JSON, XML, CSV and the like). It reads at most 2 MB of a page;
 - taking longer than 25 seconds in all: the name lookup, the connection and every read count, and a server that sends
@@ -42,6 +46,7 @@ valid Unicode is replaced: nothing a message holds can end this program.
 By Astra.
 """
 import codecs
+import errno
 import html.parser
 import http.client
 import ipaddress
@@ -51,6 +56,7 @@ import os
 import re
 import socket
 import ssl
+import struct
 import sys
 import threading
 import time
@@ -61,6 +67,8 @@ SEARXNG_HOST, SEARXNG_PORT = "127.0.0.1", 8888
 LOG = os.path.join(os.path.expanduser("~"), "astra-wisp", "logs", "wisp-web-tools-20261212.log")
 # The off switch: while this file exists, every call is refused (wisp-chat-server-20261210.py web-off makes it).
 OFF_SWITCH = os.path.join(os.path.expanduser("~"), "astra-wisp", "chat", "web-tools-off-20261212")
+# Astra's own list of home networks the system can't show (optional; see home_networks).
+HOME_LIST = os.path.join(os.path.expanduser("~"), "astra-wisp", "chat", "home-networks-20261213.txt")
 PORTS = {"http": 80, "https": 443}
 MAX_BYTES = 2_000_000          # read at most this much of a page (after decompression)
 MAX_CHARS = 20_000             # longest answer
@@ -239,19 +247,28 @@ def _proc_lines(path):
         return []
 
 
+HOME_PREFIX_V6 = 48  # the most IPv6 an internet provider gives one home (a /56 or a /60 is common, inside it)
+
+
 def local_networks():
     """The networks this computer reaches without going through a router: its own addresses (IPv6 ones with their
     prefixes), every route with no gateway (on the link; for IPv4 in every routing table, from fib_trie) and the
     gateways themselves, IPv4 and IPv6, read from /proc at each call (Linux; none elsewhere). A public address can
     be on the home network: the internet provider may give it public IPv6 addresses, and a device there with one
-    isn't on the public internet for these tools. A default route is never counted (it would make every address
-    local), but a VPN that routes the whole internet through a link of its own would make every address local, and
-    the tools would refuse every page (they fail closed). Networks behind the router are how_near's to find."""
+    isn't on the public internet for these tools. The provider gives the home a whole prefix and a router can hand
+    out parts of it to networks behind it, so each public IPv6 address of this computer also counts its whole /48
+    (HOME_PREFIX_V6) as home; that can refuse a neighbor's address too (fail closed). A default route is never
+    counted (it would make every address local), but a VPN that routes the whole internet through a link of its own
+    would make every address local, and the tools would refuse every page (they fail closed). Other networks behind
+    the router are how_near's to find, and HOME_LIST names any the system can't show."""
     nets = []
     for line in _proc_lines(PROC_ADDRESSES_V6):  # address, index, prefix length, scope, flags, name
         parts = line.split()
         try:
             nets.append(ipaddress.IPv6Network((int(parts[0], 16), int(parts[2], 16)), strict=False))
+            own = ipaddress.IPv6Address(int(parts[0], 16))
+            if own.is_global and own in GLOBAL_UNICAST_V6:
+                nets.append(ipaddress.IPv6Network((own, HOME_PREFIX_V6), strict=False))
         except (IndexError, ValueError):
             continue
     for line in _proc_lines(PROC_ROUTES_V6):  # destination, its prefix length, source, its length, next hop...
@@ -296,11 +313,42 @@ def local_networks():
 
 
 LOCAL_NETWORKS = local_networks  # the tests stand in their own
+HOME_LIST_MAX_BYTES = 65_536
+
+
+def home_networks():
+    """The networks in HOME_LIST, Astra's own list of what is at home but the system can't show: a block of public
+    addresses the internet provider routes to the home, a second internet connection, an IPv6 prefix wider than a /48.
+    One network or address per line; "#" starts a comment. No file: none. A line that isn't a network, or a list that
+    can't be read, raises ValueError, so a mistake in the list refuses every page instead of leaving a home network
+    readable."""
+    try:
+        with open(HOME_LIST, "rb") as f:
+            raw = f.read(HOME_LIST_MAX_BYTES + 1)
+    except FileNotFoundError:
+        return []
+    except OSError as error:
+        raise ValueError(f"the home networks list can't be read ({error.strerror or type(error).__name__})") from None
+    if len(raw) > HOME_LIST_MAX_BYTES:
+        raise ValueError(f"the home networks list is over {HOME_LIST_MAX_BYTES // 1024} KB")
+    nets = []
+    for number, line in enumerate(raw.decode("utf-8", "replace").splitlines(), 1):
+        text = line.split("#", 1)[0].strip()
+        if text:
+            try:
+                nets.append(ipaddress.ip_network(text, strict=False))
+            except ValueError:
+                raise ValueError(f"line {number} of the home networks list isn't a network") from None
+    return nets
+
+
+HOME_NETWORKS = home_networks  # the tests stand in their own
 
 
 def address_is_public(text):
-    """True only for an address that is plainly on the public internet: not in a special-use range, and not on a
-    network this computer reaches directly (LOCAL_NETWORKS)."""
+    """True only for an address that is plainly on the public internet: not in a special-use range, not on a
+    network this computer reaches directly or its home's IPv6 prefix (LOCAL_NETWORKS), and not in Astra's list of
+    home networks (HOME_NETWORKS; a list with a mistake makes no address public)."""
     try:
         ip = ipaddress.ip_address(str(text).split("%", 1)[0])
     except ValueError:
@@ -313,53 +361,141 @@ def address_is_public(text):
         return False
     if not ip.is_global or ip.is_multicast:
         return False
-    return not any(ip in net for net in LOCAL_NETWORKS() if net.version == ip.version)
+    try:
+        home = list(LOCAL_NETWORKS()) + list(HOME_NETWORKS())
+    except ValueError:  # a mistake in Astra's list: check_target says so
+        return False
+    return not any(ip in net for net in home if net.version == ip.version)
 
 
-NEAR_HOPS = 2  # a host that answers within this many hops is at home: the router, or a device behind it
+# The hop walk (Codex rounds 3 and 4). The numbers are Linux's own (linux/in.h, linux/in6.h, linux/socket.h and
+# linux/errqueue.h): with IP_RECVERR, an ICMP message about a connection try is queued on its socket, with the router
+# that sent it, and recvmsg(MSG_ERRQUEUE) reads it.
+ERROR_QUEUE = sys.platform.startswith("linux")  # only Linux queues ICMP messages this way; elsewhere: "unsure"
+IP_RECVERR, IPV6_RECVERR, MSG_ERRQUEUE = 11, 25, 0x2000
+SO_EE_ORIGIN_ICMP, SO_EE_ORIGIN_ICMP6 = 2, 3
+TIME_EXCEEDED = {SO_EE_ORIGIN_ICMP: 11, SO_EE_ORIGIN_ICMP6: 3}  # ICMP type 11, ICMPv6 type 3 (code 0: in transit)
+NO_ROUTE = (errno.ENETUNREACH, errno.EHOSTUNREACH, errno.ENETDOWN)
+MAX_HOPS = 8  # the walk's reach: a home's routers and its provider's first routers fit well inside
+OUTSIDE_ROUTERS = 2  # "far" needs this many routers in a row plainly outside the home
+SILENT_TRIES = 2  # this many hop checks with no answer at all: "unsure"
 PROBE_S = 1.5  # how long one hop check waits for an answer
 PROBE_SOCKET = socket.socket  # the tests stand in their own
 
 
+def _icmp_report(probe):
+    """(origin, type, code, router) from the ICMP message queued on this socket, or None when nothing is queued.
+    A message that can't be read comes back as (None, None, None, None), never as nothing."""
+    try:
+        probe.setblocking(False)
+        _data, ancillary, _flags, _address = probe.recvmsg(1, 512, MSG_ERRQUEUE)
+    except OSError:  # BlockingIOError: nothing queued
+        return None
+    for level, kind, data in ancillary:
+        if (level, kind) not in ((socket.IPPROTO_IP, IP_RECVERR), (socket.IPPROTO_IPV6, IPV6_RECVERR)):
+            continue
+        if len(data) < 18:  # struct sock_extended_err (16 bytes), then the sender's address family
+            return None, None, None, None
+        _errno, origin, icmp_type, icmp_code = struct.unpack_from("=IBBB", data, 0)
+        family = struct.unpack_from("=H", data, 16)[0]
+        router = None
+        if family == socket.AF_INET and len(data) >= 24:  # struct sockaddr_in: its address at bytes 4 to 8
+            router = ipaddress.IPv4Address(data[20:24])
+        elif family == socket.AF_INET6 and len(data) >= 40:  # struct sockaddr_in6: its address at bytes 8 to 24
+            router = ipaddress.IPv6Address(data[24:40])
+        return origin, icmp_type, icmp_code, router
+    return None, None, None, None  # something was queued, but not an ICMP report
+
+
+def _probe(ip, port, hops, clock):
+    """One hop check: a connection try to ip whose packets can cross hops routers only. Back come ("answered", None):
+    the host itself answered (it accepted, or refused with a reset); ("expired", router): a router on the way said
+    the hop limit ran out, and which router it was; ("silent", None): nothing within PROBE_S (the computer sends its
+    try again after a second by itself); ("no route", None): this computer has no route there, so nothing was sent;
+    or ("other", what): anything else, such as a router or firewall saying "unreachable"."""
+    probe = PROBE_SOCKET(socket.AF_INET6 if ip.version == 6 else socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        if ip.version == 6:
+            probe.setsockopt(socket.IPPROTO_IPV6, IPV6_RECVERR, 1)
+            probe.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_UNICAST_HOPS, hops)
+        else:
+            probe.setsockopt(socket.IPPROTO_IP, IP_RECVERR, 1)
+            probe.setsockopt(socket.IPPROTO_IP, socket.IP_TTL, hops)
+        probe.settimeout(min(PROBE_S, clock.left()))
+        clock.watch(probe)
+        try:
+            probe.connect((str(ip), port))
+        except TimeoutError:
+            if clock.over():
+                raise clock.too_slow() from None
+            return "silent", None
+        except OSError as error:  # a reset, an ICMP message, no route...
+            if clock.over():
+                raise clock.too_slow() from None
+            report = _icmp_report(probe)
+            if report is None:
+                if isinstance(error, ConnectionRefusedError):
+                    return "answered", None  # the host's own reset (an ICMP "port unreachable" is queued instead)
+                if error.errno in NO_ROUTE:
+                    return "no route", None
+                return "other", errno.errorcode.get(error.errno, type(error).__name__)
+            origin, icmp_type, icmp_code, router = report
+            if router is not None and icmp_code == 0 and origin in TIME_EXCEEDED and \
+                    icmp_type == TIME_EXCEEDED[origin]:
+                return "expired", router
+            return "other", f"ICMP origin {origin} type {icmp_type} code {icmp_code}"
+        return "answered", None
+    finally:
+        clock.watch(None)
+        probe.close()
+
+
 def how_near(address, port, clock):
-    """"near", "far" or "unsure": whether address answers within NEAR_HOPS hops, which makes it the mini PC's router
-    (its public address included) or a device behind it, such as another home network or a device the router forwards
-    its public address to. Their addresses can look like anyone's, so a connection is tried with its hop limit set to
-    NEAR_HOPS. A host that close answers (it accepts, or refuses with a reset): "near". The packet to an internet host
-    runs out of hops on the way, and the router there says so (no route): "far". When neither comes back within
-    PROBE_S, it tries once more, then says "unsure", and the tools refuse the address: they fail closed (a device at
-    home that is slow to answer is one way that happens). No request is ever sent."""
+    """"near", "far", "unsure" or "unreachable": whether address is at home, found by walking the path to it a hop
+    at a time. A home's routers and devices can have public-looking addresses (the router's public address, a device
+    it forwards that address to, a network behind a second router, public IPv6), so hop checks go out with the hop
+    limit at 1, 2, 3 and on. The host answering before that: "near". "far" only once OUTSIDE_ROUTERS different
+    routers in a row, each plainly outside the home (address_is_public), have said the hop limit ran out (ICMP "time
+    exceeded", read from the socket's error queue with the router that sent it): the packet left the home and went
+    on without reaching the host. Two are asked for, not one, in case a router at home answers from a public address
+    of its own. A router at home or with a private address (a provider's carrier-grade NAT among them) starts the
+    count again, and a report from the host's own address (a router forwarding what reaches its public address) is
+    "near". Anything else is "unsure", and the tools refuse the address: an "unreachable" from a router or firewall
+    (one that turns packets with a low hop limit away says nothing about where the host is), SILENT_TRIES checks with
+    no answer, no answer that settles it within MAX_HOPS, or a system that doesn't queue ICMP messages (ERROR_QUEUE:
+    only Linux does). "unreachable": this computer has no route there at all, so nothing was sent and nothing will
+    be (an IPv6 address on a network without IPv6), and the tools skip the address. No request is ever sent."""
     ip = ipaddress.ip_address(str(address).split("%", 1)[0])
     if ip.version == 6 and ip.ipv4_mapped is not None:
         ip = ip.ipv4_mapped
-    for _ in range(2):
-        probe = PROBE_SOCKET(socket.AF_INET6 if ip.version == 6 else socket.AF_INET, socket.SOCK_STREAM)
-        try:
-            if ip.version == 6:
-                probe.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_UNICAST_HOPS, NEAR_HOPS)
-            else:
-                probe.setsockopt(socket.IPPROTO_IP, socket.IP_TTL, NEAR_HOPS)
-            probe.settimeout(min(PROBE_S, clock.left()))
-            clock.watch(probe)
-            try:
-                probe.connect((str(ip), port))
-            except ConnectionRefusedError:
-                return "near"  # the host itself said no: it is that close
-            except TimeoutError:  # no answer at all
-                if clock.over():
-                    raise clock.too_slow() from None
-                continue
-            except OSError:  # out of hops on the way (no route)
-                if clock.over():
-                    raise clock.too_slow() from None
-                return "far"
+    if not ERROR_QUEUE:
+        return "unsure"
+    outside, silent = [], 0
+    for hops in range(1, MAX_HOPS + 1):
+        what, router = PROBE(ip, port, hops, clock)
+        if what == "answered":
             return "near"
-        finally:
-            clock.watch(None)
-            probe.close()
+        if what == "no route":
+            return "unreachable"
+        if what == "silent":
+            silent += 1
+            if silent >= SILENT_TRIES:
+                return "unsure"
+            continue
+        if what != "expired" or not isinstance(router, (ipaddress.IPv4Address, ipaddress.IPv6Address)):
+            return "unsure"
+        if router == ip:
+            return "near"
+        if not address_is_public(str(router)):
+            outside = []
+        elif router not in outside:
+            outside.append(router)
+            if len(outside) >= OUTSIDE_ROUTERS:
+                return "far"
     return "unsure"
 
 
+PROBE = _probe  # the tests stand in their own
 NEAR = how_near  # the tests stand in their own
 
 
@@ -367,6 +503,10 @@ def check_target(url, clock=None):
     """(scheme, host for the Host header and TLS, port, path with query, checked addresses) for a URL these tools
     may read; raises Refused otherwise. Every address the name resolves to must be public. With a clock, the name
     lookup counts against its time."""
+    try:
+        HOME_NETWORKS()
+    except ValueError as why:
+        raise Refused(f"{why}, so no page is read until it is fixed") from None
     url = str(url).strip()
     if not url:
         raise Refused("no address was given")
@@ -458,9 +598,12 @@ def _connect(scheme, host, port, addresses, clock):
     last = None
     for address in addresses:
         distance = NEAR(address, port, clock)
+        if distance == "unreachable":  # no route there: nothing was sent, and no connection is tried
+            last = OSError(errno.ENETUNREACH, "no route")
+            continue
         if distance != "far":  # "near", "unsure", or anything unexpected
             how = "answers from" if distance == "near" else "couldn't be told apart from"
-            raise Refused(f"{host} {how} the mini PC's own network (within {NEAR_HOPS} hops), so it isn't read")
+            raise Refused(f"{host} {how} the mini PC's own network (the home behind its router), so it isn't read")
         cls = _PinnedHTTPS if scheme == "https" else _PinnedHTTP
         conn = cls(host, port, address, clock)
         try:
