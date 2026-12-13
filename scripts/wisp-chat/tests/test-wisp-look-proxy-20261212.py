@@ -10,8 +10,11 @@ import http.server
 import importlib.util
 import json
 import pathlib
+import re
+import shutil
 import socket
 import struct
+import subprocess
 import threading
 import time
 import unittest
@@ -161,6 +164,54 @@ class ProxyTests(unittest.TestCase):
         self.assertTrue(png.startswith(b"\x89PNG\r\n\x1a\n"))
         self.assertEqual(struct.unpack(">II", png[16:24]), (160, 160))  # the square with the wisp in its middle
         self.assertEqual(FakeChat.seen, [])
+
+    def test_the_eye_looks_at_wisps_weights_and_never_sends(self):
+        """The Eye (Wisp asked for it, 2026-12-13): a button where the Look button was, a picture of Wisp's weights
+        from measurements that add up, facts from this page's own chat server, and Show Wisp, which only fills the
+        message box: nothing in the add-on presses Send, submits the form or talks to any other address."""
+        js = self.request("GET", "/wisp-look/wisp-look-20261212.js")[1].decode()
+        css = self.request("GET", "/wisp-look/wisp-look-20261212.css")[1].decode()
+        self.assertIn('class="eye-button"', js)
+        self.assertIn('aria-controls="eye-panel"', js)
+        self.assertIn("<span>Eye</span>", js)
+        self.assertIn(">Show Wisp<", js)
+        self.assertIn("wisp-eye {", css)
+        self.assertIn("bottom: var(--wisp-eye-bottom, 96px);", css)  # where the Look button was
+        # It asks only the chat server behind this page, for two read-only answers, and nothing else
+        self.assertEqual(js.count("fetch("), 1)
+        self.assertEqual(sorted(re.findall(r'get\("([^"]+)"\)', js)), ["./props", "./v1/models"])
+        for never in (".submit(", "requestSubmit", ".click()", 'type="submit"', "XMLHttpRequest", "sendBeacon",
+                      "WebSocket", "http://", "https://", "eval(", "new Function", "localStorage.setItem(\"eye"):
+            self.assertNotIn(never, js)
+        # What the server says is only ever shown as text: the two innerHTML templates are fixed strings
+        self.assertEqual(re.findall(r"innerHTML\s*\+?=\s*(.)", js), ["`", "`"])
+        self.assertNotIn("insertAdjacentHTML", js)
+        self.assertNotIn("outerHTML", js)
+        # The measurements in the picture add up
+        m = json.loads(js.split("/* MAP-START */", 1)[1].split("/* MAP-END */", 1)[0])
+        self.assertEqual(sum(count for _, count, _ in m["where"]), m["weights"])
+        self.assertTrue(all(0 <= changed <= count for _, count, changed in m["where"]))
+        self.assertEqual(len(m["kinds"]), m["layers"])
+        self.assertEqual(set(m["kinds"]), {"D", "F"})
+        changed = 0
+        for name, kind, by_layer in m["rows"]:
+            for layer, value in by_layer.items():
+                layer = int(layer)
+                self.assertTrue(0 <= layer < m["layers"], (name, layer))
+                if kind != "*":  # a DeltaNet part only in DeltaNet layers, a full-attention part only in those
+                    self.assertEqual(m["kinds"][layer], kind, (name, layer))
+                self.assertTrue(m["changeMin"] <= value <= m["changeMax"], (name, layer, value))
+                changed += 1
+        self.assertEqual(changed, m["changedTensors"])
+        self.assertTrue(0 < m["moved"] <= sum(c for _, _, c in m["where"]))
+        self.assertTrue(any(str(m["readLayer"]) in by for _, _, by in m["rows"]))
+        self.assertEqual(FakeChat.seen, [])
+
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js to check the add-on's JavaScript")
+    def test_addon_javascript_parses(self):
+        result = subprocess.run(["node", "--check", str(SCRIPT.parent / "wisp-look-20261212.js")],
+                                capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_api_passes_through_with_its_own_origin(self):
         origin = f"http://127.0.0.1:{self.port}"
