@@ -12,8 +12,13 @@ read_page  Reads one public web page and returns its text and its first links.
 What read_page refuses, all checked in this file:
 - anything but http:// and https:// on the standard ports (80 and 443), and addresses holding a user name or password;
 - a name that resolves to any address that isn't public: this computer, the home network, link-local, carrier-grade
-  NAT, multicast, documentation, reserved, NAT64, 6to4 and Teredo ranges. It then connects to an address it checked,
-  so the name can't point somewhere else between the check and the connection;
+  NAT, multicast, documentation, reserved, NAT64, 6to4 and Teredo ranges, and any network this computer reaches
+  directly (its own addresses, the networks on its links and its router, even public ones). It then connects to an
+  address it checked, so the name can't point somewhere else between the check and the connection;
+- an address that answers from within two hops: the router itself (its public address too) or a device behind it,
+  such as another home network or a device the router forwards its public address to. Their addresses can look like
+  any other, so before each connection a connection is tried that can travel two hops only. An internet host is
+  further away: that packet runs out of hops on the way and never reaches it, and no request is sent;
 - more than 5 redirects; each redirect's target is checked the same way;
 - anything but text (HTML, plain text, Markdown, JSON, XML, CSV and the like). It reads at most 2 MB of a page;
 - taking longer than 25 seconds in all: the name lookup, the connection and every read count, and a server that sends
@@ -235,11 +240,12 @@ def _proc_lines(path):
 
 def local_networks():
     """The networks this computer reaches without going through a router: its own addresses (IPv6 ones with their
-    prefixes), every route with no gateway (on the link) and the gateways themselves, IPv4 and IPv6, read from /proc
-    at each call (Linux; none elsewhere). A public address can be on the home network: the internet provider may give it
-    public IPv6 addresses, and a device there with one isn't on the public internet for these tools. A default
-    route is never counted (it would make every address local), but a VPN that routes the whole internet through
-    a link of its own would make every address local, and the tools would refuse every page (they fail closed)."""
+    prefixes), every route with no gateway (on the link; for IPv4 in every routing table, from fib_trie) and the
+    gateways themselves, IPv4 and IPv6, read from /proc at each call (Linux; none elsewhere). A public address can
+    be on the home network: the internet provider may give it public IPv6 addresses, and a device there with one
+    isn't on the public internet for these tools. A default route is never counted (it would make every address
+    local), but a VPN that routes the whole internet through a link of its own would make every address local, and
+    the tools would refuse every page (they fail closed). Networks behind the router are is_near's to find."""
     nets = []
     for line in _proc_lines(PROC_ADDRESSES_V6):  # address, index, prefix length, scope, flags, name
         parts = line.split()
@@ -274,9 +280,15 @@ def local_networks():
             leaf = text[4:].strip()
         elif text.startswith("+-- "):
             leaf = None
-        elif leaf and text.split()[:3] == ["/32", "host", "LOCAL"]:
+        elif leaf:  # "/32 host LOCAL": one of this computer's addresses; "/24 link UNICAST": a network on a link
+            parts = text.split()
             try:
-                nets.append(ipaddress.IPv4Network((leaf, 32)))
+                if parts[:3] == ["/32", "host", "LOCAL"]:
+                    nets.append(ipaddress.IPv4Network((leaf, 32)))
+                elif len(parts) >= 3 and parts[0].startswith("/") and parts[1:3] == ["link", "UNICAST"]:
+                    length = int(parts[0][1:])
+                    if length:  # a default route never makes every address local
+                        nets.append(ipaddress.IPv4Network((leaf, length), strict=False))
             except ValueError:
                 continue
     return nets
@@ -301,6 +313,45 @@ def address_is_public(text):
     if not ip.is_global or ip.is_multicast:
         return False
     return not any(ip in net for net in LOCAL_NETWORKS() if net.version == ip.version)
+
+
+NEAR_HOPS = 2  # a host that answers within this many hops is at home: the router, or a device behind it
+PROBE_S = 1.5  # how long a hop check waits; an internet host that never says the packet ran out counts as far
+PROBE_SOCKET = socket.socket  # the tests stand in their own
+
+
+def is_near(address, port, clock):
+    """True when address answers within NEAR_HOPS hops: the mini PC's router (its public address included) or a
+    device behind it, such as another home network or a device the router forwards its public address to. Their
+    addresses can look like anyone's, so a connection is tried with its hop limit set to NEAR_HOPS: a host that close
+    answers (it accepts, or refuses with a reset), while the packet to an internet host runs out of hops on the way,
+    and the router there says so (no route) or nothing comes back within PROBE_S. No request is ever sent."""
+    ip = ipaddress.ip_address(str(address).split("%", 1)[0])
+    if ip.version == 6 and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    probe = PROBE_SOCKET(socket.AF_INET6 if ip.version == 6 else socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        if ip.version == 6:
+            probe.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_UNICAST_HOPS, NEAR_HOPS)
+        else:
+            probe.setsockopt(socket.IPPROTO_IP, socket.IP_TTL, NEAR_HOPS)
+        probe.settimeout(min(PROBE_S, clock.left()))
+        clock.watch(probe)
+        try:
+            probe.connect((str(ip), port))
+        except ConnectionRefusedError:
+            return True  # the host itself said no: it is that close
+        except OSError:  # out of hops on the way (no route), or no answer
+            if clock.over():
+                raise clock.too_slow() from None
+            return False
+        return True
+    finally:
+        clock.watch(None)
+        probe.close()
+
+
+NEAR = is_near  # the tests stand in their own
 
 
 def check_target(url, clock=None):
@@ -397,6 +448,8 @@ class _PinnedHTTPS(http.client.HTTPSConnection):
 def _connect(scheme, host, port, addresses, clock):
     last = None
     for address in addresses:
+        if NEAR(address, port, clock):
+            raise Refused(f"{host} answers from the mini PC's own network (within {NEAR_HOPS} hops), so it isn't read")
         cls = _PinnedHTTPS if scheme == "https" else _PinnedHTTP
         conn = cls(host, port, address, clock)
         try:

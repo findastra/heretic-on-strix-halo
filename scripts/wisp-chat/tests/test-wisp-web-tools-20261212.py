@@ -4,6 +4,7 @@
 Run:  python3 -I scripts/wisp-chat/tests/test-wisp-web-tools-20261212.py
 Needs only Python (Linux or Windows). With WISP_LIVE_WEB=1 it also reads one real public page (https://example.com/).
 """
+import errno
 import gzip
 import http.server
 import importlib.util
@@ -163,16 +164,18 @@ class AddressTests(unittest.TestCase):
                 "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n"
                 f"eth0\t{v4('0.0.0.0')}\t{v4('8.8.4.1')}\t0003\t0\t0\t100\t{v4('0.0.0.0')}\t0\t0\t0\n"
                 f"eth0\t{v4('8.8.4.0')}\t{v4('0.0.0.0')}\t0001\t0\t0\t100\t{v4('255.255.255.0')}\t0\t0\t0\n")
-            pathlib.Path(files["fib_trie"]).write_text(  # a public address of this computer's own, on a /32
-                "Main:\n  +-- 0.0.0.0/0 3 0 5\n     |-- 0.0.0.0\n        /0 universe UNICAST\n"
-                "     +-- 9.9.9.0/24 2 0 2\n        |-- 9.9.9.0\n           /24 link UNICAST\n"
-                "        |-- 9.9.9.10\n           /32 host LOCAL\n        |-- 9.9.9.255\n"
-                "           /32 link BROADCAST\n")
+            pathlib.Path(files["fib_trie"]).write_text(  # this computer's own public address on a /32, a network
+                "Main:\n  +-- 0.0.0.0/0 3 0 5\n     |-- 0.0.0.0\n        /0 universe UNICAST\n"  # on a link
+                "     +-- 9.9.9.0/24 2 0 2\n        |-- 9.9.9.0\n           /24 link UNICAST\n"  # in another
+                "        |-- 9.9.9.10\n           /32 host LOCAL\n        |-- 9.9.9.255\n"  # routing table, and a
+                "           /32 link BROADCAST\nId 100:\n  +-- 0.0.0.0/0 3 0 5\n     |-- 0.0.0.0\n"  # default
+                "        /0 link UNICAST\n     +-- 8.8.6.0/24 2 0 2\n        |-- 8.8.6.0\n"  # route on a link
+                "           /24 link UNICAST\n")
             web.PROC_ADDRESSES_V6, web.PROC_ROUTES_V6, web.PROC_ROUTES_V4, web.PROC_FIB_V4 = (
                 files["if_inet6"], files["ipv6_route"], files["route"], files["fib_trie"])
             found = set(web.local_networks())
         for net in ("2001:4860:1234:5678::/64", "2001:4860:aaaa:bbbb::/64", "fe80::9/128", "8.8.4.0/24",
-                    "8.8.4.1/32", "9.9.9.10/32"):
+                    "8.8.4.1/32", "9.9.9.10/32", "9.9.9.0/24", "8.8.6.0/24"):
             self.assertIn(ipaddress.ip_network(net), found, net)
         # Default routes never make every address local, and a broadcast address isn't this computer's.
         for net in ("::/0", "0.0.0.0/0", "9.9.9.0/32", "9.9.9.255/32"):
@@ -190,6 +193,73 @@ class AddressTests(unittest.TestCase):
                   "::ffff:127.0.0.1", "::ffff:10.0.0.1", "64:ff9b::7f00:1", "64:ff9b:1::1", "2002:7f00:1::1",
                   "2001::1", "2001:db8::1", "3fff::1", "100::1", "::127.0.0.1", "not an address", ""):
             self.assertFalse(web.address_is_public(a), a)
+
+
+class FakeProbe:
+    """A socket for is_near: records what it was asked, and its connect answers as told."""
+    made = []
+    answer = None
+
+    def __init__(self, family, kind):
+        self.family, self.options, self.timeout, self.address, self.closed = family, [], None, None, False
+        FakeProbe.made.append(self)
+
+    def setsockopt(self, level, option, value):
+        self.options.append((level, option, value))
+
+    def settimeout(self, value):
+        self.timeout = value
+
+    def connect(self, address):
+        self.address = address
+        if FakeProbe.answer is not None:
+            raise FakeProbe.answer
+
+    def close(self):
+        self.closed = True
+
+
+class NearTests(unittest.TestCase):
+    """The two-hop check (Codex round 3)."""
+
+    def setUp(self):
+        self.saved = web.PROBE_SOCKET
+        self.clock = web._Clock(10)
+        self.addCleanup(self.clock.stop)
+
+    def tearDown(self):
+        web.PROBE_SOCKET = self.saved
+        FakeProbe.made, FakeProbe.answer = [], None
+
+    def test_how_the_answer_is_read(self):
+        web.PROBE_SOCKET = FakeProbe
+        for answer, near in ((None, True), (ConnectionRefusedError(), True), (TimeoutError(), False),
+                             (OSError(errno.EHOSTUNREACH, "No route to host"), False)):
+            FakeProbe.answer = answer
+            self.assertIs(web.is_near("8.8.8.8", 443, self.clock), near, answer)
+            probe = FakeProbe.made[-1]
+            self.assertEqual((probe.family, probe.address), (socket.AF_INET, ("8.8.8.8", 443)))
+            self.assertEqual(probe.options, [(socket.IPPROTO_IP, socket.IP_TTL, 2)])
+            self.assertLessEqual(probe.timeout, web.PROBE_S)
+            self.assertTrue(probe.closed)
+        FakeProbe.answer = None
+        web.is_near("2606:4700:4700::1111", 80, self.clock)
+        probe = FakeProbe.made[-1]
+        self.assertEqual((probe.family, probe.options), (socket.AF_INET6,
+                                                         [(socket.IPPROTO_IPV6, socket.IPV6_UNICAST_HOPS, 2)]))
+        web.is_near("::ffff:8.8.4.4", 80, self.clock)  # an IPv4 address written as IPv6 is tried as IPv4
+        self.assertEqual((FakeProbe.made[-1].family, FakeProbe.made[-1].address), (socket.AF_INET, ("8.8.4.4", 80)))
+
+    def test_a_host_this_close_is_near(self):
+        with socket.create_server(("127.0.0.1", 0)) as server:
+            self.assertTrue(web.is_near("127.0.0.1", server.getsockname()[1], self.clock))
+
+    @unittest.skipIf(os.name == "nt", "Windows tries a refused connection to itself again for about 2 s")
+    def test_a_closed_port_this_close_is_near(self):
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            closed = s.getsockname()[1]
+        self.assertTrue(web.is_near("127.0.0.1", closed, self.clock))
 
 
 class TargetTests(unittest.TestCase):
@@ -247,7 +317,7 @@ class FetchTests(unittest.TestCase):
         cls.server.server_close()
 
     def setUp(self):
-        self._saved = (web.RESOLVE, web.PORTS, web.address_is_public)
+        self._saved = (web.RESOLVE, web.PORTS, web.address_is_public, web.NEAR)
         table = {"public.test": "127.0.0.1", "private.test": "10.0.0.1"}
 
         def fake(host, port, type=0):
@@ -258,9 +328,10 @@ class FetchTests(unittest.TestCase):
         web.RESOLVE = fake
         web.PORTS = {"http": self.port, "https": 443}  # the fake web server's port stands in for 80
         web.address_is_public = lambda a: a == "127.0.0.1" or real(a)  # the fake server counts as public here
+        web.NEAR = lambda address, port, clock: False  # and as far away
 
     def tearDown(self):
-        web.RESOLVE, web.PORTS, web.address_is_public = self._saved
+        web.RESOLVE, web.PORTS, web.address_is_public, web.NEAR = self._saved
 
     def url(self, path):
         return f"http://public.test:{self.port}{path}"
@@ -288,6 +359,18 @@ class FetchTests(unittest.TestCase):
         text, _ = self.read("/host")
         self.assertIn(f"Host=public.test:{self.port}", text)  # connected to the checked address, under the name
         self.assertIn("Cookie=None", text)
+
+    def test_hosts_at_home_are_refused(self):
+        """A host that answers within two hops is the router or a device behind it (Codex round 3)."""
+        web.NEAR = lambda address, port, clock: True
+        with self.assertRaises(web.Refused) as caught:
+            self.read("/page")
+        self.assertIn("own network", str(caught.exception))
+        answers = iter([False, True])  # the page is far away, the address it redirects to is at home
+        web.NEAR = lambda address, port, clock: next(answers)
+        with self.assertRaises(web.Refused) as caught:
+            text, entry = self.read("/redir-ok")
+        self.assertIn("redirected to an address these tools won't read", str(caught.exception))
 
     def test_redirects(self):
         self.assertIn("Big heading", self.read("/redir-ok")[0])
