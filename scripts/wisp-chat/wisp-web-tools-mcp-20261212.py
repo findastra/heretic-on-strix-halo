@@ -14,14 +14,16 @@ What read_page refuses, all checked in this file:
 - a name that resolves to any address that isn't public: this computer, the home network, link-local, carrier-grade
   NAT, multicast, documentation, reserved, NAT64, 6to4 and Teredo ranges, any network this computer reaches
   directly (its own addresses, the networks on its links and its router, even public ones), the /48 around each of
-  its public IPv6 addresses (the home's whole IPv6 prefix) and the networks in Astra's own list (HOME_LIST). It then
-  connects to an address it checked, so the name can't point somewhere else between the check and the connection;
+  its public IPv6 addresses (the home's whole IPv6 prefix) and the networks in Astra's own list of the home's public
+  networks (HOME_LIST). No page is read until that list exists (the word none, or the networks). It then connects to
+  an address it checked, so the name can't point somewhere else between the check and the connection;
 - an address that answers from inside the home: the router itself (its public address too) or a device behind it,
   such as another home network or a device the router forwards its public address to. Their addresses can look like
   any other, so before each connection the path is walked a hop at a time with connection tries whose hop limit is
-  1, 2, 3 and on. The host answering first means it is at home. Only two routers in a row outside the home saying
-  "time exceeded" (read with the router's address from the socket's error queue) let the connection go ahead: the
-  packet left the home without reaching the host, and no request was sent. Anything else refuses the address: a
+  1, 2, 3 and on. The host answering first means it is at home. Only two different routers outside the home (public
+  addresses that aren't the home's, by the system and Astra's list) saying "time exceeded", with no router at home
+  reporting between them, let the connection go ahead (read with the router's address from the socket's error queue):
+  the packet left the home without reaching the host, and no request was sent. Anything else refuses the address: a
   router or firewall saying "unreachable", no answer at all, twice, or a system that can't read ICMP messages (only
   Linux can). An address this computer has no route to at all (IPv6 without IPv6) is skipped;
 - more than 5 redirects; each redirect's target is checked the same way;
@@ -67,7 +69,7 @@ SEARXNG_HOST, SEARXNG_PORT = "127.0.0.1", 8888
 LOG = os.path.join(os.path.expanduser("~"), "astra-wisp", "logs", "wisp-web-tools-20261212.log")
 # The off switch: while this file exists, every call is refused (wisp-chat-server-20261210.py web-off makes it).
 OFF_SWITCH = os.path.join(os.path.expanduser("~"), "astra-wisp", "chat", "web-tools-off-20261212")
-# Astra's own list of home networks the system can't show (optional; see home_networks).
+# Astra's own statement of the home's public networks (required before any page is read; see home_networks).
 HOME_LIST = os.path.join(os.path.expanduser("~"), "astra-wisp", "chat", "home-networks-20261213.txt")
 PORTS = {"http": 80, "https": 443}
 MAX_BYTES = 2_000_000          # read at most this much of a page (after decompression)
@@ -317,28 +319,41 @@ HOME_LIST_MAX_BYTES = 65_536
 
 
 def home_networks():
-    """The networks in HOME_LIST, Astra's own list of what is at home but the system can't show: a block of public
-    addresses the internet provider routes to the home, a second internet connection, an IPv6 prefix wider than a /48.
-    One network or address per line; "#" starts a comment. No file: none. A line that isn't a network, or a list that
-    can't be read, raises ValueError, so a mistake in the list refuses every page instead of leaving a home network
-    readable."""
+    """The networks in HOME_LIST: Astra's own statement of the home's public networks beyond what the system shows
+    (this computer's networks and its IPv6 /48), such as a block of public addresses the internet provider routes to
+    the home, a second internet connection, or routers and devices at home with public addresses of their own. The
+    walk can't tell a router at home that answers from a public address from the provider's routers (Codex round 5),
+    so this list is the authority, and the tools read nothing until it exists: one network or address per line, or
+    the single word "none" when the home has no public networks of its own; "#" starts a comment. No list, an empty
+    one, a line that isn't a network, "none" next to networks, or a list that can't be read raises ValueError, and
+    every page is refused until it is fixed."""
     try:
         with open(HOME_LIST, "rb") as f:
             raw = f.read(HOME_LIST_MAX_BYTES + 1)
     except FileNotFoundError:
-        return []
+        raise ValueError(f"there is no home networks list yet (~/astra-wisp/chat/{os.path.basename(HOME_LIST)}, "
+                         "which Astra writes once: the word none, or the home's own public networks)") from None
     except OSError as error:
         raise ValueError(f"the home networks list can't be read ({error.strerror or type(error).__name__})") from None
     if len(raw) > HOME_LIST_MAX_BYTES:
         raise ValueError(f"the home networks list is over {HOME_LIST_MAX_BYTES // 1024} KB")
-    nets = []
+    nets, none = [], False
     for number, line in enumerate(raw.decode("utf-8", "replace").splitlines(), 1):
         text = line.split("#", 1)[0].strip()
-        if text:
-            try:
-                nets.append(ipaddress.ip_network(text, strict=False))
-            except ValueError:
-                raise ValueError(f"line {number} of the home networks list isn't a network") from None
+        if not text:
+            continue
+        if text.lower() == "none":
+            none = True
+            continue
+        try:
+            nets.append(ipaddress.ip_network(text, strict=False))
+        except ValueError:
+            raise ValueError(f"line {number} of the home networks list isn't a network") from None
+    if none and nets:
+        raise ValueError("the home networks list says none and also names networks")
+    if not none and not nets:
+        raise ValueError("the home networks list is empty (the word none says the home has no public networks of "
+                         "its own)")
     return nets
 
 
@@ -348,7 +363,7 @@ HOME_NETWORKS = home_networks  # the tests stand in their own
 def address_is_public(text):
     """True only for an address that is plainly on the public internet: not in a special-use range, not on a
     network this computer reaches directly or its home's IPv6 prefix (LOCAL_NETWORKS), and not in Astra's list of
-    home networks (HOME_NETWORKS; a list with a mistake makes no address public)."""
+    the home's public networks (HOME_NETWORKS; with no list, or a mistake in it, no address is public)."""
     try:
         ip = ipaddress.ip_address(str(text).split("%", 1)[0])
     except ValueError:
@@ -455,16 +470,19 @@ def how_near(address, port, clock):
     at a time. A home's routers and devices can have public-looking addresses (the router's public address, a device
     it forwards that address to, a network behind a second router, public IPv6), so hop checks go out with the hop
     limit at 1, 2, 3 and on. The host answering before that: "near". "far" only once OUTSIDE_ROUTERS different
-    routers in a row, each plainly outside the home (address_is_public), have said the hop limit ran out (ICMP "time
-    exceeded", read from the socket's error queue with the router that sent it): the packet left the home and went
-    on without reaching the host. Two are asked for, not one, in case a router at home answers from a public address
-    of its own. A router at home or with a private address (a provider's carrier-grade NAT among them) starts the
-    count again, and a report from the host's own address (a router forwarding what reaches its public address) is
-    "near". Anything else is "unsure", and the tools refuse the address: an "unreachable" from a router or firewall
-    (one that turns packets with a low hop limit away says nothing about where the host is), SILENT_TRIES checks with
-    no answer, no answer that settles it within MAX_HOPS, or a system that doesn't queue ICMP messages (ERROR_QUEUE:
-    only Linux does). "unreachable": this computer has no route there at all, so nothing was sent and nothing will
-    be (an IPv6 address on a network without IPv6), and the tools skip the address. No request is ever sent."""
+    routers, each plainly outside the home (address_is_public: public, and not the home's by the system or by Astra's
+    list, which is the authority on the home's public networks), have said the hop limit ran out (ICMP "time
+    exceeded", read from the socket's error queue with the router that sent it), with no router at home or with a
+    private address reporting between them (a hop that stays silent doesn't break the run): the packet left the home
+    and went on without reaching the host. Two are asked for, not one, in case a router at home answers from a public
+    address the list missed. A router at home or with a private address (a provider's carrier-grade NAT among them)
+    starts the count again, and a report from the host's own address (a router forwarding what reaches its public
+    address) is "near". Anything else is "unsure", and the tools refuse the address: an "unreachable" from a router or
+    firewall (one that turns packets with a low hop limit away says nothing about where the host is), SILENT_TRIES
+    checks with no answer, no answer that settles it within MAX_HOPS, or a system that doesn't queue ICMP messages
+    (ERROR_QUEUE: only Linux does). "unreachable": this computer has no route there at all, so nothing was sent and
+    nothing will be (an IPv6 address on a network without IPv6), and the tools skip the address. No request is ever
+    sent."""
     ip = ipaddress.ip_address(str(address).split("%", 1)[0])
     if ip.version == 6 and ip.ipv4_mapped is not None:
         ip = ip.ipv4_mapped
