@@ -40,6 +40,7 @@ import html.parser
 import http.client
 import ipaddress
 import json
+import math
 import os
 import re
 import socket
@@ -218,8 +219,62 @@ def _said(text, known, otherwise):
     return text if text in known else otherwise
 
 
+PROC_ADDRESSES_V6 = "/proc/net/if_inet6"  # this computer's IPv6 addresses and their prefixes (Linux)
+PROC_ROUTES_V6 = "/proc/net/ipv6_route"
+PROC_ROUTES_V4 = "/proc/net/route"
+
+
+def _proc_lines(path):
+    try:
+        with open(path, encoding="ascii", errors="replace") as f:
+            return f.read().splitlines()
+    except OSError:
+        return []
+
+
+def local_networks():
+    """The networks this computer reaches without going through a router: its own addresses with their prefixes,
+    every route with no gateway (on the link) and the gateways themselves, IPv4 and IPv6, read from /proc at each
+    call (Linux; none elsewhere). A public address can be on the home network: the internet provider may give it
+    public IPv6 addresses, and a device there with one isn't on the public internet for these tools. A default
+    route is never counted (it would make every address local), but a VPN that routes the whole internet through
+    a link of its own would make every address local, and the tools would refuse every page (they fail closed)."""
+    nets = []
+    for line in _proc_lines(PROC_ADDRESSES_V6):  # address, index, prefix length, scope, flags, name
+        parts = line.split()
+        try:
+            nets.append(ipaddress.IPv6Network((int(parts[0], 16), int(parts[2], 16)), strict=False))
+        except (IndexError, ValueError):
+            continue
+    for line in _proc_lines(PROC_ROUTES_V6):  # destination, its prefix length, source, its length, next hop...
+        parts = line.split()
+        try:
+            dest, length, hop = int(parts[0], 16), int(parts[1], 16), int(parts[4], 16)
+            if hop:
+                nets.append(ipaddress.IPv6Network((hop, 128)))
+            elif length:
+                nets.append(ipaddress.IPv6Network((dest, length), strict=False))
+        except (IndexError, ValueError):
+            continue
+    for line in _proc_lines(PROC_ROUTES_V4)[1:]:  # interface, destination, gateway, flags, ..., mask
+        parts = line.split()
+        try:
+            dest, gateway, mask = (int.from_bytes(bytes.fromhex(parts[i]), sys.byteorder) for i in (1, 2, 7))
+            if gateway:
+                nets.append(ipaddress.IPv4Network((gateway, 32)))
+            elif mask:
+                nets.append(ipaddress.IPv4Network((dest, bin(mask).count("1")), strict=False))
+        except (IndexError, ValueError):
+            continue
+    return nets
+
+
+LOCAL_NETWORKS = local_networks  # the tests stand in their own
+
+
 def address_is_public(text):
-    """True only for an address that is plainly on the public internet."""
+    """True only for an address that is plainly on the public internet: not in a special-use range, and not on a
+    network this computer reaches directly (LOCAL_NETWORKS)."""
     try:
         ip = ipaddress.ip_address(str(text).split("%", 1)[0])
     except ValueError:
@@ -230,7 +285,9 @@ def address_is_public(text):
         return False
     if any(ip in net for net in BLOCKED if net.version == ip.version):
         return False
-    return ip.is_global and not ip.is_multicast
+    if not ip.is_global or ip.is_multicast:
+        return False
+    return not any(ip in net for net in LOCAL_NETWORKS() if net.version == ip.version)
 
 
 def check_target(url, clock=None):
@@ -275,11 +332,12 @@ def check_target(url, clock=None):
             raise Failed(f"the name {host} doesn't resolve")
         for address in addresses:
             if not address_is_public(address):
-                raise Refused(f"{host} points to {address}, which isn't on the public internet")
+                raise Refused(f"{host} points to {address}, which isn't on the public internet (or is on the mini "
+                              "PC's own network)")
     else:
         host, addresses = name, [name]
         if not address_is_public(name):
-            raise Refused(f"{name} isn't on the public internet")
+            raise Refused(f"{name} isn't on the public internet (or is on the mini PC's own network)")
     path = parts.path or "/"
     if parts.query:
         path += "?" + parts.query
@@ -713,8 +771,15 @@ def call_tool(params):
 
 
 def _plain_id(mid):
-    """True for an id JSON-RPC allows: a string, a number or null."""
-    return mid is None or (isinstance(mid, (str, int, float)) and not isinstance(mid, bool))
+    """True for an id JSON-RPC allows: a string, a number or null (not a bool, and not a number JSON can't write,
+    such as 1e400, which Python reads as infinity)."""
+    if isinstance(mid, float):
+        return math.isfinite(mid)
+    return mid is None or (isinstance(mid, (str, int)) and not isinstance(mid, bool))
+
+
+def _no_constant(name):
+    raise ValueError(f"{name} isn't JSON")  # Python's reader would take NaN, Infinity and -Infinity
 
 
 def handle(message):
@@ -774,7 +839,7 @@ def reply_to(raw):
     if not line:
         return None
     try:
-        message = json.loads(line)
+        message = json.loads(line, parse_constant=_no_constant)
     except (ValueError, RecursionError):  # RecursionError: nested too deeply
         return _error(None, -32700, "parse error")
     try:
@@ -789,7 +854,11 @@ def main():
     for raw in _messages(sys.stdin.buffer):
         reply = reply_to(raw)
         if reply is not None:
-            out.write(json.dumps(reply, ensure_ascii=False).encode("utf-8", "replace") + b"\n")
+            try:
+                text = json.dumps(reply, ensure_ascii=False, allow_nan=False)
+            except ValueError:  # a number JSON can't write: answer with plain JSON all the same
+                text = json.dumps(_error(None, -32603, "internal error"))
+            out.write(text.encode("utf-8", "replace") + b"\n")
             out.flush()
 
 
