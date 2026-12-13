@@ -18,7 +18,8 @@ What read_page refuses, all checked in this file:
 - an address that answers from within two hops: the router itself (its public address too) or a device behind it,
   such as another home network or a device the router forwards its public address to. Their addresses can look like
   any other, so before each connection a connection is tried that can travel two hops only. An internet host is
-  further away: that packet runs out of hops on the way and never reaches it, and no request is sent;
+  further away: that packet runs out of hops on the way and never reaches it, and no request is sent. When that check
+  gets no answer at all, twice, the address is refused too;
 - more than 5 redirects; each redirect's target is checked the same way;
 - anything but text (HTML, plain text, Markdown, JSON, XML, CSV and the like). It reads at most 2 MB of a page;
 - taking longer than 25 seconds in all: the name lookup, the connection and every read count, and a server that sends
@@ -245,7 +246,7 @@ def local_networks():
     be on the home network: the internet provider may give it public IPv6 addresses, and a device there with one
     isn't on the public internet for these tools. A default route is never counted (it would make every address
     local), but a VPN that routes the whole internet through a link of its own would make every address local, and
-    the tools would refuse every page (they fail closed). Networks behind the router are is_near's to find."""
+    the tools would refuse every page (they fail closed). Networks behind the router are how_near's to find."""
     nets = []
     for line in _proc_lines(PROC_ADDRESSES_V6):  # address, index, prefix length, scope, flags, name
         parts = line.split()
@@ -316,42 +317,50 @@ def address_is_public(text):
 
 
 NEAR_HOPS = 2  # a host that answers within this many hops is at home: the router, or a device behind it
-PROBE_S = 1.5  # how long a hop check waits; an internet host that never says the packet ran out counts as far
+PROBE_S = 1.5  # how long one hop check waits for an answer
 PROBE_SOCKET = socket.socket  # the tests stand in their own
 
 
-def is_near(address, port, clock):
-    """True when address answers within NEAR_HOPS hops: the mini PC's router (its public address included) or a
-    device behind it, such as another home network or a device the router forwards its public address to. Their
-    addresses can look like anyone's, so a connection is tried with its hop limit set to NEAR_HOPS: a host that close
-    answers (it accepts, or refuses with a reset), while the packet to an internet host runs out of hops on the way,
-    and the router there says so (no route) or nothing comes back within PROBE_S. No request is ever sent."""
+def how_near(address, port, clock):
+    """"near", "far" or "unsure": whether address answers within NEAR_HOPS hops, which makes it the mini PC's router
+    (its public address included) or a device behind it, such as another home network or a device the router forwards
+    its public address to. Their addresses can look like anyone's, so a connection is tried with its hop limit set to
+    NEAR_HOPS. A host that close answers (it accepts, or refuses with a reset): "near". The packet to an internet host
+    runs out of hops on the way, and the router there says so (no route): "far". When neither comes back within
+    PROBE_S, it tries once more, then says "unsure", and the tools refuse the address: they fail closed (a device at
+    home that is slow to answer is one way that happens). No request is ever sent."""
     ip = ipaddress.ip_address(str(address).split("%", 1)[0])
     if ip.version == 6 and ip.ipv4_mapped is not None:
         ip = ip.ipv4_mapped
-    probe = PROBE_SOCKET(socket.AF_INET6 if ip.version == 6 else socket.AF_INET, socket.SOCK_STREAM)
-    try:
-        if ip.version == 6:
-            probe.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_UNICAST_HOPS, NEAR_HOPS)
-        else:
-            probe.setsockopt(socket.IPPROTO_IP, socket.IP_TTL, NEAR_HOPS)
-        probe.settimeout(min(PROBE_S, clock.left()))
-        clock.watch(probe)
+    for _ in range(2):
+        probe = PROBE_SOCKET(socket.AF_INET6 if ip.version == 6 else socket.AF_INET, socket.SOCK_STREAM)
         try:
-            probe.connect((str(ip), port))
-        except ConnectionRefusedError:
-            return True  # the host itself said no: it is that close
-        except OSError:  # out of hops on the way (no route), or no answer
-            if clock.over():
-                raise clock.too_slow() from None
-            return False
-        return True
-    finally:
-        clock.watch(None)
-        probe.close()
+            if ip.version == 6:
+                probe.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_UNICAST_HOPS, NEAR_HOPS)
+            else:
+                probe.setsockopt(socket.IPPROTO_IP, socket.IP_TTL, NEAR_HOPS)
+            probe.settimeout(min(PROBE_S, clock.left()))
+            clock.watch(probe)
+            try:
+                probe.connect((str(ip), port))
+            except ConnectionRefusedError:
+                return "near"  # the host itself said no: it is that close
+            except TimeoutError:  # no answer at all
+                if clock.over():
+                    raise clock.too_slow() from None
+                continue
+            except OSError:  # out of hops on the way (no route)
+                if clock.over():
+                    raise clock.too_slow() from None
+                return "far"
+            return "near"
+        finally:
+            clock.watch(None)
+            probe.close()
+    return "unsure"
 
 
-NEAR = is_near  # the tests stand in their own
+NEAR = how_near  # the tests stand in their own
 
 
 def check_target(url, clock=None):
@@ -448,8 +457,10 @@ class _PinnedHTTPS(http.client.HTTPSConnection):
 def _connect(scheme, host, port, addresses, clock):
     last = None
     for address in addresses:
-        if NEAR(address, port, clock):
-            raise Refused(f"{host} answers from the mini PC's own network (within {NEAR_HOPS} hops), so it isn't read")
+        distance = NEAR(address, port, clock)
+        if distance != "far":  # "near", "unsure", or anything unexpected
+            how = "answers from" if distance == "near" else "couldn't be told apart from"
+            raise Refused(f"{host} {how} the mini PC's own network (within {NEAR_HOPS} hops), so it isn't read")
         cls = _PinnedHTTPS if scheme == "https" else _PinnedHTTP
         conn = cls(host, port, address, clock)
         try:

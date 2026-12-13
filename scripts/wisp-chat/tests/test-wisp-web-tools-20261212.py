@@ -196,9 +196,10 @@ class AddressTests(unittest.TestCase):
 
 
 class FakeProbe:
-    """A socket for is_near: records what it was asked, and its connect answers as told."""
+    """A socket for how_near: records what it was asked; each connect answers with the next of answers (None:
+    accepted; a function is called first, and what it returns is raised)."""
     made = []
-    answer = None
+    answers = []
 
     def __init__(self, family, kind):
         self.family, self.options, self.timeout, self.address, self.closed = family, [], None, None, False
@@ -212,8 +213,11 @@ class FakeProbe:
 
     def connect(self, address):
         self.address = address
-        if FakeProbe.answer is not None:
-            raise FakeProbe.answer
+        answer = FakeProbe.answers.pop(0)
+        if callable(answer):
+            answer = answer()
+        if answer is not None:
+            raise answer
 
     def close(self):
         self.closed = True
@@ -229,37 +233,53 @@ class NearTests(unittest.TestCase):
 
     def tearDown(self):
         web.PROBE_SOCKET = self.saved
-        FakeProbe.made, FakeProbe.answer = [], None
+        FakeProbe.made, FakeProbe.answers = [], []
 
     def test_how_the_answer_is_read(self):
         web.PROBE_SOCKET = FakeProbe
-        for answer, near in ((None, True), (ConnectionRefusedError(), True), (TimeoutError(), False),
-                             (OSError(errno.EHOSTUNREACH, "No route to host"), False)):
-            FakeProbe.answer = answer
-            self.assertIs(web.is_near("8.8.8.8", 443, self.clock), near, answer)
-            probe = FakeProbe.made[-1]
-            self.assertEqual((probe.family, probe.address), (socket.AF_INET, ("8.8.8.8", 443)))
-            self.assertEqual(probe.options, [(socket.IPPROTO_IP, socket.IP_TTL, 2)])
-            self.assertLessEqual(probe.timeout, web.PROBE_S)
-            self.assertTrue(probe.closed)
-        FakeProbe.answer = None
-        web.is_near("2606:4700:4700::1111", 80, self.clock)
+        no_route = OSError(errno.EHOSTUNREACH, "No route to host")
+        for answers, distance in (([None], "near"), ([ConnectionRefusedError()], "near"), ([no_route], "far"),
+                                  ([TimeoutError(), None], "near"), ([TimeoutError(), no_route], "far"),
+                                  ([TimeoutError(), TimeoutError()], "unsure")):
+            FakeProbe.made, FakeProbe.answers = [], list(answers)
+            self.assertEqual(web.how_near("8.8.8.8", 443, self.clock), distance, answers)
+            self.assertEqual((len(FakeProbe.made), FakeProbe.answers), (len(answers), []), answers)
+            for probe in FakeProbe.made:
+                self.assertEqual((probe.family, probe.address), (socket.AF_INET, ("8.8.8.8", 443)))
+                self.assertEqual(probe.options, [(socket.IPPROTO_IP, socket.IP_TTL, 2)])
+                self.assertLessEqual(probe.timeout, web.PROBE_S)
+                self.assertTrue(probe.closed)
+        FakeProbe.answers = [None]
+        web.how_near("2606:4700:4700::1111", 80, self.clock)
         probe = FakeProbe.made[-1]
         self.assertEqual((probe.family, probe.options), (socket.AF_INET6,
                                                          [(socket.IPPROTO_IPV6, socket.IPV6_UNICAST_HOPS, 2)]))
-        web.is_near("::ffff:8.8.4.4", 80, self.clock)  # an IPv4 address written as IPv6 is tried as IPv4
+        FakeProbe.answers = [None]
+        web.how_near("::ffff:8.8.4.4", 80, self.clock)  # an IPv4 address written as IPv6 is tried as IPv4
         self.assertEqual((FakeProbe.made[-1].family, FakeProbe.made[-1].address), (socket.AF_INET, ("8.8.4.4", 80)))
+
+    def test_no_answer_by_the_deadline_is_too_slow(self):
+        web.PROBE_SOCKET = FakeProbe
+
+        def time_runs_out():
+            self.clock.deadline = time.monotonic() - 1
+            return TimeoutError()
+
+        FakeProbe.answers = [time_runs_out, None]
+        with self.assertRaises(web.TooSlow):
+            web.how_near("8.8.8.8", 443, self.clock)
+        self.assertEqual(len(FakeProbe.made), 1)  # no second try once the time is up
 
     def test_a_host_this_close_is_near(self):
         with socket.create_server(("127.0.0.1", 0)) as server:
-            self.assertTrue(web.is_near("127.0.0.1", server.getsockname()[1], self.clock))
+            self.assertEqual(web.how_near("127.0.0.1", server.getsockname()[1], self.clock), "near")
 
     @unittest.skipIf(os.name == "nt", "Windows tries a refused connection to itself again for about 2 s")
     def test_a_closed_port_this_close_is_near(self):
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             closed = s.getsockname()[1]
-        self.assertTrue(web.is_near("127.0.0.1", closed, self.clock))
+        self.assertEqual(web.how_near("127.0.0.1", closed, self.clock), "near")
 
 
 class TargetTests(unittest.TestCase):
@@ -328,7 +348,7 @@ class FetchTests(unittest.TestCase):
         web.RESOLVE = fake
         web.PORTS = {"http": self.port, "https": 443}  # the fake web server's port stands in for 80
         web.address_is_public = lambda a: a == "127.0.0.1" or real(a)  # the fake server counts as public here
-        web.NEAR = lambda address, port, clock: False  # and as far away
+        web.NEAR = lambda address, port, clock: "far"  # and as far away
 
     def tearDown(self):
         web.RESOLVE, web.PORTS, web.address_is_public, web.NEAR = self._saved
@@ -362,11 +382,13 @@ class FetchTests(unittest.TestCase):
 
     def test_hosts_at_home_are_refused(self):
         """A host that answers within two hops is the router or a device behind it (Codex round 3)."""
-        web.NEAR = lambda address, port, clock: True
-        with self.assertRaises(web.Refused) as caught:
-            self.read("/page")
-        self.assertIn("own network", str(caught.exception))
-        answers = iter([False, True])  # the page is far away, the address it redirects to is at home
+        for distance, words in (("near", "answers from"), ("unsure", "couldn't be told apart from"), (None, "apart")):
+            web.NEAR = lambda address, port, clock: distance
+            with self.assertRaises(web.Refused, msg=distance) as caught:
+                self.read("/page")
+            self.assertIn(words, str(caught.exception))
+            self.assertIn("own network", str(caught.exception))
+        answers = iter(["far", "near"])  # the page is far away, the address it redirects to is at home
         web.NEAR = lambda address, port, clock: next(answers)
         with self.assertRaises(web.Refused) as caught:
             text, entry = self.read("/redir-ok")
