@@ -17,7 +17,7 @@
 # (~/astra-wisp/gpu-20261210.lock, shared with Wisp's chat) before it starts anything, refuses while Wisp's chat or
 # another Heretic job runs, stops the job's whole process group if free memory falls under 3 GiB, and writes a job
 # record in FOLDER/jobs/. The output goes to ~/astra-wisp/logs/RUN_NAME-YYYYMMDD.log (the America/Denver date it
-# starts). When nothing starts, a new run's folder is taken away again.
+# starts). When nothing starts, a new run's folder is taken away again, if it holds nothing but its config.toml.
 #
 # The run stops at Heretic's trial menu: the config leaves trial_index unset, because saving a trial is Astra's call.
 #
@@ -102,12 +102,20 @@ if [[ $MODE == new ]]; then
   cp "$CONFIG" "$FOLDER/config.toml"
 fi
 
-# A new run's folder goes again when nothing started: it then holds only its config.toml (the supervisor makes
-# jobs/ only once it has the lock).
+# A new run's folder goes again when nothing started: it then holds only its config.toml. The supervisor makes jobs/
+# only once it has the lock, right before it starts the job, and it can stop after starting the job and before
+# saying so: a folder with more than the config stays as it is, config.toml included, for the job that may be there.
 take_back() {
   if [[ $MODE == new ]]; then
-    rm -f "$FOLDER/config.toml"
-    rmdir "$FOLDER" 2>/dev/null || echo "note: $FOLDER was left in place; it holds more than the config" >&2
+    local held
+    held=$(ls -A "$FOLDER" 2>/dev/null || true)
+    if [[ -z $held || $held == config.toml ]]; then
+      rm -f "$FOLDER/config.toml"
+      rmdir "$FOLDER" 2>/dev/null || true
+    else
+      echo "note: $FOLDER was left in place; it holds more than its config.toml," \
+        "so a job may have started there" >&2
+    fi
   fi
 }
 

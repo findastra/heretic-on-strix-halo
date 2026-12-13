@@ -14,7 +14,9 @@ tick      What cron runs every 15 minutes. In the night window, 22:00 to 07:00 A
           started, and starts only a chat it stopped or that Astra asked for: a run started by hand, or a chat that
           was off already, it leaves alone. While another Heretic job or another llama-server of this account runs,
           nothing starts, not even the chat it owes back (the model servers Wisp's chat starts in router mode are
-          part of the chat, not others).
+          part of the chat, not others). None of those may be left once the chat kit has stopped the chat (a chat
+          kit without router mode doesn't stop the ones a router that died left): while any are, nothing starts,
+          and the chat stays owed.
 status    Prints the night shift's state as one JSON object: the window, the chat, the night's run and its trials,
           a start not settled yet, the run waiting to carry on, the queue, the runs that finished, failed or were
           refused at night ("refused" lists every refusal, a carry-on's attempts too), "outcomes" (each run's
@@ -31,17 +33,21 @@ unpause   Lifts the hold, whether pause or the night shift set it, so the next t
 The queue is ~/astra-wisp/contest-queue/NN-RUN.toml: one config per run, written by the proposal checker
 (check-proposal-20261210.py PROPOSAL --emit-config RUN), lowest NN first; a name that doesn't fit, such as a
 .part file still being copied, is skipped. A config moves to started/ when its run starts, or to refused/ when
-run-proposal-20261210.sh refuses it, and the next one is tried at the next tick. After two refusals in a night,
-nothing more starts that night. A run that carries on keeps its place, and the queue waits behind it: a refused
-carry-on is tried again, and only after three refusals in a row is it given up as failed.
+run-proposal-20261210.sh refuses it, and the next one is tried at the next tick; a move that fails stays owed, and
+the queue skips that config until the move is made. After two refusals in a night, nothing more starts that night.
+A run that carries on keeps its place, and the queue waits behind it: a refused carry-on is tried again, and only
+after three refusals in a row is it given up as failed.
 
 Every run starts through run-proposal-20261210.sh, so the job supervisor, its GPU lock and its checks apply as for a
 run started by hand. The night shift writes down what it owes before it acts, so a tick cut short (a crash, a
 restart) is finished by the next one: a chat it stops is owed back from just before the stop, and a start is noted
 before the run script runs, with a mark of its own. The mark goes into the environment of every program that start
-runs (WISP_NIGHT_SHIFT=MARK), and the job supervisor passes it on to the whole job. A job the start began is found
-by its mark and its record and taken on as the night's job, and its config moves to started/; a start that began
-nothing is tried again.
+runs (WISP_NIGHT_SHIFT=MARK), and the job supervisor passes it on to the whole job. Whatever the run script says,
+what the start left is looked at first (its supervisor can stop after starting the job, before saying so): a job
+record it left, with a process group that carries the mark or is gone, makes that job the night's, and its config
+moves to started/; while programs of that start still run, nothing else starts; work left in its new folder without
+a record carries on from there; and a new folder holding nothing a job began (nothing yet, its config.toml, an empty
+jobs/) is taken back, and the start is tried again.
 
 The night's job is its leader (the process its record names, checked to be that same process by its start time in
 the same boot), its job supervisor, and the rest of its process group, the last two found by the mark. It counts as
@@ -588,6 +594,21 @@ def chat_state(procs=None):
     return {0: "on", 3: "loading"}.get(code, "unknown")
 
 
+def stop_trouble(result, left):
+    """Why the chat kit's stop (its result, None when it took too long) didn't leave the chat stopped, with the chat's
+    model servers left after it, or None when it did. A chat kit without router mode says the chat is stopped while
+    model servers that a router which died left run on."""
+    if result is None:
+        why = "the chat kit's stop took over 2 minutes"
+    elif result.returncode != 0:
+        why = f"the chat kit's stop failed (exit {result.returncode})"
+    elif left:
+        return f"the chat kit's stop left {len(left)} of the chat's model servers running"
+    else:
+        return None
+    return why + (f", and {len(left)} of the chat's model servers are left" if left else "")
+
+
 def chat_idle_for(now):
     """How long since the chat's log last changed, in real time, or None when it has no log."""
     try:
@@ -626,46 +647,91 @@ def queued():
     return sorted(items)
 
 
+def owed_moves(state):
+    """The configs the night shift owes a move: {queued config: "started" or "refused"}."""
+    owed = state.get("to_file")
+    return owed if isinstance(owed, dict) else {}
+
+
 def next_work(state):
-    """("resume", RUN, None) for the run that carries on, else ("new", RUN, CONFIG) for the queue's first, else None."""
+    """("resume", RUN, None) for the run that carries on, else ("new", RUN, CONFIG) for the queue's first, else None.
+    A config owed a move is skipped: its run started, or was refused, already."""
     if state.get("resume"):
         return "resume", state["resume"], None
-    items = queued()
+    owed = owed_moves(state)
+    items = [item for item in queued() if os.path.join(QUEUE, item[1]) not in owed]
     return ("new", items[0][2], os.path.join(QUEUE, items[0][1])) if items else None
 
 
-def file_away(now, config, folder_name):
-    """Moves a queued config into contest-queue/FOLDER_NAME/, beside any earlier one of the same name."""
+def file_away(config, folder_name):
+    """Moves a queued config into contest-queue/FOLDER_NAME/, beside any earlier one of the same name. None once it
+    is there, else why not."""
     target = os.path.join(QUEUE, folder_name)
     try:
         os.makedirs(target, exist_ok=True)
         os.replace(config, os.path.join(target, os.path.basename(config)))
     except OSError as error:
-        say(now, f"couldn't move {os.path.basename(config)} to {folder_name}/ ({error.strerror})")
+        return error.strerror or str(error)
+    return None
+
+
+def file_owed(now, state):
+    """Makes the config moves the night shift owes. A move that fails stays owed (the queue skips its config
+    meanwhile, so that run is never tried again) and is tried again at the next tick; a config no longer in the queue
+    needs no move."""
+    owed = owed_moves(state)
+    if not owed:
+        state.pop("to_file", None)
+        return
+    left = {}
+    for config, folder_name in owed.items():
+        if folder_name not in ("started", "refused") or not os.path.isfile(config):
+            continue
+        why = file_away(config, folder_name)
+        if why:
+            left[config] = folder_name
+            note(now, state, f"couldn't move {os.path.basename(config)} to {folder_name}/ ({why}); the queue skips "
+                             "it, and the next tick tries again")
+    if left:
+        state["to_file"] = left
+    else:
+        state.pop("to_file", None)
+    save_state(state)
 
 
 def take_back(now, folder):
-    """Removes a new run's folder that holds only its config.toml, as the run script does when nothing starts."""
+    """Removes a new run's folder that holds nothing a job began: nothing yet, its config.toml, or that and an empty
+    jobs/ (the run script or the job supervisor stopped before any job started). True when the folder is gone."""
+    jobs = os.path.join(folder, "jobs")
     try:
-        if sorted(os.listdir(folder)) != ["config.toml"]:
-            return
-        os.remove(os.path.join(folder, "config.toml"))
+        names = set(os.listdir(folder))
+        if not names <= {"config.toml", "jobs"} or ("jobs" in names and (not os.path.isdir(jobs) or os.listdir(jobs))):
+            return False
+        if "jobs" in names:
+            os.rmdir(jobs)
+        if "config.toml" in names:
+            os.remove(os.path.join(folder, "config.toml"))
         os.rmdir(folder)
+    except FileNotFoundError:
+        return not os.path.exists(folder)
     except OSError:
-        return
-    say(now, f"took back {folder}: it held only its config.toml, so nothing had started there")
+        return False
+    say(now, f"took back {folder}: nothing had started there")
+    return True
 
 
 def finish_start(now, state):
-    """Moves a new run's config where its start's outcome says (started/ or refused/; nowhere when the start began
-    nothing), then drops the start's note."""
+    """Owes a new run's config its move where its start's outcome says (started/ or refused/; nowhere when the start
+    began nothing), drops the start's note, then makes the move."""
     intent = state.get("starting") or {}
     outcome, config = intent.get("outcome"), intent.get("config")
-    if intent.get("kind") == "new" and outcome in ("started", "refused") and isinstance(config, str) \
-            and os.path.isfile(config):
-        file_away(now, config, outcome)
+    if intent.get("kind") == "new" and outcome in ("started", "refused") and isinstance(config, str):
+        owed = dict(owed_moves(state))
+        owed[config] = outcome
+        state["to_file"] = owed
     state.pop("starting", None)
-    save_state(state)
+    save_state(state)  # first: the move is owed before the start's note goes
+    file_owed(now, state)
 
 
 def took_job(now, state, job):
@@ -712,11 +778,29 @@ def refuse(now, state, detail):
     finish_start(now, state)
 
 
+def find_started(state):
+    """What the start noted in state["starting"] left: (JOB, False) for a job it began (a job record that wasn't there
+    before the start, with a process group, whose group carries the start's mark or is gone), else (None, True) while
+    programs of that start still run, else (None, False)."""
+    intent = state["starting"]
+    folder, mark, procs = run_folder(intent["run"]), intent["mark"], processes()
+    known = intent.get("jobs") if isinstance(intent.get("jobs"), list) else []
+    for job in sorted(set(job_ids(folder)) - set(known), reverse=True):
+        group = (record(folder, job) or {}).get("process_group")
+        if not isinstance(group, int) or group <= 0:
+            continue  # the supervisor writes a process group only once the job runs: no job began there
+        members = [pid for pid, pgid, st, argv in procs if st != b"Z" and pgid == group]
+        if not members or any(marked(pid, mark) for pid in members):  # its group is gone, or this start's
+            return job, False
+    return None, any(st != b"Z" and marked(pid, mark) for pid, pgid, st, argv in procs)
+
+
 def recover(now, state):
-    """Finishes a start that an earlier tick noted (state["starting"]) but didn't live to finish: a job it began is
-    found by its mark and its record and becomes the night's job, a config it left in the queue moves where it
-    belongs, and a start that began nothing is dropped, so it is tried again. While programs of that start still run
-    (the run script still at work), the note stays and nothing new starts."""
+    """Finishes a start that an earlier tick noted (state["starting"]) but didn't live to finish, or that is still at
+    work: a job it began becomes the night's job, a config it left in the queue moves where it belongs, work left in
+    its new folder without a job record carries on from there, and a start that began nothing is dropped (its new
+    folder taken back), so it is tried again. While programs of that start still run, the note stays and nothing new
+    starts."""
     intent = state.get("starting")
     if intent is None:
         return
@@ -730,26 +814,32 @@ def recover(now, state):
     if intent.get("outcome"):
         finish_start(now, state)
         return
-    run, mark = intent["run"], intent["mark"]
-    folder, procs = run_folder(run), processes()
-    known = intent.get("jobs") if isinstance(intent.get("jobs"), list) else []
-    for job in sorted(set(job_ids(folder)) - set(known), reverse=True):
-        group = (record(folder, job) or {}).get("process_group")
-        members = [pid for pid, pgid, st, argv in procs if st != b"Z" and pgid == group]
-        if not members or any(marked(pid, mark) for pid in members):  # its group is gone, or this start's
-            say(now, f"the start of {run} at {intent['at']} began job {job}, which the tick that started it didn't "
-                     "live to record")
-            took_job(now, state, job)
-            return
-    if any(st != b"Z" and marked(pid, mark) for pid, pgid, st, argv in procs):
+    run = intent["run"]
+    folder = run_folder(run)
+    job, at_work = find_started(state)
+    if job:
+        say(now, f"the start of {run} at {intent['at']} began job {job}, which wasn't put on record then")
+        took_job(now, state, job)
+        return
+    if at_work:
         note(now, state, f"the start of {run} at {intent['at']} is still at work, so nothing else starts yet")
         return
-    if intent.get("timed_out"):
-        refuse(now, state, "run-proposal-20261210.sh took over 15 minutes")
+    if intent.get("fresh") and os.path.isdir(os.path.join(folder, "checkpoints")) and not state.get("resume"):
+        # A job ran in the new folder without a job record (its supervisor stopped between starting the job and
+        # writing the record): the run carries on from its checkpoint, rather than being refused as a name in use.
+        say(now, f"the start of {run} at {intent['at']} left a checkpoint in {folder} but no job record; the run "
+                 "carries on from there")
+        state["resume"] = run
+        intent["outcome"] = "started"
+        save_state(state)
+        finish_start(now, state)
         return
     if intent.get("fresh"):
         take_back(now, folder)
-    say(now, f"the start of {run} at {intent['at']} began nothing (its tick stopped first); it is tried again")
+    if intent.get("timed_out"):
+        refuse(now, state, "run-proposal-20261210.sh took over 15 minutes")
+        return
+    say(now, f"the start of {run} at {intent['at']} began nothing; it is tried again")
     state.pop("starting")
     save_state(state)
 
@@ -870,12 +960,13 @@ def chat_back(now, state):
         return 1
     if current == "stuck":  # only its model servers are left, with no router: it can't answer until they go
         result = chat(["stop"], 120)
-        if result is None or result.returncode != 0:
-            note(now, state, "couldn't stop what is left of Wisp's chat (model servers with no router); the next "
-                             "tick tries again")
+        procs = processes()
+        trouble = stop_trouble(result, chat_model_servers(procs))
+        if trouble:
+            note(now, state, f"Wisp's chat can't start until what is left of it is stopped ({trouble}); the next tick "
+                             "tries again")
             return 1
         say(now, "stopped what was left of Wisp's chat (its model servers, with no router), to start it again")
-        procs = processes()
     other = others_on_gpu(procs)
     if other:
         note(now, state, f"{other} is running, so Wisp's chat waits; the next tick tries again")
@@ -932,11 +1023,13 @@ def start_night_run(now, state, kind, run, config):
                      chat_settings=chat_settings(procs))
         save_state(state)  # first: once the chat may be off, the night shift owes it back, as it was
         result = chat(["stop"], 120)
-        if result is None or result.returncode != 0:
-            if chat_state() in ("on", "loading", "stuck"):  # the stop didn't take, so nothing is owed
+        procs = processes()
+        trouble = stop_trouble(result, chat_model_servers(procs))
+        if trouble:
+            if chat_server(procs):  # the chat's server still runs: the stop didn't take, so nothing is owed
                 for key in ("chat_stopped", "chat_back_until", "chat_settings"):
                     state.pop(key, None)
-            note(now, state, "couldn't stop Wisp's chat, so nothing starts")
+            note(now, state, f"couldn't stop Wisp's chat ({trouble}), so nothing starts")
             save_state(state)
             return "failed"
         say(now, "stopped Wisp's chat for the night's run")
@@ -954,16 +1047,28 @@ def start_night_run(now, state, kind, run, config):
     if outcome == "started":
         took_job(now, state, detail)
         return "started"
-    if outcome == "busy":
-        state.pop("starting")
-        note(now, state, f"the GPU is busy, so {run} waits")
-        save_state(state)
-        return "waiting"
     if outcome == "timeout":
         state["starting"]["timed_out"] = True
         save_state(state)
         say(now, f"run-proposal-20261210.sh took over 15 minutes to start {run}; the next tick looks at what it left")
         return "failed"
+    # The run script says nothing started, but the job supervisor can stop after starting the job and before saying
+    # so (the run script then calls it a refusal): what this start left is looked at before that is believed.
+    job, at_work = find_started(state)
+    if job:
+        say(now, f"run-proposal-20261210.sh said {run} didn't start ({detail or 'the GPU is busy'}), but this start "
+                 f"began job {job}; it is the night's job")
+        took_job(now, state, job)
+        return "started"
+    if at_work:
+        note(now, state, f"run-proposal-20261210.sh said {run} didn't start, but programs of this start still run, "
+                         "so nothing else starts until they are done")
+        return "waiting"
+    if outcome == "busy":
+        state.pop("starting")
+        note(now, state, f"the GPU is busy, so {run} waits")
+        save_state(state)
+        return "waiting"
     refuse(now, state, detail)
     return "refused"
 
@@ -984,6 +1089,7 @@ def stop_for(now, state, why):
 def tick(now):
     state = load_state(now)
     recover(now, state)
+    file_owed(now, state)
     running = settle(now, state)
     if "held_until" in state and not held(now, state):
         for key in ("held_until", "held_why"):
@@ -1097,6 +1203,10 @@ def status(now):
         attention.append(f"the night's run {run} is still going after 07:00")
     if starting and (ago(starting.get("at"), now) or 0) > 20 * 60:
         attention.append(f"the start of {starting.get('run')} at {starting.get('at')} isn't settled yet")
+    owed = owed_moves(state)
+    for config, folder_name in sorted(owed.items()):
+        if os.path.isfile(config):
+            attention.append(f"{os.path.basename(config)} couldn't be moved to {folder_name}/ yet (the queue skips it)")
     if held(now, state):
         attention.append(f"nothing starts until {shown(state['held_until'])}: {state.get('held_why')}")
     if state.get("chat_stopped") and not in_window(now) and current not in ("on", "loading"):
@@ -1132,7 +1242,7 @@ def status(now):
         "carries_on": None if not resume else {"run": resume, "trials_done": trials_done(run_folder(resume)),
                                                "n_trials": n_trials(run_folder(resume)),
                                                "refused_in_a_row": state.get("resume_refused", 0)},
-        "queue": [name for _, name, _ in queued()],
+        "queue": [name for _, name, _ in queued() if os.path.join(QUEUE, name) not in owed],
         "held_until": shown(state["held_until"]) if held(now, state) else None,
         "held_why": state.get("held_why") if held(now, state) else None,
         "finished": state["finished"], "failed": state["failed"], "refused": state["refused"],
