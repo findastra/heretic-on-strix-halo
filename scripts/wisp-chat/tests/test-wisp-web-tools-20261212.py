@@ -170,9 +170,19 @@ class AddressTests(unittest.TestCase):
                 self.assertEqual(web.home_networks(), expected, text)
                 self.assertTrue(web.address_is_public("8.8.4.4"))
             self.assertFalse(web.address_is_public("8.8.8.8"))  # the real list, through address_is_public
+            # IPv4 networks written in IPv6's mapped form count as IPv4, however the address itself is written
+            # (Codex round 6); a UTF-8 BOM at the start is skipped.
+            pathlib.Path(web.HOME_LIST).write_text("﻿::ffff:1.1.1.1\n::ffff:8.8.0.0/112\n", encoding="utf-8")
+            self.assertEqual(web.home_networks(), [ipaddress.ip_network("1.1.1.1/32"),
+                                                   ipaddress.ip_network("8.8.0.0/16")])
+            for address in ("1.1.1.1", "::ffff:1.1.1.1", "8.8.4.4", "::ffff:8.8.4.4"):
+                self.assertFalse(web.address_is_public(address), address)
+            self.assertTrue(web.address_is_public("9.9.9.9"))
+            self.assertTrue(web.address_is_public("::ffff:9.9.9.9"))
             for text, words in (("1.0.0.0/29\nnot a network\n", "line 2"), ("x" * (web.HOME_LIST_MAX_BYTES + 1),
                                                                              "over"),
                                 ("", "empty"), ("# only a comment\n\n", "empty"), ("none\n8.8.8.8\n", "says none"),
+                                ("8.8.8.8\n::/0\n", "line 2"), ("::ffff:0:0/95\n", "IPv4-mapped range"),
                                 (None, "no home networks list yet")):
                 if text is None:
                     os.remove(web.HOME_LIST)
@@ -440,6 +450,21 @@ class WalkTests(unittest.TestCase):
         self.assertEqual(self.walk("9.9.9.9", expired("1.1.1.1"), expired("8.8.8.8"), "answered"), ("near", 3))
         web.HOME_NETWORKS = lambda: []
         self.assertEqual(self.walk("9.9.9.9", expired("1.1.1.1"), expired("8.8.8.8")), ("far", 2))
+
+    def test_mapped_entries_in_astras_list(self):
+        """Codex round 6: two routers and a host named in IPv6's mapped form, through the real list, are at home."""
+        saved = web.HOME_LIST
+        self.addCleanup(setattr, web, "HOME_LIST", saved)
+        with tempfile.TemporaryDirectory() as tmp:
+            web.HOME_LIST = os.path.join(tmp, "home-networks-20261213.txt")
+            pathlib.Path(web.HOME_LIST).write_text("::ffff:1.1.1.1/128\n::ffff:8.8.8.8/128\n::ffff:9.9.9.9/128\n",
+                                                   encoding="utf-8")
+            web.HOME_NETWORKS = web.home_networks
+            with self.assertRaises(web.Refused):
+                web.check_target("http://9.9.9.9/")
+            self.assertEqual(self.walk("9.9.9.9", expired("1.1.1.1"), expired("8.8.8.8"), "answered"), ("near", 3))
+            self.assertEqual(self.walk("9.9.4.4", expired("1.1.1.1"), expired("8.8.8.8"), expired("8.8.4.4"),
+                                       expired("9.9.4.1")), ("far", 4))
 
     def test_silence(self):
         self.assertEqual(self.walk("9.9.9.9", expired("10.0.0.1"), "silent", expired("1.1.1.1"), expired("8.8.8.8")),
