@@ -316,6 +316,16 @@ def local_networks():
 
 LOCAL_NETWORKS = local_networks  # the tests stand in their own
 HOME_LIST_MAX_BYTES = 65_536
+MAPPED_V6 = ipaddress.IPv6Network("::ffff:0:0/96")  # IPv4 addresses written in IPv6's mapped form (::ffff:a.b.c.d)
+
+
+def mapped_as_ipv4(net):
+    """An IPv6 network inside the IPv4-mapped range, as the IPv4 network it stands for (::ffff:1.1.1.0/120 is
+    1.1.1.0/24); any other network as it is. Addresses in that form are checked as IPv4, so networks written in it
+    must be too, or they would never match anything (Codex round 6)."""
+    if net.version == 6 and net.subnet_of(MAPPED_V6):
+        return ipaddress.IPv4Network((int(net.network_address) & 0xFFFF_FFFF, net.prefixlen - 96))
+    return net
 
 
 def home_networks():
@@ -324,9 +334,10 @@ def home_networks():
     the home, a second internet connection, or routers and devices at home with public addresses of their own. The
     walk can't tell a router at home that answers from a public address from the provider's routers (Codex round 5),
     so this list is the authority, and the tools read nothing until it exists: one network or address per line, or
-    the single word "none" when the home has no public networks of its own; "#" starts a comment. No list, an empty
-    one, a line that isn't a network, "none" next to networks, or a list that can't be read raises ValueError, and
-    every page is refused until it is fixed."""
+    the single word "none" when the home has no public networks of its own; "#" starts a comment. An IPv4 network
+    written in IPv6's mapped form (::ffff:a.b.c.d) counts as the IPv4 network it stands for. No list, an empty one, a
+    line that isn't a network or takes in the whole mapped range, "none" next to networks, or a list that can't be
+    read raises ValueError, and every page is refused until it is fixed."""
     try:
         with open(HOME_LIST, "rb") as f:
             raw = f.read(HOME_LIST_MAX_BYTES + 1)
@@ -338,7 +349,7 @@ def home_networks():
     if len(raw) > HOME_LIST_MAX_BYTES:
         raise ValueError(f"the home networks list is over {HOME_LIST_MAX_BYTES // 1024} KB")
     nets, none = [], False
-    for number, line in enumerate(raw.decode("utf-8", "replace").splitlines(), 1):
+    for number, line in enumerate(raw.decode("utf-8-sig", "replace").splitlines(), 1):
         text = line.split("#", 1)[0].strip()
         if not text:
             continue
@@ -346,9 +357,13 @@ def home_networks():
             none = True
             continue
         try:
-            nets.append(ipaddress.ip_network(text, strict=False))
+            net = ipaddress.ip_network(text, strict=False)
         except ValueError:
             raise ValueError(f"line {number} of the home networks list isn't a network") from None
+        if net.version == 6 and net != MAPPED_V6 and net.supernet_of(MAPPED_V6):
+            raise ValueError(f"line {number} of the home networks list takes in all of IPv6's IPv4-mapped range "
+                             "(::ffff:0:0/96): write IPv4 networks as IPv4")
+        nets.append(mapped_as_ipv4(net))
     if none and nets:
         raise ValueError("the home networks list says none and also names networks")
     if not none and not nets:
@@ -377,7 +392,7 @@ def address_is_public(text):
     if not ip.is_global or ip.is_multicast:
         return False
     try:
-        home = list(LOCAL_NETWORKS()) + list(HOME_NETWORKS())
+        home = [mapped_as_ipv4(net) for net in list(LOCAL_NETWORKS()) + list(HOME_NETWORKS())]
     except ValueError:  # a mistake in Astra's list: check_target says so
         return False
     return not any(ip in net for net in home if net.version == ip.version)
