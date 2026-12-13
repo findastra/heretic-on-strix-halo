@@ -159,7 +159,7 @@ class ProxyTests(unittest.TestCase):
         self.assertIn('url("./wisp-look-background-20261213.png")', css)
         self.assertIn('#wisp-look-backdrop[data-dark="on"]', css)
         self.assertTrue(png.startswith(b"\x89PNG\r\n\x1a\n"))
-        self.assertEqual(struct.unpack(">II", png[16:24]), (400, 400))  # the square with the wisp in its middle
+        self.assertEqual(struct.unpack(">II", png[16:24]), (160, 160))  # the square with the wisp in its middle
         self.assertEqual(FakeChat.seen, [])
 
     def test_api_passes_through_with_its_own_origin(self):

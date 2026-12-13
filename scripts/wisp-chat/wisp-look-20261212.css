@@ -3,11 +3,13 @@
    This file is loaded twice: in the page (for the background and the switch's place) and inside the switch's own
    shadow root (for the switch), so the page's styles and these never mix. */
 
-/* In the page: the wisp on black, placed as in Astra's wide picture (2026-12-13): centered left to right, its middle
-   29.5% of the way down (above the chat's greeting), the wisp itself 13% of the window's height (the picture is a
-   square with the wisp in its middle, taking two thirds of its height). In a narrow window it stays at most 40% as
-   wide as the window. The picture's own edges are pure black, so it has no visible border. */
+/* In the page: the wisp on black, placed as in Astra's background picture of 2026-12-13 (2000 x 1469 pixels): its
+   middle 52% of the way across and 15% of the way down, the wisp about 7% of the window's height, at full
+   brightness. The picture is the 160 x 160 square around the wisp in hers (10.9% of her picture's height), so it
+   shows at her picture's own scale; in a narrow window the square stays at most 30% as wide as the window. Its
+   edges are pure black, so it has no visible border. */
 #wisp-look-backdrop {
+  --wisp-square: min(10.9vh, 30vw);
   position: fixed;
   inset: 0;
   z-index: -1;
@@ -15,11 +17,8 @@
   background-color: #000;
   background-image: url("./wisp-look-background-20261213.png");
   background-repeat: no-repeat;
-  background-size: auto 150px;
-  background-size: auto min(20vh, 70vw);
-  background-position: center 20vh;
-  background-position: center calc(29.5vh - min(10vh, 35vw));
-  filter: brightness(0.65); /* the 35% dim Astra's Look had */
+  background-size: var(--wisp-square) var(--wisp-square);
+  background-position: calc(52vw - var(--wisp-square) / 2) calc(15vh - var(--wisp-square) / 2);
 }
 #wisp-look-backdrop[data-dark="on"] {
   background-image: none; /* DARK: all black, nothing on it */
