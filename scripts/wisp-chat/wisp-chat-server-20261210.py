@@ -17,8 +17,8 @@ start   Starts llama-server in router mode with Wisp (GGUF) and its speech model
         later, so start it again then. Unless the web tools are switched off, it hands llama-server
         Wisp's two web tools (WEB_TOOLS: web_search and web_read_page, which Llama Chat asks Astra
         about before each call) and, once the model is ready, starts the search service (SEARCH).
-        Once ready, it also starts the Look page (LOOK, http://127.0.0.1:9932/: the same chat with a
-        Look button for colors and a background picture); the chat on port 9931 works without it.
+        Once ready, it also starts the Look page (LOOK, http://127.0.0.1:9932/: the same chat in
+        Astra's look, with her wisp behind it); the chat on port 9931 works without it.
 stop    Stops this account's llama-server on port 9931 and the model servers it started, then the search
         service and the Look page, and nothing else.
 status  Says whether the chat is ready and, once it is, whether pictures, speech to text and the web tools

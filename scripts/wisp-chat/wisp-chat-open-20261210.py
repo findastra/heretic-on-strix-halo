@@ -3,7 +3,7 @@
 
 install-wisp-chat-20261210.sh copies it into the desktop account's ~/.local/bin. The page is whatever answers
 on 127.0.0.1:9931 on this computer: normally Wisp's chat server, which the model account runs. When the Look page
-(127.0.0.1:9932: the same chat with a Look button for colors and a background picture) answers too, and the same
+(127.0.0.1:9932: the same chat in Astra's look, with her wisp behind it) answers too, and the same
 account runs both, it opens that one instead.
 
 By Astra.

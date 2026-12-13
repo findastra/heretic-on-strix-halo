@@ -1,158 +1,85 @@
-/* Wisp's Look: the Look button, its panel and the background picture, added to Llama Chat by
+/* Wisp's Look: the wisp behind Llama Chat and the small DARK switch, added to the chat by
    wisp-look-proxy-20261212.py. The colors themselves are set by wisp-look-20261212.js. By Astra.
-   This file is loaded twice: in the page (for the picture layer and the button's place) and inside the
-   button's own shadow root (for the panel), so the page's styles and these never mix. */
+   This file is loaded twice: in the page (for the background and the switch's place) and inside the switch's own
+   shadow root (for the switch), so the page's styles and these never mix. */
 
-/* In the page */
+/* In the page: the wisp on black, placed as in Astra's wide picture (2026-12-13): centered left to right, its middle
+   29.5% of the way down (above the chat's greeting), the wisp itself 13% of the window's height (the picture is a
+   square with the wisp in its middle, taking two thirds of its height). In a narrow window it stays at most 40% as
+   wide as the window. The picture's own edges are pure black, so it has no visible border. */
 #wisp-look-backdrop {
   position: fixed;
   inset: 0;
   z-index: -1;
   pointer-events: none;
-  background-color: #1c1e22;
-  background-position: center;
-  background-size: cover;
+  background-color: #000;
+  background-image: url("./wisp-look-background-20261213.png");
   background-repeat: no-repeat;
+  background-size: auto 150px;
+  background-size: auto min(20vh, 70vw);
+  background-position: center 20vh;
+  background-position: center calc(29.5vh - min(10vh, 35vw));
+  filter: brightness(0.65); /* the 35% dim Astra's Look had */
+}
+#wisp-look-backdrop[data-dark="on"] {
+  background-image: none; /* DARK: all black, nothing on it */
 }
 
 wisp-look {
   position: fixed;
-  right: 14px;
-  bottom: 96px;
+  top: 10px;
+  right: 12px;
   z-index: 2147483000;
 }
 
-/* In the shadow root */
+/* In the shadow root: the switch, small and quiet until it's pointed at */
 :host {
   all: initial;
-  --wl-bg: #25282e;
-  --wl-raised: #2c3038;
-  --wl-line: #3a3f48;
-  --wl-fg: #eceef1;
-  --wl-muted: #b4bac4;
-  --wl-accent: var(--wisp-look-accent, #3df5a8);
-  --wl-on-accent: var(--wisp-look-on-accent, #102018);
-  font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Ubuntu, sans-serif;
-  color: var(--wl-fg);
+  font: 600 10px/1 system-ui, -apple-system, "Segoe UI", Ubuntu, sans-serif;
+  --wl-accent: var(--wisp-look-accent, #4fc3ff);
+  --wl-on-accent: var(--wisp-look-on-accent, #04202e);
 }
 
-.wl-button {
+.wl-dark {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 36px;
-  padding: 0 14px 0 10px;
-  border-radius: 18px;
-  border: 1px solid var(--wl-line);
-  background: var(--wl-bg);
-  color: var(--wl-fg);
+  gap: 5px;
+  min-height: 24px; /* a finger-sized target around a small switch */
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: rgb(236 238 241 / 0.55);
   font: inherit;
-  font-weight: 600;
-  cursor: pointer;
-  box-shadow: 0 4px 16px rgb(0 0 0 / 0.35);
-}
-.wl-button:hover { border-color: var(--wl-accent); }
-.wl-button:focus-visible, .wl-panel :focus-visible { outline: 2px solid var(--wl-accent); outline-offset: 2px; }
-.wl-dot {
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: var(--wl-accent);
-  box-shadow: 0 0 8px var(--wl-accent);
-}
-
-.wl-panel {
-  position: absolute;
-  right: 0;
-  bottom: 46px;
-  width: min(320px, calc(100vw - 28px));
-  max-height: calc(100vh - 160px);
-  overflow: auto;
-  box-sizing: border-box;
-  padding: 14px;
-  border-radius: 14px;
-  border: 1px solid var(--wl-line);
-  background: var(--wl-bg);
-  box-shadow: 0 12px 40px rgb(0 0 0 / 0.5);
-}
-.wl-panel[hidden] { display: none; }
-.wl-panel h2 {
-  margin: 0 0 10px;
-  font-size: 15px;
-  font-weight: 700;
-}
-.wl-panel h3 {
-  margin: 14px 0 6px;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--wl-muted);
-}
-
-.wl-themes {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 6px;
-}
-.wl-theme {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  padding: 7px 10px;
-  border-radius: 10px;
-  border: 1px solid var(--wl-line);
-  background: var(--wl-raised);
-  color: var(--wl-fg);
-  font: inherit;
-  text-align: left;
+  letter-spacing: 0.08em;
   cursor: pointer;
 }
-.wl-theme[aria-checked="true"] { border-color: var(--wl-accent); box-shadow: inset 0 0 0 1px var(--wl-accent); }
-.wl-swatch {
+.wl-dark:hover, .wl-dark:focus-visible { color: rgb(236 238 241 / 0.9); }
+.wl-dark:focus-visible { outline: 2px solid var(--wl-accent); outline-offset: 1px; }
+
+.wl-track {
+  position: relative;
   flex: none;
-  width: 34px;
-  height: 18px;
-  border-radius: 9px;
-  border: 1px solid rgb(255 255 255 / 0.15);
+  width: 20px;
+  height: 11px;
+  border-radius: 6px;
+  background: rgb(255 255 255 / 0.16);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.22);
+  transition: background-color 0.15s;
 }
+.wl-knob {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #eceef1;
+  transition: transform 0.15s;
+}
+.wl-dark[aria-checked="true"] .wl-track { background: var(--wl-accent); box-shadow: none; }
+.wl-dark[aria-checked="true"] .wl-knob { transform: translateX(9px); background: var(--wl-on-accent); }
 
-.wl-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.wl-action {
-  padding: 7px 12px;
-  border-radius: 10px;
-  border: 1px solid var(--wl-line);
-  background: var(--wl-raised);
-  color: var(--wl-fg);
-  font: inherit;
-  cursor: pointer;
-}
-.wl-action.wl-primary { background: var(--wl-accent); border-color: var(--wl-accent); color: var(--wl-on-accent); font-weight: 600; }
-.wl-action:disabled { opacity: 0.45; cursor: default; }
-
-.wl-slider {
-  display: grid;
-  grid-template-columns: 52px 1fr 44px;
-  align-items: center;
-  gap: 8px;
-  margin-top: 8px;
-}
-.wl-slider input { width: 100%; accent-color: var(--wl-accent); }
-.wl-slider output { text-align: right; color: var(--wl-muted); font-variant-numeric: tabular-nums; }
-
-.wl-note {
-  margin: 12px 0 0;
-  font-size: 12px;
-  color: var(--wl-muted);
-}
-.wl-error { color: #ff8a8a; }
-.wl-file { display: none; }
-
-@media (max-width: 600px) {
-  :host { --wl-gap: 10px; }
+@media (prefers-reduced-motion: reduce) {
+  .wl-track, .wl-knob { transition: none; }
 }
