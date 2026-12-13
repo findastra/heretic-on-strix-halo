@@ -72,10 +72,11 @@
     saveDark(dark);
     apply();
   });
-  // The same switch in another tab of this page follows along.
+  // The same switch in another tab of this page follows along. A key of null means another tab cleared this page's
+  // storage, so read the setting again (it is then off) rather than keep a stale one.
   window.addEventListener("storage", (e) => {
-    if (e.key === DARK_KEY) {
-      dark = e.newValue === "on";
+    if (e.key === DARK_KEY || e.key === null) {
+      dark = readDark();
       apply();
     }
   });

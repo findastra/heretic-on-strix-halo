@@ -241,6 +241,7 @@ class ProxyTests(unittest.TestCase):
         png = self.request("GET", "/wisp-look/wisp-look-background-20261213.png")[1]
         self.assertIn('role="switch"', js)
         self.assertIn(">DARK<", js)
+        self.assertIn("e.key === null", js)  # another tab clearing the storage is followed too (Codex round 8)
         for gone in ("indexedDB", 'type="file"', "Choose a picture", "wl-panel", "radiogroup", ">Look"):
             self.assertNotIn(gone, js)
         self.assertIn('url("./wisp-look-background-20261213.png")', css)
