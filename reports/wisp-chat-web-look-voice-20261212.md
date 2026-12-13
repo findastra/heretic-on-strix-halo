@@ -78,7 +78,7 @@ sudo ufw enable
 sudo ufw status verbose
 ```
 
-The SSH rule comes before `enable`, so an SSH session from the home network stays connected; `enable` asks to confirm (type `y`). Ubuntu's stock firewall rules still let local name discovery (mDNS) through. To undo: `sudo ufw disable`.
+The SSH rule comes before `enable`, so an SSH session from the home network stays connected; `enable` asks to confirm (type `y`). Ubuntu's stock firewall rules still let local name discovery (mDNS) through, and the replies to connections the mini PC starts, the "out of hops" messages the web tools' two-hop check reads included. If those messages were ever blocked, the tools would refuse every page, not let one through. To undo: `sudo ufw disable`.
 
 ## How it was tested
 
@@ -90,7 +90,7 @@ On Astra's PC (Windows, Python 3.13), with Python's standard library only:
 - The same three files on the mini PC (Ubuntu, Python 3.12), in a throwaway folder with a throwaway home: all pass, the lock test included; the deadline tests passed 15 runs out of 15. Read on the mini PC, its home network is 8 networks, one of them the public IPv6 prefix, with the default route left out, and public sites still count as public. On its real network the two-hop check calls the router near (it answers within 2 hops, in about 3 ms) and real sites far (1.1.1.1, 8.8.8.8, 9.9.9.9, example.com and Wikipedia ran out of hops in under 25 ms). Thirty checks in a row all came back far: the first six in under 25 ms, the rest in about one second each, well inside the 1.5-second wait.
 - The Look page, run on Astra's PC in front of the real chat through the SSH tunnel, in the browser pane: the button, the colors, a picture with dim, the sidebar over it, and everything back after a reload. The only errors on the page come from llama-server itself (its built-in tools are off, as they should be, and its offline cache doesn't install in the pane), the same as on port 9931.
 
-Not tested yet, because it would run on the mini PC: installing SearXNG, llama-server with the web tools, Llama Chat's permission box for them, and the off switch live. Once the reviews pass and Astra says yes, the order is: install SearXNG (with her download OK), restart the chat, check the permission box appears for both tools, try one search and one page, try `web-off` mid-chat, then turn on the firewall.
+Not tested yet, because it would run on the mini PC: installing SearXNG, llama-server with the web tools, Llama Chat's permission box for them, and the off switch live. Once the reviews pass and Astra says yes, the order is: install SearXNG (with her download OK), restart the chat, check the permission box appears for both tools, try one search and one page, try `web-off` mid-chat, then turn on the firewall and read one page again.
 
 ## After it's on: Wisp's System Message
 
