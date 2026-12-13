@@ -2,16 +2,21 @@
 # Tests the night shift, contest/contest-night-20261212.py, with stand-ins that answer as the real ones do: the run
 # script, the job supervisor (by its real name, so the night shift finds it by its command line), a Heretic runner,
 # and the chat kit, whose chat is a process named llama-server on the chat's port. All in throwaway HOMEs: the night
-# shift only looks at programs under its own HOME, so nothing real is touched (not Wisp's chat, not the GPU lock,
-# not a run, not the real queue). Linux only (pidfds and /proc), with Python 3.11 or newer as python3.
+# shift signals only programs that carry its own start's mark, and starts or stops a chat only through the chat kit
+# of its HOME, so nothing real is touched (not Wisp's chat, not the GPU lock, not a run, not the real queue). Before
+# it starts anything it does look at every Heretic job and llama-server on the computer, whoever runs it, so the tests
+# need none running but Wisp's chat (a llama-server on the chat's port, which the night shift leaves to the chat kit).
+# Linux only (pidfds and /proc), with Python 3.11 or newer as python3.
 # Usage, from anywhere in the repo:  bash contest/tests/test-contest-night-20261212.sh
 # Exit codes: 0 every check passed, 1 a check failed.
 # By Astra.
 set -u
 export TZ=America/Denver
+unset WISP_NIGHT_SHIFT
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 T=$(mktemp -d "${TMPDIR:-/tmp}/contest-night-test-XXXXXX")
-cleanup() { pkill -f "$T/" 2>/dev/null; sleep 0.5; rm -rf "$T"; }
+TAG=$(basename "$T")  # in the command line of every program the tests start, even one started with relative paths
+cleanup() { pkill -f "$TAG" 2>/dev/null; sleep 0.5; rm -rf "$T"; }
 trap cleanup EXIT
 mkdir -p "$T/repo/contest" "$T/repo/scripts/wisp-chat"
 cp "$REPO/contest/contest-night-20261212.py" "$T/repo/contest/"
@@ -140,10 +145,11 @@ with open(path, "a") as j:
 sys.exit(1)
 EOF
 # The job supervisor, by its real name: writes the job record as the real one does (folder and wrapper as real
-# paths), runs the leader (python3 WRAPPER FOLDER) in a session of its own, and once the leader ends, stops what is
-# left of its group (TERM) before it reaps the leader and records "finished" with its exit. With ~/fake-ack-lost it
-# stops right after writing the record, and with ~/fake-no-record right after starting the job, before the record: as
-# the real one would if it died before its "ok" (the job runs on, unsupervised).
+# paths, and the night shift's mark from WISP_NIGHT_SHIFT as "night_shift"), runs the leader (python3 WRAPPER FOLDER)
+# in the run's folder, in a session of its own, and once the leader ends, stops what is left of its group (TERM)
+# before it reaps the leader and records "finished" with its exit. With ~/fake-ack-lost it stops right after writing
+# the record, and with ~/fake-no-record right after starting the job, before the record: as the real one would if it
+# died before its "ok" (the job runs on, unsupervised).
 cat > "$T/repo/scripts/heretic-job-supervisor-20261210.py" <<'EOF'
 import json, os, signal, subprocess, sys, time
 home = os.path.expanduser("~")
@@ -170,6 +176,8 @@ if os.path.exists(os.path.join(home, "fake-no-record")):
     os._exit(0)
 rec = {"job": job, "state": "running", "folder": folder, "wrapper": runner, "process_group": leader.pid,
        "started": time.strftime("%Y-%m-%d %H:%M:%S")}
+if os.environ.get("WISP_NIGHT_SHIFT"):
+    rec["night_shift"] = os.environ["WISP_NIGHT_SHIFT"]
 write(rec)
 if os.path.exists(os.path.join(home, "fake-ack-lost")):
     os._exit(0)
@@ -184,10 +192,11 @@ code = leader.wait()
 rec.update(state="finished", exit=code, stopped_for_memory=False, survivors=0); write(rec)
 EOF
 # The run script: the same arguments, refusals, "Started ... as job ID," line and exit codes as
-# run-proposal-20261210.sh. It answers busy (75) while a llama-server of this home runs, as the real supervisor does,
-# or with ~/fake-busy; ~/fake-refuse makes the supervisor refuse (1); ~/fake-kill-night makes it kill its caller (the
-# night shift) once the job has started, before saying so; and with ~/fake-ack-lost or ~/fake-no-record (its
-# supervisor stopping before its "ok") it says what the real one says then: refused, exit 1, the folder left in place.
+# run-proposal-20261210.sh, and like it, it writes the night shift's mark into a new run's folder. It answers busy
+# (75) while a llama-server of this home runs, as the real supervisor does, or with ~/fake-busy; ~/fake-refuse makes
+# the supervisor refuse (1); ~/fake-kill-night makes it kill its caller (the night shift) once the job has started,
+# before saying so; and with ~/fake-ack-lost or ~/fake-no-record (its supervisor stopping before its "ok") it says
+# what the real one says then: refused, exit 1, the folder left in place.
 cat > "$T/repo/contest/run-proposal-20261210.sh" <<'EOF'
 #!/usr/bin/env bash
 RUNS="$HOME/astra-wisp/runs"; R=$(cd "$(dirname "$0")/.." && pwd)
@@ -209,6 +218,7 @@ if [[ -e $HOME/fake-refuse ]]; then
   echo "refused: the supervisor did not start the run (exit 1); its reason is above" >&2; exit 1
 fi
 mkdir -p "$FOLDER"; [[ ${CONFIG:-} ]] && cp "$CONFIG" "$FOLDER/config.toml"
+[[ ${CONFIG:-} && ${WISP_NIGHT_SHIFT:-} ]] && echo "$WISP_NIGHT_SHIFT" > "$FOLDER/night-shift-mark-20261212.txt"
 JOB=$(date +%Y%m%d-%H%M%S)-$RANDOM
 setsid python3 -I "$R/scripts/heretic-job-supervisor-20261210.py" "$FOLDER" "$JOB" "$R/fake-runner-20261212.py" \
   < /dev/null > /dev/null 2>&1 &
@@ -272,6 +282,13 @@ print("no" if state == "Z" else "yes")' "$1"
 }
 model_servers() { pgrep -f "$HOME/bin/llama-server .*--port 994" | wc -l; }
 starting_run() { python3 -I -c 'import json, sys; print((json.load(open(sys.argv[1])).get("starting") or {}).get("run"))' "$STATE"; }
+runner_pid() { pgrep -f "fake-runner-20261212.py $W/runs/$1\$" | head -n 1; }  # the run's job leader, or nothing
+last_refusal() { python3 -I -c 'import json, sys; r = json.load(open(sys.argv[1]))["refused"]; print(r[-1]["why"] if r else None)' "$STATE"; }
+relative_server() {  # another llama-server, started from its own folder with relative paths only, on port 9941: its pid in OTHER
+  (cd "$HOME/bin" && exec ./llama-server -c 'import time; time.sleep(600)' -m ../astra-wisp/models/other-20261212.gguf \
+    --port 9941 --alias "$TAG") < /dev/null > /dev/null 2>&1 &
+  OTHER=$!; sleep 0.5
+}
 
 new_home h1
 kit start --text-only "$W/models/other-20261212.gguf" > /dev/null
@@ -605,19 +622,18 @@ check "night's run" "$(field run)" wisp-ack-r2-20261212; check "job" "$(rec_get 
 check "the config moved to started/" "$(ls "$W/contest-queue/started" 2>/dev/null)" 01-wisp-ack-r2-20261212.toml
 check "refused" "$(count refused)" 0
 night tick "2027-01-09 07:00"; check "07:00 stops it as the night's own" "$(field resume)" wisp-ack-r2-20261212
-echo "   ... and when it stops before writing the record: nothing else starts while that job runs, and the run then carries on from its checkpoint"
+echo "   ... and when it stops before writing the record, the job is the night's all the same, known by its mark: nothing else starts while it runs, and stopped by someone else, it carries on another night"
 new_home h12; queue_config 01 wisp-norec-r2-20261212 1000; age_chat_log "2027-01-09 21:00"; touch "$HOME/fake-no-record"
 night tick "2027-01-09 22:30"; rm -f "$HOME/fake-no-record"; sleep 1
-check "refused" "$(count refused)" 0; check "the start waits on it" "$(starting_run)" wisp-norec-r2-20261212
-check "its config keeps its place" "$(queued_names)" "01-wisp-norec-r2-20261212.toml "
+check "refused" "$(count refused)" 0; check "night's run" "$(field run)" wisp-norec-r2-20261212; check "no record" "$(field job)" None
+check "no start left unsettled" "$(starting_run)" None
+check "the config moved to started/" "$(ls "$W/contest-queue/started" 2>/dev/null)" 01-wisp-norec-r2-20261212.toml
 queue_config 02 wisp-other-r2-20261212 4; night tick "2027-01-09 22:45"
 check "nothing else starts meanwhile" "$(runs)" 1
-pkill -TERM -f "fake-runner-20261212.py $W/runs/wisp-norec-r2-20261212"; sleep 1
-night tick "2027-01-09 23:00"; sleep 1
-check "it carries on" "$(field run)" wisp-norec-r2-20261212; check "as a carry-on" "$(field started_kind)" resume
-check "the config moved to started/" "$(ls "$W/contest-queue/started" 2>/dev/null)" 01-wisp-norec-r2-20261212.toml
-check "refused" "$(count refused)" 0
-night tick "2027-01-10 07:00"
+kill -TERM "$(runner_pid wisp-norec-r2-20261212)"; sleep 1
+night tick "2027-01-09 23:00"
+check "it carries on another night" "$(field resume)" wisp-norec-r2-20261212; check_has "hold" "$(field held_why)" "stopped by someone else"
+check "refused" "$(count refused)" 0; check "failed" "$(count failed)" 0
 
 echo "39. A chat kit whose stop leaves the model servers of a router that died (as main's does): nothing starts, the chat stays owed, and it isn't started beside them"
 new_home h13; touch "$HOME/fake-router" "$HOME/fake-stop-leaves-models"; kit start --text-only "$W/models/other-20261212.gguf" > /dev/null
@@ -667,9 +683,80 @@ night tick "2027-01-14 07:00"
 check "chat" "$(chat_is)" on; check "the same model, text only" "$(last_start)" "start --text-only $W/models/other-20261212.gguf"
 check "only the new model servers" "$(model_servers)" 2
 
-echo "43. Nothing left running"
-for h in h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16; do HOME=$T/$h kit stop > /dev/null; done; sleep 1
-check "stand-ins running" "$(pgrep -f "$T/" | wc -l)" 0
+echo "43. Another llama-server, started from its own folder with relative paths only, on another port, is seen for what it is: the chat isn't stopped for a run beside it, and at 07:00 the chat owed back waits for it"
+new_home h17; kit start --text-only "$W/models/other-20261212.gguf" > /dev/null
+queue_config 01 wisp-rel-r2-20261212 1000; age_chat_log "2027-01-14 21:00"
+relative_server; night tick "2027-01-14 22:30"
+check "chat" "$(chat_is)" on; check "runs started" "$(runs)" 0
+kill "$OTHER"; wait "$OTHER" 2>/dev/null
+night tick "2027-01-14 22:45"; sleep 1; check "night's run" "$(field run)" wisp-rel-r2-20261212
+relative_server; STARTS=$(starts); night tick "2027-01-15 07:00"
+check "the run stops to carry on" "$(field resume)" wisp-rel-r2-20261212
+check "no start tried" "$(starts)" "$STARTS"; check "chat" "$(chat_is)" off; check "still owed" "$(field chat_stopped)" True
+kill "$OTHER"; wait "$OTHER" 2>/dev/null
+night tick "2027-01-15 07:15"
+check "chat" "$(chat_is)" on; check "the same model, text only" "$(last_start)" "start --text-only $W/models/other-20261212.gguf"
+echo "   ... and so is a Heretic job started from its own folder: the night's run waits, and the chat isn't stopped"
+echo 'import time; time.sleep(600)' > "$HOME/x/heretic_headless.py"; age_chat_log "2027-01-15 21:00"
+(cd "$HOME/x" && exec python3 heretic_headless.py "$TAG") < /dev/null > /dev/null 2>&1 & OTHER=$!; sleep 0.5
+night tick "2027-01-15 22:30"
+check "chat" "$(chat_is)" on; check "night's run" "$(field run)" None; check "carries on" "$(field resume)" wisp-rel-r2-20261212
+kill "$OTHER"; wait "$OTHER" 2>/dev/null
+
+echo "44. The job supervisor stops after starting the job, before writing its record, and the job runs on: the night shift takes it on by its mark; 07:00 stops it, the chat comes back as it was, and the run carries on"
+new_home h18; kit start --text-only "$W/models/other-20261212.gguf" > /dev/null
+queue_config 01 wisp-adopt-r2-20261212 1000; queue_config 02 wisp-behind-r2-20261212 4; age_chat_log "2027-01-16 21:00"
+touch "$HOME/fake-no-record"; night tick "2027-01-16 22:30"; rm -f "$HOME/fake-no-record"; sleep 1
+LEADER=$(runner_pid wisp-adopt-r2-20261212)
+check "night's run" "$(field run)" wisp-adopt-r2-20261212; check "known by its leader" "$(field leader)" "$LEADER"
+check "no start left unsettled" "$(starting_run)" None; check "refused" "$(count refused)" 0
+check "the config moved to started/" "$(ls "$W/contest-queue/started" 2>/dev/null)" 01-wisp-adopt-r2-20261212.toml
+night tick "2027-01-16 22:45"; check "nothing else starts meanwhile" "$(runs)" 1
+night tick "2027-01-17 07:00"
+check "07:00 stops it" "$(alive "$LEADER")" no; check "it carries on" "$(field resume)" wisp-adopt-r2-20261212
+check "night's run" "$(field run)" None; check "failed" "$(count failed)" 0
+check "chat" "$(chat_is)" on; check "the same model, text only" "$(last_start)" "start --text-only $W/models/other-20261212.gguf"
+echo "   ... and chat-now stops such a job too: here a carry-on whose supervisor stopped before writing its record"
+age_chat_log "2027-01-17 21:00"; touch "$HOME/fake-no-record"; night tick "2027-01-17 22:30"; rm -f "$HOME/fake-no-record"; sleep 1
+LEADER=$(runner_pid wisp-adopt-r2-20261212)
+check "carried on, known by its mark" "$(field run)" wisp-adopt-r2-20261212; check "as a carry-on" "$(field started_kind)" resume
+night chat-now "2027-01-17 23:00"
+check "chat-now stops it" "$(alive "$LEADER")" no; check "chat" "$(chat_is)" on
+check "it carries on" "$(field resume)" wisp-adopt-r2-20261212; check "failed" "$(count failed)" 0
+
+echo "45. The job supervisor stops before writing the record, and the job leaves a checkpoint and ends before the night shift looks: the run carries on from its checkpoint instead of being refused"
+new_home h19; queue_config 01 wisp-brief-r2-20261212 2; age_chat_log "2027-01-18 21:00"
+touch "$HOME/fake-no-record"; night tick "2027-01-18 22:30"; rm -f "$HOME/fake-no-record"
+check "refused" "$(count refused)" 0; check "it carries on" "$(field resume)" wisp-brief-r2-20261212
+check "the config moved to started/" "$(ls "$W/contest-queue/started" 2>/dev/null)" 01-wisp-brief-r2-20261212.toml
+check "its outcome" "$(outcome_of wisp-brief-r2-20261212 "2027-01-18 22:35")" "carries on"
+night tick "2027-01-18 22:45"; sleep 1; night tick "2027-01-18 23:00"
+check "then it finishes" "$(count finished)" 1
+
+echo "46. A start is noted, then cut short before its run script runs, and the same run name is started by hand with another config: the hand-started job's record doesn't carry the start's mark, so it isn't taken for the night's, and the queued config isn't filed in started/"
+new_home h20; queue_config 01 wisp-hand-r2-20261212 4; age_chat_log "2027-01-19 21:00"
+state_set starting "{\"run\": \"wisp-hand-r2-20261212\", \"kind\": \"new\", \"config\": \"$W/contest-queue/01-wisp-hand-r2-20261212.toml\", \"mark\": \"20270119-223000-0badf00d\", \"at\": \"2027-01-19 22:30\", \"jobs\": [], \"fresh\": true}"
+printf 'n_trials = 3\nsave_directory = "models/wisp-hand-r2-20261212"\n' > "$HOME/x/by-hand.toml"
+bash "$T/repo/contest/run-proposal-20261210.sh" "$HOME/x/by-hand.toml" wisp-hand-r2-20261212 > /dev/null 2>&1
+wait_finished "$(ls "$W"/runs/wisp-hand-r2-20261212/jobs/*.json)"
+night tick "2027-01-19 22:45"
+check "not taken for the night's" "$(field run)" None; check "finished" "$(count finished)" 0
+check "not filed in started/" "$(ls "$W/contest-queue/started" 2>/dev/null)" ""
+check_has "refused: its name is taken" "$(last_refusal)" "already exists"
+echo "   ... nor is work left without a record in a folder the start didn't make (no mark of its own there)"
+new_home h21; queue_config 01 wisp-hand-r2-20261212 4; age_chat_log "2027-01-20 21:00"
+state_set starting "{\"run\": \"wisp-hand-r2-20261212\", \"kind\": \"new\", \"config\": \"$W/contest-queue/01-wisp-hand-r2-20261212.toml\", \"mark\": \"20270120-223000-0badf00d\", \"at\": \"2027-01-20 22:30\", \"jobs\": [], \"fresh\": true}"
+printf 'n_trials = 3\nsave_directory = "models/wisp-hand-r2-20261212"\n' > "$HOME/x/by-hand.toml"
+bash "$T/repo/contest/run-proposal-20261210.sh" "$HOME/x/by-hand.toml" wisp-hand-r2-20261212 > /dev/null 2>&1
+HREC=$(ls "$W"/runs/wisp-hand-r2-20261212/jobs/*.json); wait_finished "$HREC"; rm -f "$HREC"
+night tick "2027-01-20 22:45"
+check "not carried on" "$(field resume)" None; check "night's run" "$(field run)" None
+check "not filed in started/" "$(ls "$W/contest-queue/started" 2>/dev/null)" ""
+check_has "refused: its name is taken" "$(last_refusal)" "already exists"
+
+echo "47. Nothing left running"
+for h in h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16 h17 h18 h19 h20 h21; do HOME=$T/$h kit stop > /dev/null; done; sleep 1
+check "stand-ins running" "$(pgrep -f "$TAG" | wc -l)" 0
 
 echo
 if [[ $FAILS -eq 0 ]]; then echo "All checks passed."; exit 0; fi

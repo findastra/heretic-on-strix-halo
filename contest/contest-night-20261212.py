@@ -12,11 +12,14 @@ tick      What cron runs every 15 minutes. In the night window, 22:00 to 07:00 A
           chat is owed back until it answers: while it loads, or runs without answering, the next tick looks again,
           and if it doesn't answer by 09:00, the night shift stops trying and says so. It stops only a run it
           started, and starts only a chat it stopped or that Astra asked for: a run started by hand, or a chat that
-          was off already, it leaves alone. While another Heretic job or another llama-server of this account runs,
-          nothing starts, not even the chat it owes back (the model servers Wisp's chat starts in router mode are
-          part of the chat, not others). None of those may be left once the chat kit has stopped the chat (a chat
-          kit without router mode doesn't stop the ones a router that died left): while any are, nothing starts,
-          and the chat stays owed.
+          was off already, it leaves alone. While another Heretic job or another llama-server runs on this
+          computer, nothing starts, not even the chat it owes back. Each is known by what it is, whoever started
+          it, from whatever folder and with whatever arguments: a Heretic job by its command line, a llama-server
+          by its program's name (the model servers Wisp's chat starts in router mode are part of the chat, not
+          others, and a llama-server on the chat's port is left to the chat kit, which starts nothing while
+          anything listens there). None of the chat's model servers may be left once the chat kit has stopped the
+          chat (a chat kit without router mode doesn't stop the ones a router that died left): while any are,
+          nothing starts, and the chat stays owed.
 status    Prints the night shift's state as one JSON object: the window, the chat, the night's run and its trials,
           a start not settled yet, the run waiting to carry on, the queue, the runs that finished, failed or were
           refused at night ("refused" lists every refusal, a carry-on's attempts too), "outcomes" (each run's
@@ -42,15 +45,21 @@ Every run starts through run-proposal-20261210.sh, so the job supervisor, its GP
 run started by hand. The night shift writes down what it owes before it acts, so a tick cut short (a crash, a
 restart) is finished by the next one: a chat it stops is owed back from just before the stop, and a start is noted
 before the run script runs, with a mark of its own. The mark goes into the environment of every program that start
-runs (WISP_NIGHT_SHIFT=MARK), and the job supervisor passes it on to the whole job. Whatever the run script says,
-what the start left is looked at first (its supervisor can stop after starting the job, before saying so): a job
-record it left, with a process group that carries the mark or is gone, makes that job the night's, and its config
-moves to started/; while programs of that start still run, nothing else starts; work left in its new folder without
-a record carries on from there; and a new folder holding nothing a job began (nothing yet, its config.toml, an empty
-jobs/) is taken back, and the start is tried again.
+runs (WISP_NIGHT_SHIFT=MARK), and the job supervisor passes it on to the whole job; the run script writes it into the
+new run folder it makes, before anything runs there (night-shift-mark-20261212.txt), and the job supervisor writes
+it into the job's record ("night_shift"). Whatever the run script says, what the start left is looked at first (its
+supervisor can stop after starting the job, before saying so), and only by that mark, never by what is missing: the
+job record carrying it makes that job the night's, and its config moves to started/; with no such record, the job's
+processes, carrying the mark in the run's folder, make it the night's all the same (its supervisor stopped between
+starting it and writing the record), so 07:00, chat-now and pause stop it as any night's job; while other programs
+of that start still run, nothing else starts; work left without a job in the new folder that the start made (its
+mark is there) carries on from there, even when the run script called the start a refusal; and a new folder holding
+nothing a job began (nothing yet, its config.toml, the mark, an empty jobs/) is taken back, and the start is tried
+again. A job record or a folder without the start's mark is never taken for its own and never moves its config.
 
-The night's job is its leader (the process its record names, checked to be that same process by its start time in
-the same boot), its job supervisor, and the rest of its process group, the last two found by the mark. It counts as
+The night's job is its leader (the process its record names or, with no record, the one that leads the process group
+of the start's oldest process in the run's folder, checked to be that same process by its start time in the same
+boot), its job supervisor, and the rest of its process group, the last two found by the mark. It counts as
 running while any of them is alive, whatever its record says, and only they ever get a signal, each through a pidfd
 opened before the check: TERM to the leader, which its supervisor answers by stopping the rest of the group, then
 KILL if it still runs 60 s later. With no supervisor left, the night shift stops what is left of the group itself,
@@ -107,6 +116,7 @@ CHAT = os.path.join(REPO, "scripts", "wisp-chat", "wisp-chat-server-20261210.py"
 CHAT_SETTINGS = os.path.join(BASE, "chat", "wisp-chat-settings-20261212.json")  # the chat kit's, in router mode
 BOOT_ID = "/proc/sys/kernel/random/boot_id"  # a new id at every start of the computer
 MARK = "WISP_NIGHT_SHIFT"  # each start's own mark, in the environment of every program it runs
+MARK_FILE = "night-shift-mark-20261212.txt"  # in a new run's folder: the mark of the start whose run script made it
 DENVER = ZoneInfo("America/Denver")
 NIGHT_START = datetime.time(22, 0)
 NIGHT_END = datetime.time(7, 0)
@@ -121,9 +131,12 @@ CHAT_PORT = b"9931"
 ROUTER_MARK = b"LLAMA_SERVER_ROUTER_PORT=" + CHAT_PORT  # in each model server's environment, in router mode
 QUEUED = re.compile(r"(\d{2,4})-([a-z0-9]+(?:-[a-z0-9]+)*-\d{8})\.toml")
 STARTED_JOB = re.compile(r" as job (\S+?),")
-# A Heretic job's command line, as scripts/heretic-job-supervisor-20261210.py looks for one.
+# A Heretic job's command line, as scripts/heretic-job-supervisor-20261210.py looks for one; and the names that make
+# one among its first three words, as the chat kit looks for them (Heretic's own command, or a wrapper).
 HERETIC = re.compile(rb"^[^ ]*python[0-9.]* [^ ]*(heretic_headless|heretic-moe-experiments-[0-9]+|"
                      rb"heretic-thinking-block-[0-9]+)\.py")
+HERETIC_NAMES = re.compile(rb"heretic|heretic_headless\.py|heretic-moe-experiments-[0-9]+\.py|"
+                           rb"heretic-thinking-block-[0-9]+\.py")
 SUPERVISOR = b"heretic-job-supervisor"
 BUSY = 75
 # The Optuna journal records Heretic's study uses (optuna.storages.journal), as contest/export-results-20261210.py
@@ -250,6 +263,8 @@ def run_folder(run):
 
 
 def record(folder, job):
+    if not job:
+        return None  # a job taken on without its record
     try:
         with open(os.path.join(folder, "jobs", job + ".json"), encoding="utf-8") as f:
             rec = json.load(f)
@@ -264,6 +279,30 @@ def job_ids(folder):
         return sorted(name[:-5] for name in os.listdir(os.path.join(folder, "jobs")) if name.endswith(".json"))
     except OSError:
         return []
+
+
+def marked_job(folder, mark):
+    """The id of the job in a run folder whose record carries this start's mark (the job supervisor writes the mark it
+    was given into the record, as "night_shift") and a process group (written once the job runs), or None. A record
+    without the mark is another start's, or a job started by hand, however new it is."""
+    if not mark:
+        return None
+    for job in job_ids(folder):
+        rec = record(folder, job) or {}
+        group = rec.get("process_group")
+        if rec.get("night_shift") == mark and isinstance(group, int) and group > 0:
+            return job
+    return None
+
+
+def made_by(folder, mark):
+    """True when this start made the run's folder: its run script writes the mark it was given there (MARK_FILE)
+    right after making the folder, before anything runs in it."""
+    try:
+        with open(os.path.join(folder, MARK_FILE), encoding="utf-8") as f:
+            return bool(mark) and f.read().strip() == mark
+    except (OSError, ValueError):
+        return False
 
 
 def trials_done(folder):
@@ -334,8 +373,9 @@ def processes():
 
 
 def mine(argv):
-    """True when a program runs from this account's home: one of its arguments is a path under it. Keeps the checks
-    to the programs of the home the night shift works for."""
+    """True when a program runs from this account's home: one of its arguments is a path under it. Keeps the chat's
+    own checks (its model servers) to the home the night shift works for; what else uses the GPU is known by what it
+    is, wherever it runs from (gpu_users)."""
     home = os.fsencode(HOME + os.sep)
     return any(a.startswith(home) for a in argv)
 
@@ -405,6 +445,11 @@ def in_group(pid, state):
     return found is not None and found[1] != b"Z" and marked(pid, state.get("mark"))
 
 
+def is_supervisor(argv):
+    """True for a job supervisor's command line (python -I heretic-job-supervisor-20261210.py ...)."""
+    return any(os.path.basename(a).startswith(SUPERVISOR) for a in argv[1:3])
+
+
 def job_parts(state, procs):
     """The night's job as it runs now: (its leader or None, the rest of its group, its job supervisor or None)."""
     if not state.get("mark") or rebooted(state):
@@ -419,8 +464,7 @@ def job_parts(state, procs):
         elif group and pgid == group:
             if marked(pid, mark):
                 others.append(pid)
-        elif supervisor is None and any(os.path.basename(a).startswith(SUPERVISOR) for a in argv[1:3]) \
-                and marked(pid, mark):
+        elif supervisor is None and is_supervisor(argv) and marked(pid, mark):
             supervisor = pid
     return leader, others, supervisor
 
@@ -471,17 +515,22 @@ def leader_start(pid, mark):
         os.close(pidfd)
 
 
+def job_name(state):
+    """The night's job, for the log: "job ID", or how a job taken on without its record is known."""
+    return f"job {state['job']}" if state.get("job") else f"the job of process group {state.get('leader')} (no record)"
+
+
 def stop_job(now, state):
     """Stops the night's job: TERM to its leader, which its supervisor answers by stopping the rest of the group;
     once the leader is gone and no supervisor is left to do that, TERM to each process left of the group, as the
     supervisor would have done. KILL to any of them still running 60 s after its TERM. Waits up to 6 minutes for the
     job to be gone (1 minute when there is nothing to signal, as while its supervisor is already stopping it); True
     once it is."""
-    folder, job = run_folder(state["run"]), state["job"]
+    folder, job = run_folder(state["run"]), job_name(state)
     sent = {}  # pid: when its TERM went, or None once its KILL went too
     for i in range(73):
         procs = processes()
-        if not job_live(state, record(folder, job), procs):
+        if not job_live(state, record(folder, state.get("job")), procs):
             return True
         if i == 72 or (i >= 12 and not sent):
             break
@@ -497,10 +546,10 @@ def stop_job(now, state):
             if pid not in sent:
                 if send(pid, signal.SIGTERM, check):
                     sent[pid] = time.monotonic()
-                    say(now, f"job {job}: sent TERM to {what}")
+                    say(now, f"{job}: sent TERM to {what}")
             elif sent[pid] is not None and time.monotonic() - sent[pid] >= 60:
                 if send(pid, signal.SIGKILL, check):
-                    say(now, f"job {job}: still running 60 s after TERM; sent KILL to {what}")
+                    say(now, f"{job}: still running 60 s after TERM; sent KILL to {what}")
                 sent[pid] = None
         time.sleep(5)
     return False
@@ -559,18 +608,60 @@ def chat_settings(procs):
     return {"gguf": gguf, "text_only": b"--mmproj" not in argv}
 
 
-def others_on_gpu(procs):
-    """Another Heretic job, or a llama-server other than the chat's (its router on the chat's port, or one of its
-    model servers), among the programs of this home. (The job supervisor answers "busy" while any runs; this check
-    saves stopping the chat for nothing, and keeps the chat from starting beside another llama-server, which the
-    chat kit doesn't look for.)"""
-    for pid, pgid, state, argv in procs:
-        if state == b"Z" or not argv or not mine(argv):
+def heretic(argv):
+    """True for a Heretic job's command line, from whatever folder it runs: as the job supervisor looks for one
+    (HERETIC), or as the chat kit does (Heretic's own command, or a wrapper, among its first three words)."""
+    return bool(HERETIC.search(b" ".join(argv))) \
+        or any(HERETIC_NAMES.fullmatch(os.path.basename(a)) for a in argv[:3])
+
+
+def llama_server(pid, comm, argv):
+    """True for a llama-server, known by its program's own name, never by where its files are or how it was started:
+    its /proc/PID/comm (the name it was started by), the file it runs (when that can be read), or its argv[0]."""
+    names = [comm, os.path.basename(argv[0]) if argv else b""]
+    try:
+        names.append(os.path.basename(os.readlink(f"/proc/{pid}/exe".encode()).removesuffix(b" (deleted)")))
+    except OSError:
+        pass  # another account's process, say
+    return any(name.startswith(b"llama-server") for name in names)
+
+
+def gpu_users():
+    """The Heretic jobs and llama-servers running on this computer, whoever runs them, from whatever folder and with
+    whatever arguments: (pid, "heretic" or "llama-server", argv)."""
+    found = []
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
             continue
-        if HERETIC.search(b" ".join(argv)):
+        try:
+            with open(f"/proc/{entry}/stat", "rb") as f:
+                st = f.read().rsplit(b")", 1)[1].split()[0]
+            with open(f"/proc/{entry}/comm", "rb") as f:
+                comm = f.read().rstrip(b"\n")
+            with open(f"/proc/{entry}/cmdline", "rb") as f:
+                cmdline = f.read()
+        except (OSError, IndexError):
+            continue
+        if st == b"Z":
+            continue
+        argv = cmdline.rstrip(b"\0").split(b"\0") if cmdline else []
+        if heretic(argv):
+            found.append((int(entry), "heretic", argv))
+        elif llama_server(int(entry), comm, argv):
+            found.append((int(entry), "llama-server", argv))
+    return found
+
+
+def others_on_gpu():
+    """Another Heretic job, or a llama-server other than the chat's (its router or server on the chat's port, or one
+    of its model servers), on this computer, known by what it is (gpu_users). A llama-server on the chat's port is
+    left to the chat kit, which starts nothing while anything listens there. (The job supervisor answers "busy" while
+    a Heretic job or llama-server of this account runs; this check saves stopping the chat for nothing, and keeps the
+    chat from starting beside another llama-server, which the chat kit doesn't look for.)"""
+    for pid, what, argv in gpu_users():
+        if what == "heretic":
             return "another Heretic job"
-        if os.path.basename(argv[0]) == b"llama-server" and not on_port(argv, CHAT_PORT) \
-                and not chat_model_server(pid):
+        if not on_port(argv, CHAT_PORT) and not chat_model_server(pid):
             return "another llama-server"
     return None
 
@@ -700,17 +791,20 @@ def file_owed(now, state):
 
 
 def take_back(now, folder):
-    """Removes a new run's folder that holds nothing a job began: nothing yet, its config.toml, or that and an empty
-    jobs/ (the run script or the job supervisor stopped before any job started). True when the folder is gone."""
+    """Removes a new run's folder that holds nothing a job began: nothing yet, its config.toml and the start's mark,
+    or those and an empty jobs/ (the run script or the job supervisor stopped before any job started). True when the
+    folder is gone."""
     jobs = os.path.join(folder, "jobs")
     try:
         names = set(os.listdir(folder))
-        if not names <= {"config.toml", "jobs"} or ("jobs" in names and (not os.path.isdir(jobs) or os.listdir(jobs))):
+        if not names <= {"config.toml", MARK_FILE, "jobs"} \
+                or ("jobs" in names and (not os.path.isdir(jobs) or os.listdir(jobs))):
             return False
         if "jobs" in names:
             os.rmdir(jobs)
-        if "config.toml" in names:
-            os.remove(os.path.join(folder, "config.toml"))
+        for name in ("config.toml", MARK_FILE):
+            if name in names:
+                os.remove(os.path.join(folder, name))
         os.rmdir(folder)
     except FileNotFoundError:
         return not os.path.exists(folder)
@@ -734,12 +828,15 @@ def finish_start(now, state):
     file_owed(now, state)
 
 
-def took_job(now, state, job):
+def took_job(now, state, job, group=None):
     """Puts the job that the start noted in state["starting"] began on record as the night's job (with its leader's
-    process number and start time, and this boot), then files its config in started/."""
+    process number and start time, and this boot), then files its config in started/. The job is its record's
+    (JOB), or, for a job whose supervisor stopped before writing its record (JOB None), its process group's (GROUP,
+    found by the start's mark)."""
     intent = state["starting"]
     run, kind, mark = intent["run"], intent["kind"], intent["mark"]
-    group = (record(run_folder(run), job) or {}).get("process_group")
+    if job:
+        group = (record(run_folder(run), job) or {}).get("process_group")
     group = group if isinstance(group, int) and group > 0 else None
     state.update(run=run, job=job, mark=mark, boot=intent.get("boot"), leader=group,
                  leader_start=leader_start(group, mark), started_kind=kind, resume_from=intent.get("from"), note=None)
@@ -747,7 +844,9 @@ def took_job(now, state, job):
         state.pop("resume", None)
     intent["outcome"] = "started"
     save_state(state)  # first: the night's job is on record before anything else can fail
-    say(now, f"{'carried on' if kind == 'resume' else 'started'} {run} as job {job}")
+    say(now, f"{'carried on' if kind == 'resume' else 'started'} {run} as "
+             + (f"job {job}" if job else f"the job of process group {group}, which has no record: its job supervisor "
+                                          "stopped before writing one, so nothing watches its memory"))
     finish_start(now, state)
 
 
@@ -778,29 +877,110 @@ def refuse(now, state, detail):
     finish_start(now, state)
 
 
+def unrecorded_group(folder, mark, procs):
+    """The process group of a job that this start began but no record names (its supervisor stopped between starting
+    the job and writing the record), found by the start's mark: the group of the oldest live process that carries the
+    mark and works in the run's folder, where the job supervisor starts each job (the run script and the supervisor
+    work in the home folder), and isn't a job supervisor. None when there is none."""
+    if not mark:
+        return None
+    where = os.fsencode(os.path.realpath(folder))
+    found = []
+    for pid, pgid, st, argv in procs:
+        if st == b"Z" or is_supervisor(argv) or not marked(pid, mark):
+            continue
+        try:
+            if os.readlink(f"/proc/{pid}/cwd".encode()) != where:
+                continue
+        except OSError:
+            continue
+        begun = start_time(pid)
+        if begun is not None and begun[1] != b"Z":
+            found.append((begun[0], pid, pgid))
+    return min(found)[2] if found else None
+
+
+def start_at_work(mark):
+    """True while any program of a start runs: a process carrying its mark."""
+    return any(st != b"Z" and marked(pid, mark) for pid, pgid, st, argv in processes())
+
+
 def find_started(state):
-    """What the start noted in state["starting"] left: (JOB, False) for a job it began (a job record that wasn't there
-    before the start, with a process group, whose group carries the start's mark or is gone), else (None, True) while
-    programs of that start still run, else (None, False)."""
+    """The job that the start noted in state["starting"] began, known by the start's mark alone, never by what is
+    missing (a record that wasn't there before, a process group that is gone): (JOB, None) for the job whose record
+    carries the mark; else (None, GROUP) for a job of that start running without a record (unrecorded_group); else
+    (None, None)."""
     intent = state["starting"]
-    folder, mark, procs = run_folder(intent["run"]), intent["mark"], processes()
-    known = intent.get("jobs") if isinstance(intent.get("jobs"), list) else []
-    for job in sorted(set(job_ids(folder)) - set(known), reverse=True):
-        group = (record(folder, job) or {}).get("process_group")
-        if not isinstance(group, int) or group <= 0:
-            continue  # the supervisor writes a process group only once the job runs: no job began there
-        members = [pid for pid, pgid, st, argv in procs if st != b"Z" and pgid == group]
-        if not members or any(marked(pid, mark) for pid in members):  # its group is gone, or this start's
-            return job, False
-    return None, any(st != b"Z" and marked(pid, mark) for pid, pgid, st, argv in procs)
+    folder, mark = run_folder(intent["run"]), intent["mark"]
+    job = marked_job(folder, mark)
+    if job:
+        return job, None
+    return None, unrecorded_group(folder, mark, processes())
+
+
+def settle_start(now, state, said=None, detail=None):
+    """Settles the start noted in state["starting"] by what it left, looked at before its run script is believed.
+    said is what the run script answered: "started" (detail: the job it named), "busy", or "refused" (detail: its
+    last words); None when no tick lived to hear it, or it took over 15 minutes. A job of the start becomes the
+    night's job (find_started); while other programs of the start still run, the note stays and nothing else starts;
+    work left without a job in the new folder that the start made (its mark is there) carries on from there, whatever
+    the run script said; a new folder holding nothing a job began is taken back; and only then is the run script
+    believed: busy, the start is dropped (the next tick tries again); refused, the refusal is booked; and a start that
+    began nothing is dropped, so it is tried again. Returns "started", "waiting", "carries on", "refused" or
+    "dropped"."""
+    intent = state["starting"]
+    run = intent["run"]
+    folder = run_folder(run)
+    job, group = find_started(state)
+    if job or group:
+        began = f"job {job}" if job else "a job"
+        if said is None:
+            say(now, f"the start of {run} at {intent['at']} began {began}, which wasn't put on record then")
+        elif said != "started":
+            say(now, f"run-proposal-20261210.sh said {run} didn't start ({detail or 'the GPU is busy'}), but this "
+                     f"start began {began}; it is the night's job")
+        took_job(now, state, job, group)
+        return "started"
+    if start_at_work(intent["mark"]):
+        note(now, state, f"the start of {run} at {intent['at']} is still at work, so nothing else starts yet")
+        return "waiting"
+    if made_by(folder, intent["mark"]) and os.path.isdir(os.path.join(folder, "checkpoints")) \
+            and not state.get("resume"):
+        # A job of this start ran in the folder the start made, without a job record (its supervisor stopped between
+        # starting the job and writing the record), and has ended: the run carries on from its checkpoint, rather
+        # than being refused now, or later as a name in use.
+        say(now, f"the start of {run} at {intent['at']} left a checkpoint in {folder} but no job record; the run "
+                 "carries on from there")
+        state["resume"] = run
+        intent["outcome"] = "started"
+        save_state(state)
+        finish_start(now, state)
+        return "carries on"
+    if intent.get("fresh"):
+        take_back(now, folder)
+    if said == "busy":
+        state.pop("starting")
+        note(now, state, f"the GPU is busy, so {run} waits")
+        save_state(state)
+        return "waiting"
+    if said == "started":
+        said, detail = "refused", f"run-proposal-20261210.sh said it started job {detail}, but no job record or " \
+                                  "process carries this start's mark"
+    if said == "refused" or intent.get("timed_out"):
+        refuse(now, state, detail if said == "refused" else "run-proposal-20261210.sh took over 15 minutes")
+        return "refused"
+    say(now, f"the start of {run} at {intent['at']} began nothing; it is tried again")
+    state.pop("starting")
+    save_state(state)
+    return "dropped"
 
 
 def recover(now, state):
     """Finishes a start that an earlier tick noted (state["starting"]) but didn't live to finish, or that is still at
-    work: a job it began becomes the night's job, a config it left in the queue moves where it belongs, work left in
-    its new folder without a job record carries on from there, and a start that began nothing is dropped (its new
-    folder taken back), so it is tried again. While programs of that start still run, the note stays and nothing new
-    starts."""
+    work (settle_start): a job it began becomes the night's job, a config it left in the queue moves where it
+    belongs, work left without a job in the new folder it made carries on from there, and a start that began nothing
+    is dropped (its new folder taken back), so it is tried again. While other programs of that start still run, the
+    note stays and nothing new starts."""
     intent = state.get("starting")
     if intent is None:
         return
@@ -809,60 +989,39 @@ def recover(now, state):
         state.pop("starting")
         save_state(state)
         return
-    if not intent.get("outcome") and state.get("job") and state.get("mark") == intent["mark"]:
+    if not intent.get("outcome") and state.get("run") and state.get("mark") == intent["mark"]:
         intent["outcome"] = "started"  # the job is on record; only its config's move is left
     if intent.get("outcome"):
         finish_start(now, state)
         return
-    run = intent["run"]
-    folder = run_folder(run)
-    job, at_work = find_started(state)
-    if job:
-        say(now, f"the start of {run} at {intent['at']} began job {job}, which wasn't put on record then")
-        took_job(now, state, job)
-        return
-    if at_work:
-        note(now, state, f"the start of {run} at {intent['at']} is still at work, so nothing else starts yet")
-        return
-    if intent.get("fresh") and os.path.isdir(os.path.join(folder, "checkpoints")) and not state.get("resume"):
-        # A job ran in the new folder without a job record (its supervisor stopped between starting the job and
-        # writing the record): the run carries on from its checkpoint, rather than being refused as a name in use.
-        say(now, f"the start of {run} at {intent['at']} left a checkpoint in {folder} but no job record; the run "
-                 "carries on from there")
-        state["resume"] = run
-        intent["outcome"] = "started"
-        save_state(state)
-        finish_start(now, state)
-        return
-    if intent.get("fresh"):
-        take_back(now, folder)
-    if intent.get("timed_out"):
-        refuse(now, state, "run-proposal-20261210.sh took over 15 minutes")
-        return
-    say(now, f"the start of {run} at {intent['at']} began nothing; it is tried again")
-    state.pop("starting")
-    save_state(state)
+    settle_start(now, state)
 
 
 def settle(now, state):
     """Brings the state up to date with the night's own job. True while that job is running."""
-    run, job = state.get("run"), state.get("job")
-    if not run or not job:
+    run = state.get("run")
+    if not run:
         return False
     folder = run_folder(run)
-    rec, procs = record(folder, job), processes()
+    if not state.get("job"):  # taken on without its record: a supervisor that was only slow may have written it since
+        late = marked_job(folder, state.get("mark"))
+        if late:
+            state["job"] = late
+            save_state(state)
+    job = job_name(state)
+    rec, procs = record(folder, state.get("job")), processes()
     if job_live(state, rec, procs):
         leader, others, supervisor = job_parts(state, procs)
         if leader or supervisor:
             return True
         # Its leader is gone, and its supervisor, which would stop what is left of its group before letting the GPU
         # lock go: so the night shift does.
-        say(now, f"job {job}: its leader and its job supervisor are gone, but {len(others)} process(es) of its group "
+        say(now, f"{job}: its leader and its job supervisor are gone, but {len(others)} process(es) of its group "
                  "are left; the night shift stops them, as the supervisor would have")
         if not stop_job(now, state):
-            note(now, state, f"job {job}: couldn't stop what is left of it yet; the next tick tries again")
+            note(now, state, f"{job}: couldn't stop what is left of it yet; the next tick tries again")
             return True
-        rec = record(folder, job)
+        rec = record(folder, state.get("job"))
     done, total = trials_done(folder), n_trials(folder)
     finished = bool(rec) and rec.get("state") == "finished"
     code = rec.get("exit") if finished else None
@@ -967,7 +1126,7 @@ def chat_back(now, state):
                              "tries again")
             return 1
         say(now, "stopped what was left of Wisp's chat (its model servers, with no router), to start it again")
-    other = others_on_gpu(procs)
+    other = others_on_gpu()
     if other:
         note(now, state, f"{other} is running, so Wisp's chat waits; the next tick tries again")
         return 1
@@ -987,10 +1146,11 @@ def chat_back(now, state):
 
 def start_run(args, mark):
     """("started", job), ("busy", None), ("refused", the run script's last words) or ("timeout", None). Every program
-    the run script starts, the job supervisor and the job included, carries mark in its environment (MARK)."""
+    the run script starts, the job supervisor and the job included, carries mark in its environment (MARK). The run
+    script works in the home folder, so of that start's programs only the job works in the run's folder."""
     try:
         result = subprocess.run(["bash", RUN_PROPOSAL, *args], stdin=subprocess.DEVNULL, capture_output=True,
-                                text=True, timeout=900, env=dict(os.environ, **{MARK: mark}))
+                                text=True, timeout=900, env=dict(os.environ, **{MARK: mark}), cwd=HOME)
     except subprocess.TimeoutExpired:
         return "timeout", None
     if result.returncode == 0:
@@ -1008,8 +1168,8 @@ def start_night_run(now, state, kind, run, config):
     """Starts (or carries on) one run, stopping the chat first if it has been idle 30 minutes. Returns "started",
     "waiting" (the chat is in use or the GPU busy: the next tick tries again), "refused" or "failed"."""
     idle = chat_idle_for(now)  # first: asking the chat kit anything must not count as using the chat
+    other = others_on_gpu()
     procs = processes()
-    other = others_on_gpu(procs)
     if other:
         note(now, state, f"{other} is running, so {run} waits")
         return "waiting"
@@ -1039,38 +1199,20 @@ def start_night_run(now, state, kind, run, config):
     folder = run_folder(run)
     mark = f"{now:%Y%m%d-%H%M%S}-{secrets.token_hex(4)}"
     state["starting"] = {"run": run, "kind": kind, "config": config, "mark": mark, "at": f"{now:%Y-%m-%d %H:%M}",
-                         "boot": boot_id(), "jobs": job_ids(folder),
-                         "from": trials_done(folder) if kind == "resume" else None,
+                         "boot": boot_id(), "from": trials_done(folder) if kind == "resume" else None,
                          "fresh": kind == "new" and not os.path.exists(folder)}
     save_state(state)  # first: a start this tick doesn't live to record is found again by its mark
     outcome, detail = start_run(["--resume", run] if kind == "resume" else [config, run], mark)
-    if outcome == "started":
-        took_job(now, state, detail)
-        return "started"
     if outcome == "timeout":
         state["starting"]["timed_out"] = True
         save_state(state)
         say(now, f"run-proposal-20261210.sh took over 15 minutes to start {run}; the next tick looks at what it left")
         return "failed"
-    # The run script says nothing started, but the job supervisor can stop after starting the job and before saying
-    # so (the run script then calls it a refusal): what this start left is looked at before that is believed.
-    job, at_work = find_started(state)
-    if job:
-        say(now, f"run-proposal-20261210.sh said {run} didn't start ({detail or 'the GPU is busy'}), but this start "
-                 f"began job {job}; it is the night's job")
-        took_job(now, state, job)
-        return "started"
-    if at_work:
-        note(now, state, f"run-proposal-20261210.sh said {run} didn't start, but programs of this start still run, "
-                         "so nothing else starts until they are done")
-        return "waiting"
-    if outcome == "busy":
-        state.pop("starting")
-        note(now, state, f"the GPU is busy, so {run} waits")
-        save_state(state)
-        return "waiting"
-    refuse(now, state, detail)
-    return "refused"
+    # Whatever the run script says, what this start left is looked at first, by its mark: the job supervisor can stop
+    # after starting the job and before saying so (the run script then calls it a refusal), and that job can even
+    # have ended already, leaving its checkpoint.
+    result = settle_start(now, state, outcome, detail)
+    return "waiting" if result == "carries on" else result
 
 
 def stop_for(now, state, why):
@@ -1080,7 +1222,7 @@ def stop_for(now, state, why):
         state["stopping"] = True
         save_state(state)
     if not stop_job(now, state):
-        note(now, state, f"job {state['job']}: couldn't stop it yet; the next tick tries again")
+        note(now, state, f"{job_name(state)}: couldn't stop it yet; the next tick tries again")
         return False
     settle(now, state)
     return True
@@ -1185,8 +1327,9 @@ def status(now):
     night_run = None
     if run:
         folder = run_folder(run)
-        rec = record(folder, state.get("job") or "")
-        night_run = {"run": run, "job": state.get("job"), "state": rec.get("state") if rec else None,
+        job = state.get("job") or marked_job(folder, state.get("mark"))  # None: taken on without its record
+        rec = record(folder, job)
+        night_run = {"run": run, "job": job, "state": rec.get("state") if rec else None,
                      "live": job_live(state, rec, procs), "trials_done": trials_done(folder),
                      "n_trials": n_trials(folder)}
     starting = state.get("starting") if isinstance(state.get("starting"), dict) else None

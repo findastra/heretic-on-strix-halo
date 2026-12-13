@@ -3,9 +3,10 @@
 (Linux only: the supervisor part uses process groups and /proc):
 
 1. heretic-job-supervisor-20261210.py with a stand-in job, a temporary lock file and its own folder: the job's exit
-   status comes through; a worker the job leaves behind is stopped before the lock goes; a busy lock gives 75 and
-   starts nothing; low memory stops a job that ignores TERM (KILL after the grace); a background start returns at
-   once, the lock stays held while the job runs, and the job's record says finished when it ends.
+   status comes through; a worker the job leaves behind is stopped before the lock goes; the record keeps the night
+   shift's mark when it was given one; a busy lock gives 75 and starts nothing; low memory stops a job that ignores
+   TERM (KILL after the grace); a background start returns at once, the lock stays held while the job runs, and the
+   job's record says finished when it ends.
 2. splice-model-20261210.py: a selection is taken from the base byte for byte; a regex that selects nothing, or a
    selected tensor the base doesn't have, writes nothing and exits 1.
 3. diff-abliteration-20261210.py: a clean pair passes (the MTP head the only omission; row and column norms for
@@ -124,6 +125,17 @@ def check_supervisor(root):
           f"supervisor: the job's exit status comes through (exit {code}, record {record.get('exit')})")
     check(not worker_alive() and record["survivors"] == 0, "supervisor: the worker the job left behind was stopped")
     check(lock_is_free(lock), "supervisor: the lock is free once the job is gone")
+
+    time.sleep(1.1)  # a job's id is the time to the second and the supervisor's pid, here this check's own
+    os.environ[sup.NIGHT_MARK] = "20261213-223000-0badf00d"
+    try:
+        start("quick")
+    finally:
+        del os.environ[sup.NIGHT_MARK]
+    unmarked, marked = records()[0], records()[-1]
+    check(len(records()) == 2 and marked.get("night_shift") == "20261213-223000-0badf00d"
+          and "night_shift" not in unmarked,
+          "supervisor: a job's record keeps the night shift's mark when the supervisor was given one, and only then")
 
     holder = os.open(lock, os.O_RDWR)
     fcntl.flock(holder, fcntl.LOCK_EX | fcntl.LOCK_NB)

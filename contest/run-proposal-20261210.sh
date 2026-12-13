@@ -8,7 +8,10 @@
 # CONFIG is the config.toml that check-proposal-20261210.py PROPOSAL --emit-config RUN_NAME wrote for this run.
 # The script checks it again, refuses if ~/astra-wisp/runs/RUN_NAME already exists (each run gets a new, empty
 # folder: in an old one Heretic would carry on that folder's run), makes the folder and copies the config in as
-# config.toml. Then it starts the run through the job supervisor, from the same copy of the repo as this script:
+# config.toml. Started by the night shift (contest-night-20261212.py), whose mark for the start is in WISP_NIGHT_SHIFT,
+# it also writes that mark there, as night-shift-mark-20261212.txt, before anything runs in the folder: work left
+# there is then known as that start's. Then it starts the run through the job supervisor, from the same copy of the
+# repo as this script:
 #
 #   bash REPO/scripts/start-heretic-job-20261210.sh FOLDER LOG RUNNER
 #
@@ -17,7 +20,8 @@
 # (~/astra-wisp/gpu-20261210.lock, shared with Wisp's chat) before it starts anything, refuses while Wisp's chat or
 # another Heretic job runs, stops the job's whole process group if free memory falls under 3 GiB, and writes a job
 # record in FOLDER/jobs/. The output goes to ~/astra-wisp/logs/RUN_NAME-YYYYMMDD.log (the America/Denver date it
-# starts). When nothing starts, a new run's folder is taken away again, if it holds nothing but its config.toml.
+# starts). When nothing starts, a new run's folder is taken away again, if it holds nothing but its config.toml (and
+# the night shift's mark).
 #
 # The run stops at Heretic's trial menu: the config leaves trial_index unset, because saving a trial is Astra's call.
 #
@@ -35,6 +39,7 @@ START="$REPO/scripts/start-heretic-job-20261210.sh"
 ABLITERATION="heretic.modifiers.abliteration.Abliteration"
 ARA="heretic.modifiers.ara.ARA"
 BUSY=75
+MARK_FILE=night-shift-mark-20261212.txt  # in a new run's folder: the night shift's mark for the start that made it
 
 usage() {
   echo "Usage: $0 CONFIG RUN_NAME" >&2
@@ -100,17 +105,20 @@ mkdir -p "$RUNS" "$LOGS"
 if [[ $MODE == new ]]; then
   mkdir "$FOLDER"  # fails if the folder appeared meanwhile
   cp "$CONFIG" "$FOLDER/config.toml"
+  if [[ -n ${WISP_NIGHT_SHIFT:-} ]]; then
+    printf '%s\n' "$WISP_NIGHT_SHIFT" >"$FOLDER/$MARK_FILE"
+  fi
 fi
 
-# A new run's folder goes again when nothing started: it then holds only its config.toml. The supervisor makes jobs/
-# only once it has the lock, right before it starts the job, and it can stop after starting the job and before
-# saying so: a folder with more than the config stays as it is, config.toml included, for the job that may be there.
+# A new run's folder goes again when nothing started: it then holds only its config.toml (and the night shift's mark).
+# The supervisor makes jobs/ only once it has the lock, right before it starts the job, and it can stop after starting
+# the job and before saying so: a folder with more stays as it is, config.toml included, for the job that may be there.
 take_back() {
   if [[ $MODE == new ]]; then
     local held
-    held=$(ls -A "$FOLDER" 2>/dev/null || true)
-    if [[ -z $held || $held == config.toml ]]; then
-      rm -f "$FOLDER/config.toml"
+    held=$(ls -A "$FOLDER" 2>/dev/null | grep -v -x -F -e config.toml -e "$MARK_FILE" || true)
+    if [[ -z $held ]]; then
+      rm -f "$FOLDER/config.toml" "$FOLDER/$MARK_FILE"
       rmdir "$FOLDER" 2>/dev/null || true
     else
       echo "note: $FOLDER was left in place; it holds more than its config.toml," \
