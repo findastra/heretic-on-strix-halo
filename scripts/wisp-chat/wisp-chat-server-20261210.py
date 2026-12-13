@@ -55,8 +55,10 @@ CONTROL_LOCK = os.path.join(BASE, "chat", "wisp-chat-control-20261210.lock")
 LOG = os.path.join(BASE, "logs", "wisp-chat-server-20261210.log")
 PORT = 9931
 URL = f"http://127.0.0.1:{PORT}/"
-CONTEXT = 65536  # tokens; Qwen3.6's cache for this is about 1.3 GiB (10 full-attention layers, 2 KV heads of 256)
-HEADROOM_GIB = 12  # the context cache, compute buffers and the rest, on top of the GGUF and vision files' size
+# Tokens: Qwen3.6's full trained length (2026-12-13: Astra's chat outgrew 65,536). Only the 10 full-attention layers keep
+# a cache that grows with it, 2 KV heads of 256 numbers each, keys and values, in f16: 20 KiB a token, 5 GiB in all.
+CONTEXT = 262144
+HEADROOM_GIB = 16  # the context cache (5 GiB), compute buffers and the rest, on top of the GGUF and vision files' size
 LOAD_TIMEOUT_S = 300
 LOCK_BUSY = 75
 
