@@ -11,7 +11,8 @@ tick      What cron runs every 15 minutes. In the night window, 22:00 to 07:00 A
           from its checkpoint the next night, losing at most the trial in progress) and starts the chat again; if
           the chat isn't back by 09:00, it stops trying and says so. It stops only a run it started, and starts only
           a chat it stopped or that Astra asked for: a run started by hand, or a chat that was off already, it
-          leaves alone. While another Heretic job or another llama-server of this account runs, nothing starts.
+          leaves alone. While another Heretic job or another llama-server of this account runs, nothing starts
+          (the model servers Wisp's chat starts in router mode are part of the chat, not others).
 status    Prints the night shift's state as one JSON object: the window, the chat, the night's run and its trials,
           the run waiting to carry on, the queue, the runs that finished, failed or were refused at night, any hold,
           and "attention": one line for each thing Astra should hear about.
@@ -81,6 +82,7 @@ TICK_LOCK = os.path.join(NIGHT, "tick-20261212.lock")
 CHAT_LOG = os.path.join(LOGS, "wisp-chat-server-20261210.log")
 RUN_PROPOSAL = os.path.join(HERE, "run-proposal-20261210.sh")
 CHAT = os.path.join(REPO, "scripts", "wisp-chat", "wisp-chat-server-20261210.py")
+CHAT_SETTINGS = os.path.join(BASE, "chat", "wisp-chat-settings-20261212.json")  # the chat kit's, in router mode
 DENVER = ZoneInfo("America/Denver")
 NIGHT_START = datetime.time(22, 0)
 NIGHT_END = datetime.time(7, 0)
@@ -92,6 +94,7 @@ MAX_REFUSALS = 2  # refusals in one night before nothing more starts that night
 MAX_CARRY_ON_REFUSALS = 3  # refusals in a row before a run that carries on is given up
 DAY = 86400
 CHAT_PORT = b"9931"
+ROUTER_MARK = b"LLAMA_SERVER_ROUTER_PORT=" + CHAT_PORT  # in each model server's environment, in router mode
 QUEUED = re.compile(r"(\d{2,4})-([a-z0-9]+(?:-[a-z0-9]+)*-\d{8})\.toml")
 STARTED_JOB = re.compile(r" as job (\S+?),")
 # A Heretic job's command line, as scripts/heretic-job-supervisor-20261210.py looks for one.
@@ -402,8 +405,34 @@ def chat_server(procs):
     return None
 
 
+def chat_model_server(pid):
+    """True when pid is one of the model servers Wisp's chat starts in router mode: its environment names the chat's
+    port as its router's. (The router itself has no such variable: the chat kit leaves llama.cpp's own out.)"""
+    try:
+        with open(f"/proc/{pid}/environ", "rb") as f:
+            return ROUTER_MARK in f.read().split(b"\0")
+    except OSError:
+        return False
+
+
+def chat_model_servers(procs):
+    """The pids of the chat's model servers among the programs of this home."""
+    return [pid for pid, pgid, state, argv in procs
+            if state != b"Z" and argv and mine(argv) and os.path.basename(argv[0]) == b"llama-server"
+            and chat_model_server(pid)]
+
+
 def chat_settings(argv):
-    """The model and the pictures setting the chat runs with, read from its command line."""
+    """The model and the pictures setting the chat runs with: read from its command line, or in router mode (its
+    models come from a preset file) from the settings the chat kit writes at each start (CHAT_SETTINGS)."""
+    if b"--models-preset" in argv:
+        try:
+            with open(CHAT_SETTINGS, encoding="utf-8") as f:
+                saved = json.load(f)
+            gguf = saved.get("gguf")
+            return {"gguf": gguf if isinstance(gguf, str) else None, "text_only": saved.get("text_only") is True}
+        except (OSError, ValueError, AttributeError):
+            return {"gguf": None, "text_only": False}  # the chat's defaults
     gguf = None
     for a, b in zip(argv, argv[1:]):
         if a in (b"-m", b"--model"):
@@ -412,14 +441,16 @@ def chat_settings(argv):
 
 
 def others_on_gpu(procs):
-    """Another Heretic job, or a llama-server other than the chat's, among the programs of this home. (The job
-    supervisor answers "busy" while any runs; this check saves stopping the chat for nothing.)"""
+    """Another Heretic job, or a llama-server other than the chat's (its router on the chat's port, or one of its
+    model servers), among the programs of this home. (The job supervisor answers "busy" while any runs; this check
+    saves stopping the chat for nothing.)"""
     for pid, pgid, state, argv in procs:
         if state == b"Z" or not argv or not mine(argv):
             continue
         if HERETIC.search(b" ".join(argv)):
             return "another Heretic job"
-        if os.path.basename(argv[0]) == b"llama-server" and not on_port(argv, CHAT_PORT):
+        if os.path.basename(argv[0]) == b"llama-server" and not on_port(argv, CHAT_PORT) \
+                and not chat_model_server(pid):
             return "another llama-server"
     return None
 
@@ -433,12 +464,13 @@ def chat(args, timeout):
 
 
 def chat_state(procs=None):
-    """The chat kit's status: "on", "loading", "off", "stuck" (its server runs but doesn't answer properly) or
-    "unknown"."""
+    """The chat kit's status: "on", "loading", "off", "stuck" (its server runs but doesn't answer properly, or only
+    its model servers are left) or "unknown"."""
     result = chat(["status"], 60)
     code = result.returncode if result else None
     if code == 1:
-        return "stuck" if chat_server(processes() if procs is None else procs) else "off"
+        procs = processes() if procs is None else procs
+        return "stuck" if chat_server(procs) or chat_model_servers(procs) else "off"
     return {0: "on", 3: "loading"}.get(code, "unknown")
 
 

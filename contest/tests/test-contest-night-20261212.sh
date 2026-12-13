@@ -22,11 +22,15 @@ FAILS=0
 # The chat kit: the same commands and exit codes as scripts/wisp-chat/wisp-chat-server-20261210.py (status 0 on, 1
 # not answering; stop 0; start 75 while the GPU is busy). Its chat is a real process, ~/bin/llama-server (python3
 # under that name), with -m GGUF --port 9931 and --mmproj unless --text-only, as the real one runs. "server" says
-# whether that process is up; every start is written to ~/fake-chat-calls.
+# whether that process is up; every start is written to ~/fake-chat-calls. With ~/fake-router it runs as the chat kit
+# does in router mode: the chat is a router (--models-preset, --port 9931, no -m) with two model servers on other
+# ports, whose environment says LLAMA_SERVER_ROUTER_PORT=9931, and the model and text-only setting go to the kit's
+# settings file; stop ends the model servers too, even when the router is gone.
 cat > "$T/repo/scripts/wisp-chat/wisp-chat-server-20261210.py" <<'EOF'
-import os, signal, subprocess, sys, time
+import json, os, signal, subprocess, sys, time
 home = os.path.expanduser("~"); w = os.path.join(home, "astra-wisp")
 on, busy, pidfile = (os.path.join(home, n) for n in ("fake-chat-on", "fake-busy", "fake-chat-pid"))
+router, modelsfile = os.path.join(home, "fake-router"), os.path.join(home, "fake-model-pids")
 log = os.path.join(w, "logs", "wisp-chat-server-20261210.log")
 def alive(pid):
     try:
@@ -47,8 +51,12 @@ if cmd == "status":
 if cmd == "server":
     print("up" if server() else "down"); sys.exit(0)
 if cmd == "stop":
-    pid = server()
-    if pid:
+    pids = [server()]
+    try:
+        pids += [int(p) for p in open(modelsfile).read().split()]
+    except (OSError, ValueError):
+        pass
+    for pid in [p for p in pids if p and alive(p)]:
         os.kill(pid, signal.SIGTERM)
         for _ in range(50):
             if not alive(pid):
@@ -65,12 +73,23 @@ if cmd == "start":
         print("already running"); sys.exit(0 if os.path.exists(on) else 1)
     rest = [a for a in args[1:] if a != "--text-only"]
     gguf = rest[0] if rest else os.path.join(w, "models", "wisp-current.gguf")
-    command = [os.path.join(home, "bin", "llama-server"), "-c", "import time; time.sleep(3600)", "-m", gguf,
-               "--port", "9931"]
-    if "--text-only" not in args:
-        command += ["--mmproj", os.path.join(w, "models", "mmproj-20261212.gguf")]
-    proc = subprocess.Popen(command, start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL)
+    sleeper = [os.path.join(home, "bin", "llama-server"), "-c", "import time; time.sleep(3600)"]
+    quiet = dict(start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if os.path.exists(router):
+        os.makedirs(os.path.join(w, "chat"), exist_ok=True)
+        json.dump({"gguf": gguf, "text_only": "--text-only" in args, "voice": True},
+                  open(os.path.join(w, "chat", "wisp-chat-settings-20261212.json"), "w"))
+        command = sleeper + ["--models-preset", os.path.join(w, "chat", "wisp-chat-models-20261212.ini"),
+                             "--models-max", "2", "--host", "127.0.0.1", "--port", "9931"]
+        models = [subprocess.Popen(sleeper + ["--model", gguf, "--host", "127.0.0.1", "--port", str(port), "--alias",
+                                              name], env=dict(os.environ, LLAMA_SERVER_ROUTER_PORT="9931"), **quiet)
+                  for port, name in ((9942, "wisp"), (9943, "wisp-voice-asr"))]
+        open(modelsfile, "w").write(" ".join(str(m.pid) for m in models))
+    else:
+        command = sleeper + ["-m", gguf, "--port", "9931"]
+        if "--text-only" not in args:
+            command += ["--mmproj", os.path.join(w, "models", "mmproj-20261212.gguf")]
+    proc = subprocess.Popen(command, **quiet)
     open(pidfile, "w").write(str(proc.pid)); open(on, "w").close()
     open(log, "a").write("fake chat started\n"); sys.exit(0)
 sys.exit(2)
@@ -368,8 +387,24 @@ touch -d "@$(date -d '2026-11-01 07:50 UTC' +%s)" "$CHATLOG"; night tick "2026-1
 check "night's run" "$(field run)" wisp-dst-r2-20261212; check "chat" "$(chat_is)" off
 night chat-now "2026-11-01 02:10"; check "chat" "$(chat_is)" on; check "carries on" "$(field resume)" wisp-dst-r2-20261212
 
-echo "28. Nothing left running"
-kit stop > /dev/null; HOME=$T/h1 kit stop > /dev/null; sleep 1
+echo "28. Router mode: the chat's model servers are the chat's, its settings come from the kit, and the morning restores them"
+new_home h3; touch "$HOME/fake-router"; kit start --text-only "$W/models/other-20261212.gguf" > /dev/null
+queue_config 01 wisp-router-r2-20261212 1000; age_chat_log "2026-12-23 21:00"; night tick "2026-12-23 22:30"; sleep 1
+check "night's run (model servers aren't another llama-server)" "$(field run)" wisp-router-r2-20261212
+check "chat" "$(chat_is)" off; check "model servers stopped" "$(pgrep -f "$HOME/bin/llama-server .*--port 994" | wc -l)" 0
+check "chat settings" "$(python3 -I -c 'import json, os, sys; s = json.load(open(sys.argv[1]))["chat_settings"]; print(s["text_only"], os.path.basename(s["gguf"]))' "$STATE")" "True other-20261212.gguf"
+sleep 1; night tick "2026-12-24 07:00"
+check "chat" "$(chat_is)" on; check "the same model, text only" "$(last_start)" "start --text-only $W/models/other-20261212.gguf"
+echo "   ... and model servers left by a router that died count as the chat, stuck: stopped before a run"
+kill -KILL "$(cat "$HOME/fake-chat-pid")"; sleep 0.5
+check "model servers left" "$(pgrep -f "$HOME/bin/llama-server .*--port 994" | wc -l)" 2
+age_chat_log "2026-12-24 21:00"; night tick "2026-12-24 22:30"; sleep 1
+check "the run carries on" "$(field run)" wisp-router-r2-20261212
+check "left model servers stopped" "$(pgrep -f "$HOME/bin/llama-server .*--port 994" | wc -l)" 0
+night tick "2026-12-25 07:00"
+
+echo "29. Nothing left running"
+kit stop > /dev/null; HOME=$T/h1 kit stop > /dev/null; HOME=$T/h2 kit stop > /dev/null; sleep 1
 check "stand-ins running" "$(pgrep -f "$T/" | wc -l)" 0
 
 echo
