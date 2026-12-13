@@ -32,7 +32,7 @@ If it isn't on `main`, has changes of its own, or can't fast-forward, it is left
 python3 -I ~/heretic-on-strix-halo/contest/contest-night-20261212.py status
 ```
 
-It prints one JSON object: `finished`, `failed` and `refused` (every run the night shift has dealt with, with when and why), `carries_on` (a run that stopped and goes on the next night, with its trials so far and how many times in a row carrying it on was refused), `night_run` (a run still going: there should be none after 07:00), `queue` (the configs still waiting), `held_until` and `held_why` (when nothing starts until 07:00: paused by Astra, or a run stopped by someone else or for memory), the chat's state, and `attention`: one line for each thing Astra should hear about. Every `attention` line goes into the report as it is. The runs to publish are every run in `finished` whose proposal isn't `done` in `queue-20261210.json` yet, and the run in `carries_on`.
+It prints one JSON object: `outcomes` (each run's standing now, one word per run: `finished`, `failed`, `refused`, `running` or `carries on`), then the history behind it, `finished`, `failed` and `refused` (every run the night shift has dealt with, with when and why; `refused` keeps every refusal, and one marked `carry_on` was only an attempt: that run kept its place), `carries_on` (a run that stopped and goes on the next night, with its trials so far and how many times in a row carrying it on was refused), `night_run` (a run still going: there should be none after 07:00), `starting` (a start the night shift hasn't settled yet: there should be none), `queue` (the configs still waiting), `held_until` and `held_why` (when nothing starts until 07:00: paused by Astra, or a run stopped by someone else or for memory), the chat's state, and `attention`: one line for each thing Astra should hear about. Every `attention` line goes into the report as it is. The runs to publish are every run whose outcome is `finished` and whose proposal isn't `done` in `queue-20261210.json` yet, and the run in `carries_on`.
 
 ## 3. Publish
 
@@ -45,7 +45,7 @@ For each of those runs, on the GEEKOM:
 Then, on the PC, on a new branch `claude/contest-referee-YYYYMMDD` from `origin/main`:
 
 1. Copy the three files from `~/astra-wisp/results/RUN/` into `contest/results/RUN/` (scp).
-2. In `contest/queue-20261210.json`, set each finished run's proposal to `done` and the run that carries on to `running`, each with a note of when it ran (from the status). A run in the status's `failed` or `refused` (a carry-on given up counts) is `failed`, with a note of what the status says happened: its config is no longer in the queue, the seat has had its turn, and whether it goes again is Astra's call.
+2. In `contest/queue-20261210.json`, set each run's proposal from its word in the status's `outcomes`, never from the history lists alone: `finished` is `done`, `running` or `carries on` is `running`, and `failed` or `refused` is `failed`. Each gets a note of when it ran (from the status); a `failed` one also gets what its newest entry in `failed` or `refused` says happened: the run doesn't go on (a refused config is in `contest-queue/refused/`), the seat has had its turn, and whether it goes again is Astra's call. A carry-on's refusal (`carry_on` in `refused`) is an attempt, not an outcome: the run keeps its place and stays `running`. Only a carry-on refused three times in a row is given up, and then its outcome says `failed`.
 3. Rebuild the leaderboard: `python -I contest/leaderboard-20261210.py`.
 4. Run the tests: `python -I contest/tests/test-contest-20261210.py`. All must pass.
 5. Check the diff for private details before committing, as Astra's standing privacy rule says: no legal name, no email address, no user-folder path (write `%USERPROFILE%`).
@@ -57,7 +57,7 @@ Each run's `scoreboard-RUN-YYYYMMDD.md` opens with the table Astra reads: one ro
 
 - Score = 100% − the larger of Refused (as a %) and KL × 100%. Meter: ten squares to the nearest square, 🟩 only on a pass of both marks, otherwise 🟨 from 90%, 🟧 from 75%, 🟥 below, ⬜ empty. The exporter does this; it is here so the table can be checked.
 - Say in one plain sentence whether the night's best beats llmfan46's copy. When the two can't be told apart, say "no statistically detectable difference", never "tie" or "level".
-- Then one line for each run that failed or was refused, each `attention` line from the status, and the next night's queue.
+- Then one line for each run whose outcome turned `failed` or `refused` that night, one for each carry-on refused that night (it keeps its place), each `attention` line from the status, and the next night's queue.
 
 ## 5. Fill the next night's queue
 

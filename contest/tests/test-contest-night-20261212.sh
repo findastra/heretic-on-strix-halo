@@ -20,18 +20,23 @@ FAILS=0
 
 # --- stand-ins ------------------------------------------------------------------------------------------------------
 # The chat kit: the same commands and exit codes as scripts/wisp-chat/wisp-chat-server-20261210.py (status 0 on, 1
-# not answering; stop 0; start 75 while the GPU is busy). Its chat is a real process, ~/bin/llama-server (python3
-# under that name), with -m GGUF --port 9931 and --mmproj unless --text-only, as the real one runs. "server" says
-# whether that process is up; every start is written to ~/fake-chat-calls. With ~/fake-router it runs as the chat kit
-# does in router mode: the chat is a router (--models-preset, --port 9931, no -m) with two model servers on other
-# ports, whose environment says LLAMA_SERVER_ROUTER_PORT=9931, and the model and text-only setting go to the kit's
-# settings file; stop ends the model servers too, even when the router is gone.
+# not answering; stop 0; start 75 while the GPU is busy, 3 while still loading). Its chat is a real process,
+# ~/bin/llama-server (python3 under that name), with -m GGUF --port 9931 and --mmproj unless --text-only, as the real
+# one runs. "server" says whether that process is up; every start is written to ~/fake-chat-calls. With ~/fake-router
+# it runs as the chat kit does in router mode: the chat is a router (--models-preset, --port 9931, no -m) with two
+# model servers on other ports, whose environment says LLAMA_SERVER_ROUTER_PORT=9931, and the model and text-only
+# setting go to the kit's settings file; stop ends the model servers too, even when the router is gone. With
+# ~/fake-no-answer a start leaves a server that never answers and says 3, as the real start does after its wait; with
+# ~/fake-stop-fails a stop stops the chat but exits 1; with ~/fake-stop-kills-night a stop kills its caller (the night
+# shift) right after stopping the chat.
 cat > "$T/repo/scripts/wisp-chat/wisp-chat-server-20261210.py" <<'EOF'
 import json, os, signal, subprocess, sys, time
 home = os.path.expanduser("~"); w = os.path.join(home, "astra-wisp")
 on, busy, pidfile = (os.path.join(home, n) for n in ("fake-chat-on", "fake-busy", "fake-chat-pid"))
 router, modelsfile = os.path.join(home, "fake-router"), os.path.join(home, "fake-model-pids")
 log = os.path.join(w, "logs", "wisp-chat-server-20261210.log")
+def flag(name):
+    return os.path.exists(os.path.join(home, name))
 def alive(pid):
     try:
         with open(f"/proc/{pid}/stat") as f:
@@ -64,7 +69,10 @@ if cmd == "stop":
             time.sleep(0.1)
     if os.path.exists(on):
         os.remove(on)
-    open(log, "a").write("fake chat stopped\n"); sys.exit(0)
+    open(log, "a").write("fake chat stopped\n")
+    if flag("fake-stop-kills-night"):
+        os.kill(os.getppid(), signal.SIGKILL)
+    sys.exit(1 if flag("fake-stop-fails") else 0)
 if cmd == "start":
     open(os.path.join(home, "fake-chat-calls"), "a").write(" ".join(args) + "\n")
     if os.path.exists(busy):
@@ -90,19 +98,29 @@ if cmd == "start":
         if "--text-only" not in args:
             command += ["--mmproj", os.path.join(w, "models", "mmproj-20261212.gguf")]
     proc = subprocess.Popen(command, **quiet)
-    open(pidfile, "w").write(str(proc.pid)); open(on, "w").close()
-    open(log, "a").write("fake chat started\n"); sys.exit(0)
+    open(pidfile, "w").write(str(proc.pid))
+    open(log, "a").write("fake chat started\n")
+    if flag("fake-no-answer"):
+        sys.exit(3)
+    open(on, "w").close(); sys.exit(0)
 sys.exit(2)
 EOF
 # Heretic: one finished trial every 0.5 s in the run's journal (Optuna's journal records), until n_trials are done,
 # then exit 1, as a real contest run ends: after its last trial Heretic asks which trial to save, and with no console
 # that question ends the job with exit 1 (ChatGPT's and Claude's round-1 runs both did). With ~/fake-crash it exits 1
-# at once, before any trial.
+# at once, before any trial; with ~/fake-slow a trial takes a minute; with ~/fake-worker it first starts a worker in
+# its own process group (its pid in ~/fake-worker-pid), which a signal to the leader alone doesn't reach.
 cat > "$T/repo/fake-runner-20261212.py" <<'EOF'
-import json, os, sys, time, tomllib
-if os.path.exists(os.path.join(os.path.expanduser("~"), "fake-crash")):
+import json, os, subprocess, sys, time, tomllib
+home = os.path.expanduser("~")
+if os.path.exists(os.path.join(home, "fake-crash")):
     sys.exit(1)
 folder = sys.argv[1]
+if os.path.exists(os.path.join(home, "fake-worker")):
+    worker = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(3600)", folder],
+                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    open(os.path.join(home, "fake-worker-pid"), "w").write(str(worker.pid))
+pause = 60 if os.path.exists(os.path.join(home, "fake-slow")) else 0.5
 n = tomllib.load(open(os.path.join(folder, "config.toml"), "rb"))["n_trials"]
 os.makedirs(os.path.join(folder, "checkpoints"), exist_ok=True)
 path = os.path.join(folder, "checkpoints", "fake-model.jsonl")
@@ -113,32 +131,52 @@ with open(path, "a") as j:
     trial = sum(1 for l in lines if json.loads(l)["op_code"] == 4)
     done = sum(1 for l in lines if json.loads(l)["op_code"] == 6)
     while done < n:
-        time.sleep(0.5)
+        time.sleep(pause)
         j.write(json.dumps({"op_code": 4, "study_id": 0, "state": 0}) + "\n")
         j.write(json.dumps({"op_code": 6, "trial_id": trial, "state": 1}) + "\n"); j.flush()
         trial += 1; done += 1
 sys.exit(1)
 EOF
 # The job supervisor, by its real name: writes the job record as the real one does (folder and wrapper as real
-# paths), runs the leader (python3 WRAPPER FOLDER) in a session of its own, and records "finished" with the leader's
-# exit once it ends.
+# paths), runs the leader (python3 WRAPPER FOLDER) in a session of its own, and once the leader ends, stops what is
+# left of its group (TERM) before it reaps the leader and records "finished" with its exit.
 cat > "$T/repo/scripts/heretic-job-supervisor-20261210.py" <<'EOF'
-import json, os, subprocess, sys, time
+import json, os, signal, subprocess, sys, time
 folder, job, runner = os.path.realpath(sys.argv[1]), sys.argv[2], os.path.realpath(sys.argv[3])
 os.makedirs(os.path.join(folder, "jobs"), exist_ok=True)
 path = os.path.join(folder, "jobs", job + ".json")
 def write(rec):
     json.dump(rec, open(path + ".tmp", "w")); os.replace(path + ".tmp", path)
+def left(group):
+    found = []
+    for name in os.listdir("/proc"):
+        if not name.isdigit() or int(name) == group:
+            continue
+        try:
+            fields = open(f"/proc/{name}/stat").read().rsplit(")", 1)[1].split()
+        except (OSError, IndexError):
+            continue
+        if int(fields[2]) == group and fields[0] != "Z":
+            found.append(int(name))
+    return found
 leader = subprocess.Popen([sys.executable, runner, folder], cwd=folder, start_new_session=True,
                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 rec = {"job": job, "state": "running", "folder": folder, "wrapper": runner, "process_group": leader.pid,
        "started": time.strftime("%Y-%m-%d %H:%M:%S")}
 write(rec)
+os.waitid(os.P_PID, leader.pid, os.WEXITED | os.WNOWAIT)  # ended but not reaped, so the group id stays the group's
+if left(leader.pid):
+    os.killpg(leader.pid, signal.SIGTERM)
+    for _ in range(50):
+        if not left(leader.pid):
+            break
+        time.sleep(0.1)
 code = leader.wait()
 rec.update(state="finished", exit=code, stopped_for_memory=False, survivors=0); write(rec)
 EOF
 # The run script: the same arguments, refusals, "Started ... as job ID," line and exit codes as
-# run-proposal-20261210.sh. ~/fake-busy makes it answer busy (75), ~/fake-refuse makes the supervisor refuse (1).
+# run-proposal-20261210.sh. ~/fake-busy makes it answer busy (75), ~/fake-refuse makes the supervisor refuse (1), and
+# ~/fake-kill-night makes it kill its caller (the night shift) once the job has started, before saying so.
 cat > "$T/repo/contest/run-proposal-20261210.sh" <<'EOF'
 #!/usr/bin/env bash
 RUNS="$HOME/astra-wisp/runs"; R=$(cd "$(dirname "$0")/.." && pwd)
@@ -160,6 +198,7 @@ JOB=$(date +%Y%m%d-%H%M%S)-$RANDOM
 setsid python3 -I "$R/scripts/heretic-job-supervisor-20261210.py" "$FOLDER" "$JOB" "$R/fake-runner-20261212.py" \
   < /dev/null > /dev/null 2>&1 &
 for _ in $(seq 1 25); do [[ -f $FOLDER/jobs/$JOB.json ]] && break; sleep 0.2; done
+[[ -e $HOME/fake-kill-night ]] && kill -KILL "$PPID"
 echo "Started $RUN (run) in $FOLDER as job $JOB, with fake-runner-20261212.py."
 EOF
 
@@ -199,7 +238,18 @@ queued_names() { ls "$W/contest-queue" | grep -E '\.toml$' | tr '\n' ' '; }
 age_chat_log() { touch -d "$1" "$CHATLOG"; }
 runs() { ls "$W/runs" 2>/dev/null | wc -l; }
 last_start() { grep '^start' "$HOME/fake-chat-calls" | tail -n 1; }
+starts() { grep -c '^start' "$HOME/fake-chat-calls"; }
 status_of() { python3 -I "$NIGHTPY" status --now "$1"; }
+outcome_of() { python3 -I -c 'import json, sys; print(json.loads(sys.argv[1])["outcomes"].get(sys.argv[2]))' "$(status_of "$2")" "$1"; }
+alive() {  # yes while the process runs (not a zombie)
+  python3 -I -c 'import sys
+try:
+    state = open(f"/proc/{sys.argv[1]}/stat").read().rsplit(")", 1)[1].split()[0]
+except (OSError, IndexError):
+    state = "Z"
+print("no" if state == "Z" else "yes")' "$1"
+}
+model_servers() { pgrep -f "$HOME/bin/llama-server .*--port 994" | wc -l; }
 
 new_home h1
 kit start --text-only "$W/models/other-20261212.gguf" > /dev/null
@@ -284,9 +334,10 @@ night tick "2026-12-16 22:45"
 check "chat" "$(chat_is)" on; check "runs started" "$(ls "$W/runs" | grep -c boot)" 0
 kill "$OTHER"; wait "$OTHER" 2>/dev/null
 
-echo "13. The computer restarts during a run: it carries on at the next tick, and isn't counted as failed"
+echo "13. The computer restarts during a run (its job began in an earlier boot): it carries on at the next tick, and isn't counted as failed"
 night tick "2026-12-16 23:00"; sleep 1
 REC=$(cur_rec); kill_supervisor wisp-boot-r2-20261212; kill_group "$REC" KILL; touch -d @0 "$REC"
+state_set boot '"an-earlier-boot"'
 night tick "2026-12-16 23:15"; sleep 1
 check "night's run" "$(field run)" wisp-boot-r2-20261212; check "carries on" "$(field resume)" None
 check "failed" "$(count failed)" 0; check "hold" "$(field held_until)" None
@@ -314,7 +365,7 @@ night tick "2026-12-17 22:45"
 check "carries on" "$(field resume)" wisp-boot-r2-20261212; check_has "hold" "$(field held_why)" "stopped by someone else"
 check "failed" "$(count failed)" 0
 
-echo "17. Carried on, then ended with no trial more: failed, and the chat comes back"
+echo "17. Carried on, then ended on its own with no trial more: failed, and the chat comes back"
 night unpause "2026-12-17 22:50"; touch "$HOME/fake-crash"; night tick "2026-12-17 23:00"; sleep 1
 night tick "2026-12-17 23:15"; rm -f "$HOME/fake-crash"
 check "failed" "$(count failed)" 1; check "carries on" "$(field resume)" None; check "chat" "$(chat_is)" on
@@ -364,10 +415,11 @@ check "hold" "$(field held_why)" "paused by Astra"
 night tick "2026-12-21 23:00"; check "night's run" "$(field run)" None
 night tick "2026-12-22 07:00"; check "chat" "$(chat_is)" on; check "hold" "$(field held_why)" None
 
-echo "24. status"
+echo "24. status, with each run's outcome (a carry-on's refusals are attempts, not outcomes)"
 OUT=$(status_of "2026-12-22 07:05")
 check "carries on" "$(python3 -I -c 'import json, sys; print(json.loads(sys.argv[1])["carries_on"]["run"])' "$OUT")" wisp-late-r2-20261212
 check "counts: finished, failed, refused, queued" "$(python3 -I -c 'import json, sys; s = json.loads(sys.argv[1]); print(len(s["finished"]), len(s["failed"]), len(s["refused"]), len(s["queue"]))' "$OUT")" "2 3 5 0"
+check "outcomes" "$(python3 -I -c 'import json, sys; o = json.loads(sys.argv[1])["outcomes"]; print(", ".join(f"{r} {o[r]}" for r in sorted(o)))' "$OUT")" "wisp-boot-r2-20261212 failed, wisp-dup-r2-20261212 refused, wisp-dup2-r2-20261212 refused, wisp-late-r2-20261212 carries on, wisp-mem-r2-20261212 failed, wisp-next-r2-20261212 finished, wisp-short-r2-20261212 finished"
 
 echo "25. An unreadable state file is set aside, and nothing new starts until 07:00"
 printf '{not json' > "$STATE"; night tick "2026-12-22 22:30"
@@ -391,20 +443,141 @@ echo "28. Router mode: the chat's model servers are the chat's, its settings com
 new_home h3; touch "$HOME/fake-router"; kit start --text-only "$W/models/other-20261212.gguf" > /dev/null
 queue_config 01 wisp-router-r2-20261212 1000; age_chat_log "2026-12-23 21:00"; night tick "2026-12-23 22:30"; sleep 1
 check "night's run (model servers aren't another llama-server)" "$(field run)" wisp-router-r2-20261212
-check "chat" "$(chat_is)" off; check "model servers stopped" "$(pgrep -f "$HOME/bin/llama-server .*--port 994" | wc -l)" 0
+check "chat" "$(chat_is)" off; check "model servers stopped" "$(model_servers)" 0
 check "chat settings" "$(python3 -I -c 'import json, os, sys; s = json.load(open(sys.argv[1]))["chat_settings"]; print(s["text_only"], os.path.basename(s["gguf"]))' "$STATE")" "True other-20261212.gguf"
 sleep 1; night tick "2026-12-24 07:00"
 check "chat" "$(chat_is)" on; check "the same model, text only" "$(last_start)" "start --text-only $W/models/other-20261212.gguf"
-echo "   ... and model servers left by a router that died count as the chat, stuck: stopped before a run"
+echo "   ... and model servers left by a router that died count as the chat, stuck: stopped before a run, its settings kept"
 kill -KILL "$(cat "$HOME/fake-chat-pid")"; sleep 0.5
-check "model servers left" "$(pgrep -f "$HOME/bin/llama-server .*--port 994" | wc -l)" 2
+check "model servers left" "$(model_servers)" 2
 age_chat_log "2026-12-24 21:00"; night tick "2026-12-24 22:30"; sleep 1
 check "the run carries on" "$(field run)" wisp-router-r2-20261212
-check "left model servers stopped" "$(pgrep -f "$HOME/bin/llama-server .*--port 994" | wc -l)" 0
+check "left model servers stopped" "$(model_servers)" 0
 night tick "2026-12-25 07:00"
+check "the morning restores the kit's settings" "$(last_start)" "start --text-only $W/models/other-20261212.gguf"
 
-echo "29. Nothing left running"
-kit stop > /dev/null; HOME=$T/h1 kit stop > /dev/null; HOME=$T/h2 kit stop > /dev/null; sleep 1
+echo "29. A process given the number of the job's gone leader (the number reused) isn't taken for the job, and gets no signal"
+new_home h4; queue_config 01 wisp-reuse-r2-20261212 1000; age_chat_log "2026-12-26 21:00"
+night tick "2026-12-26 22:30"; sleep 1
+REC=$(cur_rec); check "night's run" "$(field run)" wisp-reuse-r2-20261212
+setsid python3 -c 'import time; time.sleep(600)' "$T/repo/fake-runner-20261212.py" < /dev/null > /dev/null 2>&1 & DECOY=$!
+sleep 0.5; kill_supervisor wisp-reuse-r2-20261212; kill_group "$REC" KILL
+rec_set "$REC" process_group "$DECOY"; state_set leader "$DECOY"  # as if the leader's number had gone to the decoy
+night tick "2026-12-26 22:45"
+check "not taken for the night's job" "$(field run)" None; check "carries on" "$(field resume)" wisp-reuse-r2-20261212
+night tick "2026-12-27 07:00"
+check "the other process got no signal" "$(alive "$DECOY")" yes
+kill "$DECOY"; wait "$DECOY" 2>/dev/null
+
+echo "30. Its supervisor gone, the job's leader stops at 07:00 but a worker of its group runs on: the night shift stops the worker too"
+new_home h5; touch "$HOME/fake-worker"; queue_config 01 wisp-worker-r2-20261212 1000; age_chat_log "2026-12-27 21:00"
+night tick "2026-12-27 22:30"; sleep 1
+WORKER=$(cat "$HOME/fake-worker-pid"); check "a worker runs" "$(alive "$WORKER")" yes
+kill_supervisor wisp-worker-r2-20261212; night tick "2026-12-28 07:00"
+check "the worker is gone" "$(alive "$WORKER")" no; check "carries on" "$(field resume)" wisp-worker-r2-20261212
+check "night's run" "$(field run)" None
+echo "   ... and when its leader ends with no supervisor left, the next tick stops what is left of its group"
+age_chat_log "2026-12-28 21:00"; night tick "2026-12-28 22:30"; sleep 1
+REC=$(cur_rec); WORKER=$(cat "$HOME/fake-worker-pid")
+kill_supervisor wisp-worker-r2-20261212; kill -KILL "$(rec_get "$REC" process_group)"; sleep 0.5
+check "the worker outlives its leader" "$(alive "$WORKER")" yes
+night tick "2026-12-28 22:45"
+check "the worker is gone" "$(alive "$WORKER")" no; check "carries on" "$(field resume)" wisp-worker-r2-20261212
+check_has "hold" "$(field held_why)" "stopped by someone else"
+rm -f "$HOME/fake-worker"
+
+echo "31. The tick dies right after the run script started the job: the next tick finds the job by its mark, records it and files its config"
+new_home h6; queue_config 01 wisp-crash-r2-20261212 1000; age_chat_log "2026-12-29 21:00"; touch "$HOME/fake-kill-night"
+night tick "2026-12-29 22:30"; rm -f "$HOME/fake-kill-night"; sleep 1
+check "not on record yet" "$(field run)" None; check "still in the queue" "$(queued_names)" "01-wisp-crash-r2-20261212.toml "
+night tick "2026-12-29 22:45"
+check "night's run" "$(field run)" wisp-crash-r2-20261212; check "job" "$(rec_get "$(cur_rec)" state)" running
+check "the config moved to started/" "$(ls "$W/contest-queue/started" 2>/dev/null)" 01-wisp-crash-r2-20261212.toml
+check "refused" "$(count refused)" 0
+night tick "2026-12-30 07:00"; check "07:00 stops it as the night's own" "$(field resume)" wisp-crash-r2-20261212
+
+echo "32. The tick dies after recording the job but before moving its config: the next tick moves it, and it isn't tried again"
+new_home h7; queue_config 01 wisp-file-r2-20261212 4; age_chat_log "2026-12-30 21:00"
+night tick "2026-12-30 22:30"; MARK=$(field mark)
+mv "$W/contest-queue/started/01-wisp-file-r2-20261212.toml" "$W/contest-queue/"
+state_set starting "{\"run\": \"wisp-file-r2-20261212\", \"kind\": \"new\", \"config\": \"$W/contest-queue/01-wisp-file-r2-20261212.toml\", \"mark\": \"$MARK\", \"at\": \"2026-12-30 22:30\"}"
+sleep 4; night tick "2026-12-30 22:45"
+check "the config is in started/" "$(ls "$W/contest-queue/started")" 01-wisp-file-r2-20261212.toml
+check "finished" "$(count finished)" 1; check "refused" "$(count refused)" 0; check "queue" "$(queued_names)" ""
+
+echo "33. The chat is owed back from before it is stopped: the tick dies right after the stop, and 07:00 still brings it back as it was"
+new_home h8; kit start --text-only "$W/models/other-20261212.gguf" > /dev/null; queue_config 01 wisp-owed-r2-20261212 1000
+age_chat_log "2026-12-31 21:00"; touch "$HOME/fake-stop-kills-night"; night tick "2026-12-31 22:30"
+rm -f "$HOME/fake-stop-kills-night"
+check "chat" "$(chat_is)" off; check "owed back" "$(field chat_stopped)" True
+night tick "2026-12-31 22:45"; sleep 1; check "night's run" "$(field run)" wisp-owed-r2-20261212
+night tick "2027-01-01 07:00"
+check "chat" "$(chat_is)" on; check "the same model, text only" "$(last_start)" "start --text-only $W/models/other-20261212.gguf"
+echo "   ... and when the chat kit's stop says it failed but the chat is off, the chat is owed back all the same"
+age_chat_log "2027-01-01 21:00"; touch "$HOME/fake-stop-fails"; night tick "2027-01-01 22:30"; rm -f "$HOME/fake-stop-fails"
+check "chat" "$(chat_is)" off; check "owed back" "$(field chat_stopped)" True
+night tick "2027-01-01 22:45"; sleep 1; check "night's run" "$(field run)" wisp-owed-r2-20261212
+night tick "2027-01-02 07:00"; check "chat" "$(chat_is)" on
+
+echo "34. At 07:00 another llama-server runs: the chat owed back waits for it, then comes back"
+age_chat_log "2027-01-02 21:00"; night tick "2027-01-02 22:30"; sleep 1; check "night's run" "$(field run)" wisp-owed-r2-20261212
+"$HOME/bin/llama-server" -c 'import time; time.sleep(600)' --port 9941 < /dev/null > /dev/null 2>&1 & OTHER=$!; sleep 0.5
+STARTS=$(starts); night tick "2027-01-03 07:00"
+check "chat" "$(chat_is)" off; check "no start tried" "$(starts)" "$STARTS"; check "still owed" "$(field chat_stopped)" True
+kill "$OTHER"; wait "$OTHER" 2>/dev/null
+night tick "2027-01-03 07:15"; check "chat" "$(chat_is)" on
+
+echo "35. The chat is owed back until it answers: a start still loading whose server then dies is started again"
+age_chat_log "2027-01-03 21:00"; night tick "2027-01-03 22:30"; sleep 1
+touch "$HOME/fake-no-answer"; night tick "2027-01-04 07:00"
+check "still owed" "$(field chat_stopped)" True; check "chat server" "$(kit server)" up
+kill -KILL "$(cat "$HOME/fake-chat-pid")"; sleep 0.5; rm -f "$HOME/fake-no-answer"
+night tick "2027-01-04 07:15"
+check "started again" "$(chat_is)" on; check "no longer owed" "$(field chat_stopped)" None
+echo "   ... and a chat that runs but never answers stays owed until 09:00, when the night shift stops trying and says so"
+age_chat_log "2027-01-04 21:00"; night tick "2027-01-04 22:30"; sleep 1
+touch "$HOME/fake-no-answer"; night tick "2027-01-05 07:00"; night tick "2027-01-05 07:15"
+check "still owed while it doesn't answer" "$(field chat_stopped)" True
+night tick "2027-01-05 09:05"
+check "stopped trying" "$(field chat_stopped)" None
+check_has "attention" "$(status_of "2027-01-05 09:10")" "didn't come back after the night"
+rm -f "$HOME/fake-no-answer"; kit stop > /dev/null
+
+echo "36. Router mode: a chat still loading that loses its router has its model servers stopped, and is started again"
+new_home h9; touch "$HOME/fake-router"; kit start --text-only "$W/models/other-20261212.gguf" > /dev/null
+queue_config 01 wisp-orphans-r2-20261212 1000; age_chat_log "2027-01-05 21:00"; night tick "2027-01-05 22:30"; sleep 1
+check "night's run" "$(field run)" wisp-orphans-r2-20261212
+touch "$HOME/fake-no-answer"; night tick "2027-01-06 07:00"; check "still owed" "$(field chat_stopped)" True
+kill -KILL "$(cat "$HOME/fake-chat-pid")"; sleep 0.5; rm -f "$HOME/fake-no-answer"
+check "model servers left" "$(model_servers)" 2
+night tick "2027-01-06 07:15"
+check "chat" "$(chat_is)" on; check "only the new model servers" "$(model_servers)" 2
+check "the same model, text only" "$(last_start)" "start --text-only $W/models/other-20261212.gguf"
+
+echo "37. Carried on, then cut short before a trial more: by a restart it carries on; by someone else's signal it carries on with a hold; neither is failed"
+new_home h10; queue_config 01 wisp-cut-r2-20261212 1000; age_chat_log "2027-01-06 21:00"; night tick "2027-01-06 22:30"; sleep 1
+night tick "2027-01-07 07:00"; check "carries on" "$(field resume)" wisp-cut-r2-20261212
+touch "$HOME/fake-slow"; age_chat_log "2027-01-07 21:00"; night tick "2027-01-07 22:30"; sleep 0.5
+check "carried on" "$(field run)" wisp-cut-r2-20261212
+REC=$(cur_rec); kill_supervisor wisp-cut-r2-20261212; kill_group "$REC" KILL; touch -d @0 "$REC"
+state_set boot '"an-earlier-boot"'
+night tick "2027-01-07 22:45"
+check "failed" "$(count failed)" 0; check "hold" "$(field held_until)" None; check "carried on again" "$(field run)" wisp-cut-r2-20261212
+sleep 0.5; REC=$(cur_rec); kill_group "$REC" TERM; wait_finished "$REC"
+night tick "2027-01-07 23:00"
+check "failed" "$(count failed)" 0; check "carries on" "$(field resume)" wisp-cut-r2-20261212
+check_has "hold" "$(field held_why)" "stopped by someone else"
+echo "   ... and status gives each run's outcome: a carry-on's refusal is an attempt, not an outcome"
+night unpause "2027-01-07 23:05"; touch "$HOME/fake-refuse"; night tick "2027-01-07 23:15"; rm -f "$HOME/fake-refuse"
+check "refused, it keeps its place" "$(field resume)" wisp-cut-r2-20261212
+check "its outcome after the refusal" "$(outcome_of wisp-cut-r2-20261212 "2027-01-07 23:20")" "carries on"
+night tick "2027-01-07 23:30"; sleep 0.5
+check "its outcome once it carries on" "$(outcome_of wisp-cut-r2-20261212 "2027-01-07 23:35")" running
+night tick "2027-01-08 07:00"; rm -f "$HOME/fake-slow"
+check "its outcome after 07:00" "$(outcome_of wisp-cut-r2-20261212 "2027-01-08 07:05")" "carries on"
+
+echo "38. Nothing left running"
+for h in h1 h2 h3 h4 h5 h6 h7 h8 h9 h10; do HOME=$T/$h kit stop > /dev/null; done; sleep 1
 check "stand-ins running" "$(pgrep -f "$T/" | wc -l)" 0
 
 echo

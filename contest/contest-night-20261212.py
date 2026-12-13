@@ -8,14 +8,18 @@ tick      What cron runs every 15 minutes. In the night window, 22:00 to 07:00 A
           Wisp's chat still wins: while the chat has answered anything in the last 30 minutes, nothing starts;
           otherwise the night shift stops the chat first and starts it again once the night's runs are done, with
           the same model and the same pictures setting. At 07:00 it stops the run it started (Heretic carries on
-          from its checkpoint the next night, losing at most the trial in progress) and starts the chat again; if
-          the chat isn't back by 09:00, it stops trying and says so. It stops only a run it started, and starts only
-          a chat it stopped or that Astra asked for: a run started by hand, or a chat that was off already, it
-          leaves alone. While another Heretic job or another llama-server of this account runs, nothing starts
-          (the model servers Wisp's chat starts in router mode are part of the chat, not others).
+          from its checkpoint the next night, losing at most the trial in progress) and starts the chat again. The
+          chat is owed back until it answers: while it loads, or runs without answering, the next tick looks again,
+          and if it doesn't answer by 09:00, the night shift stops trying and says so. It stops only a run it
+          started, and starts only a chat it stopped or that Astra asked for: a run started by hand, or a chat that
+          was off already, it leaves alone. While another Heretic job or another llama-server of this account runs,
+          nothing starts, not even the chat it owes back (the model servers Wisp's chat starts in router mode are
+          part of the chat, not others).
 status    Prints the night shift's state as one JSON object: the window, the chat, the night's run and its trials,
-          the run waiting to carry on, the queue, the runs that finished, failed or were refused at night, any hold,
-          and "attention": one line for each thing Astra should hear about.
+          a start not settled yet, the run waiting to carry on, the queue, the runs that finished, failed or were
+          refused at night ("refused" lists every refusal, a carry-on's attempts too), "outcomes" (each run's
+          standing now: finished, failed, refused, running or carries on), any hold, and "attention": one line for
+          each thing Astra should hear about.
 chat-now  For Astra: stops the night's run now (it carries on later) and starts the chat. If a tick is at work, it
           waits for that first. The ask lasts until the chat is on, or for at least two hours (at night, until
           07:00). The run carries on once the chat has been idle for 30 minutes, if an hour of the night is left.
@@ -32,16 +36,27 @@ nothing more starts that night. A run that carries on keeps its place, and the q
 carry-on is tried again, and only after three refusals in a row is it given up as failed.
 
 Every run starts through run-proposal-20261210.sh, so the job supervisor, its GPU lock and its checks apply as for a
-run started by hand, and a stop goes only to the job's leader, through a pidfd, after the job is checked against its
-own record. A job counts as running while its supervisor or any process of its group is alive, whatever its record
-says. When the night's run ends without the night shift stopping it:
+run started by hand. The night shift writes down what it owes before it acts, so a tick cut short (a crash, a
+restart) is finished by the next one: a chat it stops is owed back from just before the stop, and a start is noted
+before the run script runs, with a mark of its own. The mark goes into the environment of every program that start
+runs (WISP_NIGHT_SHIFT=MARK), and the job supervisor passes it on to the whole job. A job the start began is found
+by its mark and its record and taken on as the night's job, and its config moves to started/; a start that began
+nothing is tried again.
+
+The night's job is its leader (the process its record names, checked to be that same process by its start time in
+the same boot), its job supervisor, and the rest of its process group, the last two found by the mark. It counts as
+running while any of them is alive, whatever its record says, and only they ever get a signal, each through a pidfd
+opened before the check: TERM to the leader, which its supervisor answers by stopping the rest of the group, then
+KILL if it still runs 60 s later. With no supervisor left, the night shift stops what is left of the group itself,
+as the supervisor would have: after the leader at a stop, or as soon as it finds the leader gone. When the night's
+run ends without the night shift stopping it:
 - all its trials done, or exit 0: finished;
 - stopped by the job supervisor's memory watch: failed, and nothing more starts that night;
-- carried on, then ended without finishing a single trial more: failed;
-- gone because the computer restarted (its record was last written before this boot): it carries on at the next tick;
+- gone because the computer restarted (its job began in an earlier boot): it carries on at the next tick;
 - stopped by a signal from someone else, or gone with its supervisor and no "finished" record: it carries on another
   night, and nothing more starts that night, so the night shift doesn't fight whoever stopped it;
-- any other exit: failed, and the queue's next run may start.
+- any other exit: failed, and the queue's next run may start (a run that had carried on and finished no trial more
+  is noted as such).
 
 The chat counts as idle when its log (~/astra-wisp/logs/wisp-chat-server-20261210.log) hasn't changed for 30
 minutes: llama-server writes there when it answers, starts or stops, and not when the chat page is merely open or
@@ -61,6 +76,7 @@ import glob
 import json
 import os
 import re
+import secrets
 import signal
 import subprocess
 import sys
@@ -83,6 +99,8 @@ CHAT_LOG = os.path.join(LOGS, "wisp-chat-server-20261210.log")
 RUN_PROPOSAL = os.path.join(HERE, "run-proposal-20261210.sh")
 CHAT = os.path.join(REPO, "scripts", "wisp-chat", "wisp-chat-server-20261210.py")
 CHAT_SETTINGS = os.path.join(BASE, "chat", "wisp-chat-settings-20261212.json")  # the chat kit's, in router mode
+BOOT_ID = "/proc/sys/kernel/random/boot_id"  # a new id at every start of the computer
+MARK = "WISP_NIGHT_SHIFT"  # each start's own mark, in the environment of every program it runs
 DENVER = ZoneInfo("America/Denver")
 NIGHT_START = datetime.time(22, 0)
 NIGHT_END = datetime.time(7, 0)
@@ -106,6 +124,8 @@ BUSY = 75
 # reads them.
 CREATE_STUDY, CREATE_TRIAL, SET_TRIAL_STATE_VALUES = 0, 4, 6
 COMPLETE = 1
+LOOKS = {"off": "it is off", "loading": "it is still loading", "stuck": "it runs but doesn't answer properly",
+         "unknown": "the chat kit didn't say how it is"}
 
 
 def say(now, message):
@@ -232,6 +252,14 @@ def record(folder, job):
     return rec if isinstance(rec, dict) else None
 
 
+def job_ids(folder):
+    """The ids of a run folder's job records."""
+    try:
+        return sorted(name[:-5] for name in os.listdir(os.path.join(folder, "jobs")) if name.endswith(".json"))
+    except OSError:
+        return []
+
+
 def trials_done(folder):
     """The run's finished trials, counted in its Heretic journal as the exporter counts them; None if unreadable."""
     journals = glob.glob(os.path.join(folder, "checkpoints", "*.jsonl"))
@@ -306,89 +334,170 @@ def mine(argv):
     return any(a.startswith(home) for a in argv)
 
 
-def group_alive(rec, procs):
-    """True while a live process is in the job's group, and the group's leader, if alive, still runs the job's
-    wrapper. (A group id isn't given to a new process while the group has members.)"""
+def boot_id():
+    """This boot's id, or None."""
     try:
-        group, wrapper = int(rec["process_group"]), os.fsencode(rec["wrapper"])
-    except (KeyError, TypeError, ValueError):
+        with open(BOOT_ID, encoding="ascii") as f:
+            return f.read().strip() or None
+    except OSError:
+        return None
+
+
+def rebooted(state):
+    """True when the night's job began in an earlier boot of this computer."""
+    then, now = state.get("boot"), boot_id()
+    return bool(then and now and then != now)
+
+
+def start_time(pid):
+    """(the process's start, in clock ticks after boot: field 22 of /proc/PID/stat, its state letter), or None."""
+    try:
+        with open(f"/proc/{pid}/stat", "rb") as f:
+            fields = f.read().rsplit(b")", 1)[1].split()
+        return int(fields[19]), fields[0]
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def marked(pid, mark):
+    """True when the process carries this start's mark in its environment: the start ran it, or a child of it did."""
+    if not mark:
         return False
-    members = [(pid, argv) for pid, pgid, state, argv in procs if pgid == group and state != b"Z"]
-    leaders = [argv for pid, argv in members if pid == group]
-    return bool(members) and (not leaders or (bool(wrapper) and wrapper in leaders[0]))
+    try:
+        with open(f"/proc/{pid}/environ", "rb") as f:
+            return f"{MARK}={mark}".encode() in f.read().split(b"\0")
+    except OSError:
+        return False
 
 
-def supervisor_alive(folder, procs):
-    """True while a job supervisor runs for this folder. (Its job id names the process that started it and left at
-    once, so the supervisor is found by its command line: the script, then the folder.)"""
-    target = os.path.realpath(folder)
-    for pid, pgid, state, argv in procs:
-        if state == b"Z" or not any(os.path.basename(a).startswith(SUPERVISOR) for a in argv[1:3]):
+def is_leader(pid, state):
+    """True when pid is still the night job's leader: the process its record named, with the start time noted when
+    the job began (a process number can go to a new process once the old one is gone, but not with the same start),
+    or, when that couldn't be noted, this start's mark. Never after a restart."""
+    if not pid or pid != state.get("leader") or rebooted(state):
+        return False
+    found = start_time(pid)
+    if found is None or found[1] == b"Z":
+        return False
+    if isinstance(state.get("leader_start"), int):
+        return found[0] == state["leader_start"]
+    return marked(pid, state.get("mark"))
+
+
+def in_group(pid, state):
+    """True when pid is one of the rest of the night job's process group: alive, in that group, carrying this start's
+    mark."""
+    group = state.get("leader")
+    if not group or pid == group or rebooted(state):
+        return False
+    try:
+        if os.getpgid(pid) != group:
+            return False
+    except OSError:
+        return False
+    found = start_time(pid)
+    return found is not None and found[1] != b"Z" and marked(pid, state.get("mark"))
+
+
+def job_parts(state, procs):
+    """The night's job as it runs now: (its leader or None, the rest of its group, its job supervisor or None)."""
+    if not state.get("mark") or rebooted(state):
+        return None, [], None  # a restart ended every process of the job, and their numbers may be others' now
+    group, mark = state.get("leader"), state["mark"]
+    leader, others, supervisor = None, [], None
+    for pid, pgid, st, argv in procs:
+        if st == b"Z":
             continue
-        if any(a.startswith(b"/") and os.path.realpath(os.fsdecode(a)) == target for a in argv[2:]):
-            return True
-    return False
+        if group and pid == group:
+            leader = pid if is_leader(pid, state) else leader
+        elif group and pgid == group:
+            if marked(pid, mark):
+                others.append(pid)
+        elif supervisor is None and any(os.path.basename(a).startswith(SUPERVISOR) for a in argv[1:3]) \
+                and marked(pid, mark):
+            supervisor = pid
+    return leader, others, supervisor
 
 
-def job_live(folder, rec, procs):
+def job_live(state, rec, procs):
     if rec and rec.get("state") == "finished":
         return False  # the supervisor writes "finished" only once the job's group is gone
-    return bool(rec and group_alive(rec, procs)) or supervisor_alive(folder, procs)
+    leader, others, supervisor = job_parts(state, procs)
+    return bool(leader or others or supervisor)
 
 
-def written_before_boot(folder, job):
-    """True when the job's record was last written before this computer last started."""
+def send(pid, sig, check):
+    """Signals pid through a pidfd opened before check(pid) runs. A pidfd stays with its one process, so the signal
+    reaches the process that passed the check, or nobody. True when sent."""
     try:
-        changed = os.stat(os.path.join(folder, "jobs", job + ".json")).st_mtime
-        with open("/proc/stat", encoding="ascii") as f:
-            boot = next(int(line.split()[1]) for line in f if line.startswith("btime "))
-    except (OSError, ValueError, StopIteration):
+        pidfd = os.pidfd_open(pid)
+    except OSError:
         return False
-    return changed < boot
-
-
-def signal_leader(folder, job, sig):
-    """Signals the job's leader (its process id is the group id) through a pidfd, only while its record says running
-    (or unsupervised) and names this folder, the leader leads its own group and its command line holds the record's
-    wrapper. The pidfd is opened before the checks, so the signal can reach only the process that was checked. True
-    when sent."""
-    rec = record(folder, job)
     try:
-        leader = int(rec["process_group"])
-        if rec.get("state") not in ("running", "unsupervised") or not rec.get("wrapper") or not rec.get("folder") \
-                or os.path.realpath(rec["folder"]) != os.path.realpath(folder):
+        if not check(pid):
             return False
-        pidfd = os.pidfd_open(leader)
-        try:
-            with open(f"/proc/{leader}/cmdline", "rb") as f:
-                cmdline = f.read().split(b"\0")
-            if os.getpgid(leader) != leader or os.fsencode(rec["wrapper"]) not in cmdline:
-                return False
-            signal.pidfd_send_signal(pidfd, sig)
-        finally:
-            os.close(pidfd)
-    except (OSError, ValueError, KeyError, TypeError):
-        return False
-    return True
-
-
-def stop_job(now, folder, job):
-    """TERM to the job's leader, then KILL if it still runs 60 s later. The supervisor, which keeps the leader
-    unreaped, stops whatever is left of the group and records the job finished once the group is empty. Waits up to
-    6 minutes for the job to be gone (1 minute when its leader can't be signaled, as while its supervisor is already
-    stopping it); True once it is."""
-    if not job_live(folder, record(folder, job), processes()):
+        signal.pidfd_send_signal(pidfd, sig)
         return True
-    sent = signal_leader(folder, job, signal.SIGTERM)
-    if sent:
-        say(now, f"job {job}: sent TERM to its leader")
-    for i in range(72 if sent else 12):
-        if not job_live(folder, record(folder, job), processes()):
+    except OSError:
+        return False
+    finally:
+        os.close(pidfd)
+
+
+def leader_start(pid, mark):
+    """The start time of a job's leader, read while a pidfd holds that process, and only once it is shown to be this
+    start's (its mark); None when it can't be (the job ended already, say)."""
+    if not isinstance(pid, int) or pid <= 0:
+        return None
+    try:
+        pidfd = os.pidfd_open(pid)
+    except OSError:
+        return None
+    try:
+        found = start_time(pid)
+        if found is None or found[1] == b"Z" or not marked(pid, mark):
+            return None
+        signal.pidfd_send_signal(pidfd, 0)  # still alive, so what was read above was this one process
+        return found[0]
+    except OSError:
+        return None
+    finally:
+        os.close(pidfd)
+
+
+def stop_job(now, state):
+    """Stops the night's job: TERM to its leader, which its supervisor answers by stopping the rest of the group;
+    once the leader is gone and no supervisor is left to do that, TERM to each process left of the group, as the
+    supervisor would have done. KILL to any of them still running 60 s after its TERM. Waits up to 6 minutes for the
+    job to be gone (1 minute when there is nothing to signal, as while its supervisor is already stopping it); True
+    once it is."""
+    folder, job = run_folder(state["run"]), state["job"]
+    sent = {}  # pid: when its TERM went, or None once its KILL went too
+    for i in range(73):
+        procs = processes()
+        if not job_live(state, record(folder, job), procs):
             return True
-        if sent and i == 12 and signal_leader(folder, job, signal.SIGKILL):
-            say(now, f"job {job}: still running 60 s after TERM; sent KILL to its leader")
+        if i == 72 or (i >= 12 and not sent):
+            break
+        leader, others, supervisor = job_parts(state, procs)
+        if leader:
+            targets = [(leader, "its leader", lambda pid: is_leader(pid, state))]
+        elif supervisor:
+            targets = []  # the supervisor stops what is left of the group
+        else:
+            targets = [(pid, f"process {pid} of its group, its supervisor gone", lambda pid: in_group(pid, state))
+                       for pid in others]
+        for pid, what, check in targets:
+            if pid not in sent:
+                if send(pid, signal.SIGTERM, check):
+                    sent[pid] = time.monotonic()
+                    say(now, f"job {job}: sent TERM to {what}")
+            elif sent[pid] is not None and time.monotonic() - sent[pid] >= 60:
+                if send(pid, signal.SIGKILL, check):
+                    say(now, f"job {job}: still running 60 s after TERM; sent KILL to {what}")
+                sent[pid] = None
         time.sleep(5)
-    return not job_live(folder, record(folder, job), processes())
+    return False
 
 
 def on_port(argv, port):
@@ -422,10 +531,14 @@ def chat_model_servers(procs):
             and chat_model_server(pid)]
 
 
-def chat_settings(argv):
-    """The model and the pictures setting the chat runs with: read from its command line, or in router mode (its
-    models come from a preset file) from the settings the chat kit writes at each start (CHAT_SETTINGS)."""
-    if b"--models-preset" in argv:
+def chat_settings(procs):
+    """The model and the pictures setting the chat runs with: read from its server's command line, or in router mode
+    (its models come from a preset file, or only its model servers are left) from the settings the chat kit writes
+    at each start (CHAT_SETTINGS). None when no program of the chat runs."""
+    argv = chat_server(procs)
+    if argv is None and not chat_model_servers(procs):
+        return None
+    if argv is None or b"--models-preset" in argv:
         try:
             with open(CHAT_SETTINGS, encoding="utf-8") as f:
                 saved = json.load(f)
@@ -443,7 +556,8 @@ def chat_settings(argv):
 def others_on_gpu(procs):
     """Another Heretic job, or a llama-server other than the chat's (its router on the chat's port, or one of its
     model servers), among the programs of this home. (The job supervisor answers "busy" while any runs; this check
-    saves stopping the chat for nothing.)"""
+    saves stopping the chat for nothing, and keeps the chat from starting beside another llama-server, which the
+    chat kit doesn't look for.)"""
     for pid, pgid, state, argv in procs:
         if state == b"Z" or not argv or not mine(argv):
             continue
@@ -530,18 +644,139 @@ def file_away(now, config, folder_name):
         say(now, f"couldn't move {os.path.basename(config)} to {folder_name}/ ({error.strerror})")
 
 
+def take_back(now, folder):
+    """Removes a new run's folder that holds only its config.toml, as the run script does when nothing starts."""
+    try:
+        if sorted(os.listdir(folder)) != ["config.toml"]:
+            return
+        os.remove(os.path.join(folder, "config.toml"))
+        os.rmdir(folder)
+    except OSError:
+        return
+    say(now, f"took back {folder}: it held only its config.toml, so nothing had started there")
+
+
+def finish_start(now, state):
+    """Moves a new run's config where its start's outcome says (started/ or refused/; nowhere when the start began
+    nothing), then drops the start's note."""
+    intent = state.get("starting") or {}
+    outcome, config = intent.get("outcome"), intent.get("config")
+    if intent.get("kind") == "new" and outcome in ("started", "refused") and isinstance(config, str) \
+            and os.path.isfile(config):
+        file_away(now, config, outcome)
+    state.pop("starting", None)
+    save_state(state)
+
+
+def took_job(now, state, job):
+    """Puts the job that the start noted in state["starting"] began on record as the night's job (with its leader's
+    process number and start time, and this boot), then files its config in started/."""
+    intent = state["starting"]
+    run, kind, mark = intent["run"], intent["kind"], intent["mark"]
+    group = (record(run_folder(run), job) or {}).get("process_group")
+    group = group if isinstance(group, int) and group > 0 else None
+    state.update(run=run, job=job, mark=mark, boot=intent.get("boot"), leader=group,
+                 leader_start=leader_start(group, mark), started_kind=kind, resume_from=intent.get("from"), note=None)
+    if kind == "resume":
+        state.pop("resume", None)
+    intent["outcome"] = "started"
+    save_state(state)  # first: the night's job is on record before anything else can fail
+    say(now, f"{'carried on' if kind == 'resume' else 'started'} {run} as job {job}")
+    finish_start(now, state)
+
+
+def refuse(now, state, detail):
+    """Books the refusal of the start noted in state["starting"], then files a new run's config in refused/."""
+    intent = state["starting"]
+    run, kind = intent["run"], intent["kind"]
+    stamp = f"{now:%Y-%m-%d %H:%M}"
+    say(now, f"{run} refused{' (it keeps its place)' if kind == 'resume' else ''}: {detail}")
+    count_refusal(now, state)
+    entry = {"run": run, "at": stamp, "why": detail}
+    if kind == "resume":
+        entry["carry_on"] = True  # an attempt: the run keeps its place, so this isn't its outcome
+    state["refused"].append(entry)
+    if kind == "resume":
+        tries = state.get("resume_refused", 0) + 1
+        if tries >= MAX_CARRY_ON_REFUSALS:
+            for key in ("resume", "resume_refused"):
+                state.pop(key, None)
+            state["failed"].append({"run": run, "at": stamp, "trials": trials_done(run_folder(run)),
+                                    "n_trials": n_trials(run_folder(run)), "exit": None,
+                                    "why": f"carrying it on was refused {tries} times in a row"})
+            say(now, f"{run}: carrying it on was refused {tries} times in a row, so it no longer carries on")
+        else:
+            state["resume_refused"] = tries
+    intent["outcome"] = "refused"
+    save_state(state)  # first, then the config moves
+    finish_start(now, state)
+
+
+def recover(now, state):
+    """Finishes a start that an earlier tick noted (state["starting"]) but didn't live to finish: a job it began is
+    found by its mark and its record and becomes the night's job, a config it left in the queue moves where it
+    belongs, and a start that began nothing is dropped, so it is tried again. While programs of that start still run
+    (the run script still at work), the note stays and nothing new starts."""
+    intent = state.get("starting")
+    if intent is None:
+        return
+    if not isinstance(intent, dict) or intent.get("kind") not in ("new", "resume") \
+            or not all(isinstance(intent.get(key), str) for key in ("run", "mark", "at")):
+        state.pop("starting")
+        save_state(state)
+        return
+    if not intent.get("outcome") and state.get("job") and state.get("mark") == intent["mark"]:
+        intent["outcome"] = "started"  # the job is on record; only its config's move is left
+    if intent.get("outcome"):
+        finish_start(now, state)
+        return
+    run, mark = intent["run"], intent["mark"]
+    folder, procs = run_folder(run), processes()
+    known = intent.get("jobs") if isinstance(intent.get("jobs"), list) else []
+    for job in sorted(set(job_ids(folder)) - set(known), reverse=True):
+        group = (record(folder, job) or {}).get("process_group")
+        members = [pid for pid, pgid, st, argv in procs if st != b"Z" and pgid == group]
+        if not members or any(marked(pid, mark) for pid in members):  # its group is gone, or this start's
+            say(now, f"the start of {run} at {intent['at']} began job {job}, which the tick that started it didn't "
+                     "live to record")
+            took_job(now, state, job)
+            return
+    if any(st != b"Z" and marked(pid, mark) for pid, pgid, st, argv in procs):
+        note(now, state, f"the start of {run} at {intent['at']} is still at work, so nothing else starts yet")
+        return
+    if intent.get("timed_out"):
+        refuse(now, state, "run-proposal-20261210.sh took over 15 minutes")
+        return
+    if intent.get("fresh"):
+        take_back(now, folder)
+    say(now, f"the start of {run} at {intent['at']} began nothing (its tick stopped first); it is tried again")
+    state.pop("starting")
+    save_state(state)
+
+
 def settle(now, state):
     """Brings the state up to date with the night's own job. True while that job is running."""
     run, job = state.get("run"), state.get("job")
     if not run or not job:
         return False
     folder = run_folder(run)
-    rec = record(folder, job)
-    if job_live(folder, rec, processes()):
-        return True
+    rec, procs = record(folder, job), processes()
+    if job_live(state, rec, procs):
+        leader, others, supervisor = job_parts(state, procs)
+        if leader or supervisor:
+            return True
+        # Its leader is gone, and its supervisor, which would stop what is left of its group before letting the GPU
+        # lock go: so the night shift does.
+        say(now, f"job {job}: its leader and its job supervisor are gone, but {len(others)} process(es) of its group "
+                 "are left; the night shift stops them, as the supervisor would have")
+        if not stop_job(now, state):
+            note(now, state, f"job {job}: couldn't stop what is left of it yet; the next tick tries again")
+            return True
+        rec = record(folder, job)
     done, total = trials_done(folder), n_trials(folder)
     finished = bool(rec) and rec.get("state") == "finished"
     code = rec.get("exit") if finished else None
+    signaled = not finished or (isinstance(code, int) and code < 0)
     ours = bool(state.pop("stopping", False))
     start = state.get("resume_from")
     no_progress = state.get("started_kind") == "resume" and isinstance(start, int) and isinstance(done, int) \
@@ -561,15 +796,11 @@ def settle(now, state):
     elif ours:
         say(now, f"{run}: stopped after {done} of {total} trials; it carries on from its checkpoint later")
         carry_on = True
-    elif no_progress:
-        say(now, f"{run}: carried on, then ended without finishing a single trial more ({done} of {total}), so it "
-                 "counts as failed; its log is in ~/astra-wisp/logs/")
-        state["failed"].append(dict(entry, why="ended without a trial more after carrying on"))
-    elif not finished and written_before_boot(folder, job):
+    elif signaled and rebooted(state):
         say(now, f"{run}: the computer restarted during the run, after {done} of {total} trials; it carries on "
                  "from its checkpoint")
         carry_on = True
-    elif not finished or (isinstance(code, int) and code < 0):
+    elif signaled:
         what = f"was stopped by signal {-code}, not by the night shift," if finished else \
             "and its job supervisor are gone with no \"finished\" record,"
         say(now, f"{run} {what} after {done} of {total} trials; it carries on another night"
@@ -577,6 +808,10 @@ def settle(now, state):
         carry_on = True
         if night:
             hold(now, state, f"{run} was stopped by someone else")
+    elif no_progress:
+        say(now, f"{run}: carried on, then ended on its own (exit {code}) without finishing a single trial more "
+                 f"({done} of {total}), so it counts as failed; its log is in ~/astra-wisp/logs/")
+        state["failed"].append(dict(entry, why="ended on its own without a trial more after carrying on"))
     else:
         say(now, f"{run}: ended on its own (exit {code}) after {done} of {total} trials, so it isn't carried on; "
                  "its log is in ~/astra-wisp/logs/")
@@ -585,15 +820,18 @@ def settle(now, state):
         state["resume"] = run
     elif state.get("resume") == run:
         state.pop("resume")
-    for key in ("run", "job", "started_kind", "resume_from", "resume_refused"):
+    for key in ("run", "job", "mark", "boot", "leader", "leader_start", "started_kind", "resume_from",
+                "resume_refused"):
         state.pop(key, None)
     save_state(state)
     return False
 
 
 def chat_back(now, state):
-    """Starts the chat if the night shift stopped it, or if Astra asked for it (chat-now). Returns 0 when the chat is
-    on, starting, or not the night shift's to start, else 1."""
+    """Starts the chat if the night shift stopped it, or if Astra asked for it (chat-now), and keeps at it until the
+    chat answers ("on"): while it loads, or runs without answering, the next tick looks again, and a chat left as
+    only its model servers (its router gone) is stopped and started again. Nothing starts while another Heretic job
+    or llama-server runs. Returns 0 when the chat is on, starting, or not the night shift's to start, else 1."""
     asked = asked_for_chat(now, state)
     stopped = bool(state.get("chat_stopped"))
     if not (asked or stopped):
@@ -604,39 +842,66 @@ def chat_back(now, state):
             until = int((now + CHAT_BACK_FOR).timestamp())
             state["chat_back_until"] = until
             save_state(state)
-        if now.timestamp() >= until and chat_state() not in ("on", "loading", "stuck"):
+        if now.timestamp() >= until:
+            current = chat_state()
+            if current == "on":
+                done_with_chat(state)
+                return 0
             for key in ("chat_stopped", "chat_back_until", "chat_settings", "note"):
                 state.pop(key, None)
             state["chat_gave_up"] = int(now.timestamp())
             save_state(state)
-            say(now, "Wisp's chat isn't back two hours after the night ended, so the night shift stops trying; "
-                     "Astra starts it with the chat kit")
+            say(now, f"Wisp's chat isn't back two hours after the night ended ({LOOKS[current]}), so the night shift "
+                     "stops trying; Astra starts it with the chat kit")
             return 1
-    current = chat_state()
-    if current in ("on", "loading", "stuck"):
+    procs = processes()
+    current = chat_state(procs)
+    if current == "on":
         done_with_chat(state)
         if asked:
-            say(now, {"on": "Wisp's chat is already on", "loading": "Wisp's chat is already starting",
-                      "stuck": "Wisp's chat runs but doesn't answer properly; the chat kit's status says more"}[current])
+            say(now, "Wisp's chat is on")
         return 0
+    if current == "loading":
+        note(now, state, "Wisp's chat is starting (still loading); the next tick looks again")
+        return 0
+    if current == "stuck" and chat_server(procs):
+        note(now, state, "Wisp's chat runs but doesn't answer properly (the chat kit's status says more); the next "
+                         "tick looks again")
+        return 1
+    if current == "stuck":  # only its model servers are left, with no router: it can't answer until they go
+        result = chat(["stop"], 120)
+        if result is None or result.returncode != 0:
+            note(now, state, "couldn't stop what is left of Wisp's chat (model servers with no router); the next "
+                             "tick tries again")
+            return 1
+        say(now, "stopped what was left of Wisp's chat (its model servers, with no router), to start it again")
+        procs = processes()
+    other = others_on_gpu(procs)
+    if other:
+        note(now, state, f"{other} is running, so Wisp's chat waits; the next tick tries again")
+        return 1
     result = chat(chat_start_args(state), 600)
-    if result is not None and result.returncode in (0, 3):
+    if result is not None and result.returncode == 0:
         state["note"] = None
         done_with_chat(state)
-        say(now, "Wisp's chat is on" if result.returncode == 0 else "Wisp's chat is starting (still loading)")
+        say(now, "Wisp's chat is on")
+        return 0
+    if result is not None and result.returncode == 3:
+        note(now, state, "Wisp's chat is starting (still loading); the next tick looks again")
         return 0
     code = result.returncode if result is not None else "timeout"
     note(now, state, f"Wisp's chat didn't start (exit {code}); the next tick tries again")
     return 1
 
 
-def start_run(args):
-    """("started", job), ("busy", None) or ("refused", the run script's last words)."""
+def start_run(args, mark):
+    """("started", job), ("busy", None), ("refused", the run script's last words) or ("timeout", None). Every program
+    the run script starts, the job supervisor and the job included, carries mark in its environment (MARK)."""
     try:
         result = subprocess.run(["bash", RUN_PROPOSAL, *args], stdin=subprocess.DEVNULL, capture_output=True,
-                                text=True, timeout=900)
+                                text=True, timeout=900, env=dict(os.environ, **{MARK: mark}))
     except subprocess.TimeoutExpired:
-        return "refused", "run-proposal-20261210.sh took over 15 minutes"
+        return "timeout", None
     if result.returncode == 0:
         match = STARTED_JOB.search(result.stdout)
         if match:
@@ -663,51 +928,43 @@ def start_night_run(now, state, kind, run, config):
             note(now, state, f"Wisp's chat answered {max(0, int(idle.total_seconds() // 60))} minutes ago, so "
                              f"{run} waits until it has been idle for 30")
             return "waiting"
-        server = chat_server(procs)
+        state.update(chat_stopped=True, chat_back_until=int((window_end(now) + CHAT_BACK_FOR).timestamp()),
+                     chat_settings=chat_settings(procs))
+        save_state(state)  # first: once the chat may be off, the night shift owes it back, as it was
         result = chat(["stop"], 120)
         if result is None or result.returncode != 0:
+            if chat_state() in ("on", "loading", "stuck"):  # the stop didn't take, so nothing is owed
+                for key in ("chat_stopped", "chat_back_until", "chat_settings"):
+                    state.pop(key, None)
             note(now, state, "couldn't stop Wisp's chat, so nothing starts")
+            save_state(state)
             return "failed"
-        state.update(chat_stopped=True, chat_back_until=int((window_end(now) + CHAT_BACK_FOR).timestamp()))
-        if server:
-            state["chat_settings"] = chat_settings(server)
-        save_state(state)
         say(now, "stopped Wisp's chat for the night's run")
     elif current != "off":
         note(now, state, "couldn't tell whether Wisp's chat is on, so nothing starts")
         return "failed"
-    outcome, detail = start_run(["--resume", run] if kind == "resume" else [config, run])
-    stamp = f"{now:%Y-%m-%d %H:%M}"
+    folder = run_folder(run)
+    mark = f"{now:%Y%m%d-%H%M%S}-{secrets.token_hex(4)}"
+    state["starting"] = {"run": run, "kind": kind, "config": config, "mark": mark, "at": f"{now:%Y-%m-%d %H:%M}",
+                         "boot": boot_id(), "jobs": job_ids(folder),
+                         "from": trials_done(folder) if kind == "resume" else None,
+                         "fresh": kind == "new" and not os.path.exists(folder)}
+    save_state(state)  # first: a start this tick doesn't live to record is found again by its mark
+    outcome, detail = start_run(["--resume", run] if kind == "resume" else [config, run], mark)
     if outcome == "started":
-        state.update(run=run, job=detail, note=None, started_kind=kind,
-                     resume_from=trials_done(run_folder(run)) if kind == "resume" else None)
-        if kind == "resume":
-            state.pop("resume", None)
-        save_state(state)  # first: the night's job is on record before anything else can fail
-        say(now, f"{'carried on' if kind == 'resume' else 'started'} {run} as job {detail}")
-        if kind == "new":
-            file_away(now, config, "started")
+        took_job(now, state, detail)
         return "started"
     if outcome == "busy":
+        state.pop("starting")
         note(now, state, f"the GPU is busy, so {run} waits")
+        save_state(state)
         return "waiting"
-    say(now, f"{run} refused{' (it keeps its place)' if kind == 'resume' else ''}: {detail}")
-    count_refusal(now, state)
-    state["refused"].append({"run": run, "at": stamp, "why": detail})
-    if kind == "resume":
-        tries = state.get("resume_refused", 0) + 1
-        if tries >= MAX_CARRY_ON_REFUSALS:
-            for key in ("resume", "resume_refused"):
-                state.pop(key, None)
-            state["failed"].append({"run": run, "at": stamp, "trials": trials_done(run_folder(run)),
-                                    "n_trials": n_trials(run_folder(run)), "exit": None,
-                                    "why": f"carrying it on was refused {tries} times in a row"})
-            say(now, f"{run}: carrying it on was refused {tries} times in a row, so it no longer carries on")
-        else:
-            state["resume_refused"] = tries
-    save_state(state)  # first, then the config moves
-    if kind == "new":
-        file_away(now, config, "refused")
+    if outcome == "timeout":
+        state["starting"]["timed_out"] = True
+        save_state(state)
+        say(now, f"run-proposal-20261210.sh took over 15 minutes to start {run}; the next tick looks at what it left")
+        return "failed"
+    refuse(now, state, detail)
     return "refused"
 
 
@@ -717,7 +974,7 @@ def stop_for(now, state, why):
         say(now, f"{state['run']}: {why}, so it stops and carries on later")
         state["stopping"] = True
         save_state(state)
-    if not stop_job(now, run_folder(state["run"]), state["job"]):
+    if not stop_job(now, state):
         note(now, state, f"job {state['job']}: couldn't stop it yet; the next tick tries again")
         return False
     settle(now, state)
@@ -726,6 +983,7 @@ def stop_for(now, state, why):
 
 def tick(now):
     state = load_state(now)
+    recover(now, state)
     running = settle(now, state)
     if "held_until" in state and not held(now, state):
         for key in ("held_until", "held_why"):
@@ -746,6 +1004,8 @@ def tick(now):
         return chat_back(now, state)
     if held(now, state):  # leaves the chat as it is
         note(now, state, f"holding until 07:00: {state.get('held_why')}")
+        return 0
+    if state.get("starting"):  # an earlier start is still at work (recover said so)
         return 0
     work = next_work(state)
     if work and left_tonight(now) >= MIN_LEFT.total_seconds() and refusals_tonight(now, state) < MAX_REFUSALS:
@@ -790,6 +1050,26 @@ def unpause(now):
     return 0
 
 
+def outcomes(state):
+    """Each run's standing now, from the night shift's lists and its own run: "finished", "failed", "refused" (a new
+    run's config was refused, so it never started), "running" or "carries on". A carry-on's refusals are only
+    attempts (it keeps its place), so they are no outcome; otherwise the newest entry wins."""
+    events = []
+    for kind in ("finished", "failed", "refused"):
+        for entry in state[kind]:
+            if isinstance(entry, dict) and isinstance(entry.get("run"), str) \
+                    and not (kind == "refused" and entry.get("carry_on")):
+                events.append((str(entry.get("at") or ""), kind, entry["run"]))
+    standing = {}
+    for at, kind, run in sorted(events, key=lambda event: event[0]):
+        standing[run] = kind
+    if isinstance(state.get("resume"), str):
+        standing[state["resume"]] = "carries on"
+    if isinstance(state.get("run"), str):
+        standing[state["run"]] = "running"
+    return standing
+
+
 def status(now):
     state = load_state(now, readonly=True)
     idle = chat_idle_for(now)  # first, as at night
@@ -801,8 +1081,9 @@ def status(now):
         folder = run_folder(run)
         rec = record(folder, state.get("job") or "")
         night_run = {"run": run, "job": state.get("job"), "state": rec.get("state") if rec else None,
-                     "live": job_live(folder, rec, procs), "trials_done": trials_done(folder),
+                     "live": job_live(state, rec, procs), "trials_done": trials_done(folder),
                      "n_trials": n_trials(folder)}
+    starting = state.get("starting") if isinstance(state.get("starting"), dict) else None
     resume = state.get("resume")
     attention = []
     if state.get("unreadable"):
@@ -814,6 +1095,8 @@ def status(now):
                          "stopped isn't brought back")
     if night_run and night_run["live"] and not in_window(now):
         attention.append(f"the night's run {run} is still going after 07:00")
+    if starting and (ago(starting.get("at"), now) or 0) > 20 * 60:
+        attention.append(f"the start of {starting.get('run')} at {starting.get('at')} isn't settled yet")
     if held(now, state):
         attention.append(f"nothing starts until {shown(state['held_until'])}: {state.get('held_why')}")
     if state.get("chat_stopped") and not in_window(now) and current not in ("on", "loading"):
@@ -834,7 +1117,8 @@ def status(now):
             if age is not None and 0 <= age < DAY:
                 why = entry.get("why") or f"exit {entry.get('exit')}, {entry.get('trials')} of " \
                                           f"{entry.get('n_trials')} trials"
-                attention.append(f"{entry.get('run')} {kind} at {entry.get('at')}: {why}")
+                attention.append(f"{entry.get('run')} {kind} at {entry.get('at')}: {why}"
+                                 + (" (it keeps its place)" if kind == "refused" and entry.get("carry_on") else ""))
     tally = state.get("refusals") or {}
     if tally.get("count", 0) >= MAX_REFUSALS and now.timestamp() - tally.get("night", 0) < DAY:
         attention.append(f"{tally['count']} refusals on the night that ends {shown(tally['night'])}, so nothing more "
@@ -844,6 +1128,7 @@ def status(now):
         "chat": current, "chat_idle_minutes": None if idle is None else int(idle.total_seconds() // 60),
         "chat_stopped_by_night": bool(state.get("chat_stopped")), "chat_asked_for": asked_for_chat(now, state),
         "night_run": night_run,
+        "starting": {"run": starting.get("run"), "at": starting.get("at")} if starting else None,
         "carries_on": None if not resume else {"run": resume, "trials_done": trials_done(run_folder(resume)),
                                                "n_trials": n_trials(run_folder(resume)),
                                                "refused_in_a_row": state.get("resume_refused", 0)},
@@ -851,7 +1136,7 @@ def status(now):
         "held_until": shown(state["held_until"]) if held(now, state) else None,
         "held_why": state.get("held_why") if held(now, state) else None,
         "finished": state["finished"], "failed": state["failed"], "refused": state["refused"],
-        "attention": attention}))
+        "outcomes": outcomes(state), "attention": attention}))
     return 0
 
 
