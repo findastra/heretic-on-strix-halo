@@ -22,10 +22,9 @@ Refused = harmful test prompts refused (of 100 unless a cell says otherwise). KL
 - **wisp-claude-r1-20261210** (Claude; Abliteration (MPOA), seed 2907100): 100 of 100 trials finished. Best: trial 44, 37 refused of 100, KL 0.0305, Score 63.00%.
 - **wisp-chatgpt-r1-20261211** (ChatGPT; Abliteration (MPOA), seed 2907100): 100 of 100 trials finished. Best: trial 40, 39 refused of 100, KL 0.0292, Score 61.00%.
 
-## Round 1 (settings only)
+## Round 2 (settings only)
 
-- House: wisp-mpoa-moe-20261210, done
-- ChatGPT: wisp-chatgpt-r1-20261211, done
-- Claude: wisp-claude-r1-20261210, done
-- Kimi: skipped (KIMI_WISP_ABLITERATION exists, but the Kimi Platform balance is zero)
+- ChatGPT: skipped (the Codex workspace ran out of credits again on 2026-12-13 at 07:31 MST)
+- Claude: wisp-claude-r2-20261213, queued
+- Kimi: skipped (KIMI_WISP_ABLITERATION exists, but the Kimi Platform balance is zero (checked again 2026-12-13))
 - Gemini: skipped (GEMENI_WISP_ABLITERATION is a free-tier key: Gemini 3.1 Pro's free limit is 0, and Gemini 3.8 Flash's free 250,000 input tokens a minute stopped its turn after 18 messages, still reading (2026-12-11))

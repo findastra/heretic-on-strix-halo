@@ -104,7 +104,7 @@
         "chatgpt": {
           "status": "unavailable",
           "reason": "no-credits",
-          "detail": "the Codex workspace ran out of credits again on 2026-12-13 at 14:31 MST",
+          "detail": "the Codex workspace ran out of credits again on 2026-12-13 at 07:31 MST",
           "astra_must": "refill the Codex workspace's credits"
         },
         "claude": {"status": "available"},
@@ -121,7 +121,15 @@
           "astra_must": "turn on billing (pay as you go) for the key's project in Google AI Studio"
         }
       },
-      "proposals": []
+      "proposals": [
+        {
+          "seat": "claude",
+          "file": "contest/round-2/claude/proposal-claude-round-2-20261213.md",
+          "status": "queued",
+          "run": "wisp-claude-r2-20261213",
+          "note": "written by a fresh Claude subagent from the seat's brief, 2026-12-13 about 11:05 to 12:04; checked again by the referee (PASS); waits for the GPU, which Wisp's chat gives up only with Astra's OK. If the run stops during trials 1 to 5, start it again from the beginning, as the proposal asks: a continued run would draw different start-up trials"
+        }
+      ]
     }
   ]
 }
