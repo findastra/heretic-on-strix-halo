@@ -87,124 +87,114 @@ wisp-eye {
 .wl-dark[aria-checked="true"] .wl-track { background: var(--wl-accent); box-shadow: none; }
 .wl-dark[aria-checked="true"] .wl-knob { transform: translateX(9px); background: var(--wl-on-accent); }
 
-/* The Eye: its button and its panel, Wisp's weights */
+/* The Eye: its button, only the glowing eye (Astra, 2026-12-14), and its panel, Wisp's weights, in type big enough
+   to read ("that popup is way too small text for me to read") */
 :host(wisp-eye) {
-  font: 400 14px/1.45 system-ui, -apple-system, "Segoe UI", Ubuntu, sans-serif;
+  font: 400 18px/1.5 system-ui, -apple-system, "Segoe UI", Ubuntu, sans-serif;
   color: #eceef1;
-  --eye-muted: #b4bac4;
-  --eye-faint: #8c94a1;
+  --eye-muted: #c3c8d0;
+  --eye-faint: #a3aab5;
   --eye-line: #3a3f48;
 }
 
 .eye-icon {
   flex: none;
-  width: 20px;
-  height: 20px;
+  width: 30px;
+  height: 30px;
   filter: drop-shadow(0 0 3px rgb(79 195 255 / 0.85));
 }
 
 .eye-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  height: 36px;
-  padding: 0 14px 0 9px;
-  border-radius: 18px;
-  border: 1px solid rgb(79 195 255 / 0.45);
-  background: rgb(20 22 26 / 0.9);
-  color: #eceef1;
-  font: inherit;
-  font-weight: 600;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
   cursor: pointer;
-  box-shadow: 0 0 14px rgb(79 195 255 / 0.18);
 }
-.eye-button:hover { border-color: var(--wl-accent); box-shadow: 0 0 18px rgb(79 195 255 / 0.35); }
-.eye-button[aria-expanded="true"] { border-color: var(--wl-accent); background: rgb(79 195 255 / 0.16); }
+.eye-button .eye-icon { width: 36px; height: 36px; transition: filter 0.15s; }
+.eye-button:hover .eye-icon,
+.eye-button[aria-expanded="true"] .eye-icon { filter: drop-shadow(0 0 9px rgb(79 195 255 / 1)); }
 
 .eye-panel {
   position: absolute;
   right: 0;
-  bottom: 46px;
-  width: min(460px, calc(100vw - 28px));
-  max-height: calc(100vh - var(--wisp-eye-bottom, 96px) - 60px);
-  max-height: calc(100dvh - var(--wisp-eye-bottom, 96px) - 60px);
+  bottom: 56px;
+  width: min(880px, calc(100vw - 28px));
+  max-height: calc(100vh - var(--wisp-eye-bottom, 96px) - 70px);
+  max-height: calc(100dvh - var(--wisp-eye-bottom, 96px) - 70px);
   overflow: auto;
+  scrollbar-gutter: stable;
   box-sizing: border-box;
-  padding: 12px 16px 14px;
-  border-radius: 14px;
+  padding: 18px 22px 22px;
+  border-radius: 16px;
   border: 1px solid var(--eye-line);
-  background: rgb(22 24 28 / 0.96);
+  background: rgb(22 24 28 / 0.97);
   box-shadow: 0 12px 40px rgb(0 0 0 / 0.55), 0 0 24px rgb(79 195 255 / 0.1);
   outline: none;
 }
 .eye-panel[hidden] { display: none; }
 
-.eye-head { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
-.eye-head .eye-icon { width: 22px; height: 22px; }
-.eye-head h2 { flex: 1; margin: 0; font-size: 16px; font-weight: 700; }
+.eye-head { display: flex; align-items: center; gap: 12px; margin-bottom: 6px; }
+.eye-head h2 { flex: 1; margin: 0; font-size: 26px; font-weight: 700; }
 .eye-close {
-  width: 32px;
-  height: 32px;
+  width: 48px;
+  height: 48px;
   border: 0;
-  border-radius: 16px;
+  border-radius: 24px;
   background: transparent;
   color: var(--eye-muted);
-  font: 400 22px/1 system-ui, sans-serif;
+  font: 400 34px/1 system-ui, sans-serif;
   cursor: pointer;
 }
 .eye-close:hover { color: #fff; background: rgb(255 255 255 / 0.08); }
 
-.eye-intro { margin: 0 0 10px; color: var(--eye-muted); font-size: 12.5px; }
+.eye-intro { margin: 0 0 16px; color: var(--eye-muted); }
 
-.eye-picture { overflow-x: auto; border-radius: 10px; border: 1px solid var(--eye-line); background: #101216; }
-.eye-picture canvas { display: block; width: 100%; height: auto; }
-.eye-picture.zoomed canvas { width: 760px; max-width: none; }
-.eye-zoom {
-  margin: 6px 0 10px;
-  padding: 3px 10px;
-  border-radius: 12px;
+/* The script draws the picture exactly as wide as this box, so its words are never shrunk */
+.eye-picture {
+  margin: 0 0 18px;
+  overflow-x: auto;
+  border-radius: 10px;
   border: 1px solid var(--eye-line);
-  background: transparent;
-  color: var(--eye-muted);
-  font: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
+  background: #101216;
 }
-.eye-zoom[aria-pressed="true"] { color: var(--wl-accent); border-color: rgb(79 195 255 / 0.6); }
+.eye-picture canvas { display: block; height: auto; }
 
 .eye-facts {
   display: grid;
   grid-template-columns: max-content 1fr;
-  gap: 4px 12px;
-  margin: 0 0 10px;
-  font-size: 13px;
+  gap: 8px 18px;
+  margin: 0 0 16px;
 }
 .eye-facts dt { color: var(--eye-muted); }
 .eye-facts dd { margin: 0; }
 .eye-live {
   display: inline-block;
-  padding: 0 5px;
+  padding: 1px 7px;
   border: 1px solid rgb(79 195 255 / 0.5);
-  border-radius: 6px;
+  border-radius: 7px;
   color: var(--wl-accent);
-  font-size: 10px;
+  font-size: 14px;
   font-weight: 700;
   letter-spacing: 0.06em;
-  vertical-align: 1px;
+  vertical-align: 2px;
 }
 
-.eye-warning, .eye-status { margin: 0 0 10px; color: #ffd666; font-size: 12.5px; }
-.eye-warning { padding: 8px 10px; border-radius: 8px; background: rgb(255 196 0 / 0.12); }
+.eye-warning, .eye-status { margin: 0 0 16px; color: #ffd666; }
+.eye-warning { padding: 10px 14px; border-radius: 10px; background: rgb(255 196 0 / 0.12); }
 .eye-warning[hidden], .eye-status:empty { display: none; }
-.eye-status { margin: 8px 0 0; }
+.eye-status { margin: 12px 0 0; }
 
-.eye-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.eye-actions { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
 .eye-show {
-  height: 34px;
-  padding: 0 16px;
+  height: 48px;
+  padding: 0 26px;
   border: 0;
-  border-radius: 17px;
+  border-radius: 24px;
   background: var(--wl-accent);
   color: var(--wl-on-accent);
   font: inherit;
@@ -212,14 +202,14 @@ wisp-eye {
   cursor: pointer;
 }
 .eye-show:disabled { opacity: 0.6; cursor: progress; }
-.eye-show-hint { flex: 1; min-width: 160px; color: var(--eye-muted); font-size: 12px; }
-.eye-source { margin: 10px 0 0; color: var(--eye-faint); font-size: 11.5px; }
+.eye-show-hint { flex: 1; min-width: 220px; color: var(--eye-muted); font-size: 17px; }
+.eye-source { margin: 16px 0 0; color: var(--eye-faint); font-size: 16px; }
 
-.eye-button:focus-visible, .eye-close:focus-visible, .eye-zoom:focus-visible, .eye-show:focus-visible {
+.eye-button:focus-visible, .eye-close:focus-visible, .eye-show:focus-visible {
   outline: 2px solid var(--wl-accent);
   outline-offset: 2px;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .wl-track, .wl-knob { transition: none; }
+  .wl-track, .wl-knob, .eye-button .eye-icon { transition: none; }
 }

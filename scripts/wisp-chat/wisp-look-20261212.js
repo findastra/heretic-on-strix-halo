@@ -121,7 +121,13 @@
     "oneDirectionMin": 99.6
   }/* MAP-END */;
 
-  const W = 760, H = 520;  // the picture, in its own pixels (the one Show Wisp attaches)
+  const SENT_WIDTH = 900;  // the picture Show Wisp attaches, in its own pixels; its height follows the words
+  const SCREEN_MIN = 520;  // a narrower panel scrolls the picture sideways rather than shrink its words
+  const PAD = 28, SW = 16;  // the picture's margin, and the size of the little color squares in its keys
+  // The picture's type sizes, in its own pixels. On screen it's drawn exactly as wide as the panel, so these are the
+  // sizes Astra reads (2026-12-14: "that popup is way too small text for me to read").
+  const PX = { title: 34, line: 20, words: 19, label: 18, numbers: 17 };
+  const LABEL = "#9AA2AE";
   const FONT = 'system-ui, -apple-system, "Segoe UI", Ubuntu, sans-serif';
   const num = (n) => Number(n).toLocaleString("en-US");
   const billions = (n) => `${(n / 1e9).toFixed(1)} billion`;
@@ -151,11 +157,25 @@
     g.restore();
   }
 
-  function drawPicture(canvas, scale) {
-    canvas.width = W * scale;
-    canvas.height = H * scale;
+  // The picture, `width` pixels wide. On screen it's drawn exactly as wide as the panel, so its words are never
+  // shrunk; Show Wisp attaches one SENT_WIDTH wide. It's drawn twice: first on a scrap canvas, to learn how tall its
+  // words make it at that width.
+  function drawPicture(canvas, width, scale) {
+    const height = paint(document.createElement("canvas").getContext("2d"), width, 0);
+    canvas.width = Math.round(width * scale);
+    canvas.height = Math.ceil(height * scale);
     const g = canvas.getContext("2d");
     g.setTransform(scale, 0, 0, scale, 0, 0);
+    paint(g, width, height);
+  }
+
+  // Draws the picture and says how tall it is
+  function paint(g, width, height) {
+    const right = width - PAD;
+    const measure = (s, px, weight = 400) => {
+      g.font = `${weight} ${px}px ${FONT}`;
+      return g.measureText(s).width;
+    };
     const text = (s, x, y, px, color, weight = 400, align = "left") => {
       g.font = `${weight} ${px}px ${FONT}`;
       g.fillStyle = color;
@@ -163,50 +183,88 @@
       g.fillText(s, x, y);
       return g.measureText(s).width;
     };
-    g.fillStyle = "#101216";
-    g.fillRect(0, 0, W, H);
+    // Words that wrap at the right margin; returns where the next line goes
+    const para = (s, x, y, px, color, weight = 400) => {
+      const step = Math.round(px * 1.4);
+      let line = "";
+      for (const word of s.split(" ")) {
+        const next = line ? `${line} ${word}` : word;
+        if (line && measure(next, px, weight) > right - x) {
+          text(line, x, y, px, color, weight);
+          y += step;
+          line = word;
+        } else {
+          line = next;
+        }
+      }
+      text(line, x, y, px, color, weight);
+      return y + step;
+    };
+    // A key: little squares with their words side by side, wrapping at the right margin; returns the next line
+    const key = (items, y, color) => {
+      const step = Math.round(PX.words * 1.6);
+      let x = PAD;
+      for (const [square, words] of items) {
+        const w = SW + 8 + measure(words, PX.words);
+        if (x > PAD && x + w > right) {
+          x = PAD;
+          y += step;
+        }
+        square(x, y - SW + 2);
+        text(words, x + SW + 8, y, PX.words, color);
+        x += w + 26;
+      }
+      return y + step;
+    };
+    const square = (fill) => (x, y) => { g.fillStyle = fill; g.fillRect(x, y, SW, SW); };
 
-    drawEye(g, 38, 38, 14);
-    text("Wisp's weights", 62, 45, 22, GRAY.fg, 700);
-    text(`${num(MAP.weights)} weights in ${MAP.layers} layers. Cyan: changed to make Wisp.`, 62, 66, 13, GRAY.fgMuted);
+    g.fillStyle = "#101216";
+    g.fillRect(0, 0, width, height);
+
+    drawEye(g, PAD + 18, 46, 18);
+    text("Wisp's weights", PAD + 48, 58, PX.title, GRAY.fg, 700);
+    let y = para(`${num(MAP.weights)} weights in ${MAP.layers} layers. Cyan: changed to make Wisp.`, PAD + 48, 92,
+                 PX.line, GRAY.fgMuted);
 
     // Where the weights are: one bar, each kind as wide as its share; the cyan strip is the share in changed tensors
-    text("WHERE THE WEIGHTS ARE", 24, 104, 11, "#8C94A1", 700);
+    y += 22;
+    text("WHERE THE WEIGHTS ARE", PAD, y, PX.label, LABEL, 700);
     const shades = ["#4A515C", "#6B7482", "#8C95A3", "#AEB5C0", "#D3D8DF"];
-    const bx = 24, bw = 712, by = 114, bh = 24;
-    let x = bx;
+    const by = y + 16, bh = 38, bw = right - PAD;
+    let x = PAD;
     MAP.where.forEach(([, count, changed], i) => {
-      const w = Math.max(1.5, bw * count / MAP.weights);
+      const w = Math.max(2, bw * count / MAP.weights);
       g.fillStyle = shades[i];
       g.fillRect(x, by, w, bh);
       if (changed) {
         g.fillStyle = ACCENT;
-        g.fillRect(x, by + bh - 6, w * changed / count, 6);
+        g.fillRect(x, by + bh - 9, w * changed / count, 9);
       }
       g.fillStyle = "#101216";
       g.fillRect(x + w - 1, by, 1, bh);
       x += w;
     });
-    let lx = 24;
-    MAP.where.forEach(([name, count], i) => {
-      g.fillStyle = shades[i];
-      g.fillRect(lx, 153, 10, 10);
-      lx += 15 + text(`${name} ${pct(count, MAP.weights)}`, lx + 15, 162, 11.5, GRAY.fg) + 14;
-    });
+    y = key(MAP.where.map(([name, count], i) => [square(shades[i]), `${name} ${pct(count, MAP.weights)}`]),
+            by + bh + 36, GRAY.fg);
     const inChanged = MAP.where.reduce((sum, [, , changed]) => sum + changed, 0);
-    text(`Cyan strip: the weights in tensors the edit changed, ${billions(inChanged)} ` +
-         `(${pct(inChanged, MAP.weights)} of all).`, 24, 184, 12, GRAY.fgMuted);
+    y = para(`Cyan strip: the weights in tensors the edit changed, ${billions(inChanged)} ` +
+             `(${pct(inChanged, MAP.weights)} of all).`, PAD, y + 4, PX.line, GRAY.fgMuted);
 
     // What was changed: a row for each changed part, a cell for each layer
-    text("WHAT WAS CHANGED, LAYER BY LAYER", 24, 216, 11, "#8C94A1", 700);
-    const gx = 186, cw = (736 - gx) / MAP.layers, gy = 242, rh = 22, gap = 6;
+    y += 22;
+    text("WHAT WAS CHANGED, LAYER BY LAYER", PAD, y, PX.label, LABEL, 700);
+    const names = Math.max(...MAP.rows.map(([name]) => measure(name, PX.words)));
+    const gx = Math.ceil(PAD + names + 16), cw = (right - gx) / MAP.layers, rh = 30, gap = 8;
+    const my = y + 34, gy = my + 12;
     const mx = gx + MAP.readLayer * cw + cw / 2;
     g.fillStyle = ACCENT;
-    g.beginPath(); g.moveTo(mx - 5, 228); g.lineTo(mx + 5, 228); g.lineTo(mx, 236); g.closePath(); g.fill();
-    text(`${MAP.readLayer}: refusal direction read here`, mx + 9, 236, 11, ACCENT, 600);
+    g.beginPath(); g.moveTo(mx - 7, my - 10); g.lineTo(mx + 7, my - 10); g.lineTo(mx, my); g.closePath(); g.fill();
+    const mark = `${MAP.readLayer}: refusal direction read here`;
+    if (mx + 12 + measure(mark, PX.label, 600) <= right) text(mark, mx + 12, my, PX.label, ACCENT, 600);
+    else text(mark, mx - 12, my, PX.label, ACCENT, 600, "right");
     MAP.rows.forEach(([name, kind, by], r) => {
-      const y = gy + r * (rh + gap);
-      text(name, gx - 10, y + 15, 12, GRAY.fg, 400, "right");
+      const top = gy + r * (rh + gap);
+      text(name, gx - 12, top + rh / 2 + 7, PX.words, GRAY.fg, 400, "right");
       for (let layer = 0; layer < MAP.layers; layer++) {
         const cx = gx + layer * cw + 1, w = cw - 2;
         const has = kind === "*" || MAP.kinds[layer] === kind;
@@ -214,41 +272,39 @@
         if (!has) {
           g.strokeStyle = "#2A2E35";
           g.lineWidth = 1;
-          g.strokeRect(cx + 0.5, y + 0.5, w - 1, rh - 1);
+          g.strokeRect(cx + 0.5, top + 0.5, w - 1, rh - 1);
         } else if (change === undefined) {
           g.fillStyle = "#30353D";
-          g.fillRect(cx, y, w, rh);
+          g.fillRect(cx, top, w, rh);
         } else {
           const t = Math.min(1, Math.max(0, (change - 3.3) / (4.5 - 3.3)));
           g.fillStyle = `rgba(79, 195, 255, ${(0.45 + 0.55 * t).toFixed(3)})`;
-          g.fillRect(cx, y, w, rh);
+          g.fillRect(cx, top, w, rh);
         }
       }
     });
-    const ny = gy + MAP.rows.length * (rh + gap) + 14;
-    text("layer", gx - 10, ny, 10, "#8C94A1", 400, "right");
+    const ny = gy + MAP.rows.length * (rh + gap) + 16;
+    text("layer", gx - 12, ny, PX.numbers, LABEL, 400, "right");
     for (const layer of [0, 5, 10, 15, 20, 25, 30, 35, MAP.layers - 1]) {
-      text(String(layer), gx + layer * cw + cw / 2, ny, 10, "#8C94A1", 400, "center");
+      text(String(layer), gx + layer * cw + cw / 2, ny, PX.numbers, LABEL, 400, "center");
     }
-    let kx = 24;
-    const ky = ny + 26;
-    g.fillStyle = "rgba(79, 195, 255, 0.8)"; g.fillRect(kx, ky - 9, 10, 10);
-    kx += 15 + text(`changed (${MAP.changeMin}% to ${MAP.changeMax}% of that tensor's size)`, kx + 15, ky, 11.5,
-                    GRAY.fgMuted) + 18;
-    g.fillStyle = "#30353D"; g.fillRect(kx, ky - 9, 10, 10);
-    kx += 15 + text("not changed", kx + 15, ky, 11.5, GRAY.fgMuted) + 18;
-    g.strokeStyle = "#4A515C"; g.lineWidth = 1; g.strokeRect(kx + 0.5, ky - 8.5, 9, 9);
-    text("no such part in that layer", kx + 15, ky, 11.5, GRAY.fgMuted);
+    y = key([
+      [square("rgba(79, 195, 255, 0.8)"), `changed (${MAP.changeMin}% to ${MAP.changeMax}% of that tensor's size)`],
+      [square("#30353D"), "not changed"],
+      [(sx, sy) => { g.strokeStyle = "#4A515C"; g.lineWidth = 1; g.strokeRect(sx + 0.5, sy + 0.5, SW - 1, SW - 1); },
+       "no such part in that layer"],
+    ], ny + 40, GRAY.fgMuted);
 
-    const fy = ky + 40;
-    text(`${MAP.changedTensors} of the ${MAP.tensors} weight tensors changed, all in layers ${FIRST} to ${LAST}.`,
-         24, fy, 13, GRAY.fg);
-    text(`${billions(MAP.moved)} weights (${pct(MAP.moved, MAP.weights)}) have new values, each changed a little.`,
-         24, fy + 20, 13, GRAY.fg);
-    text("Every change points the same way: along the direction the original model used for refusing.", 24,
-         fy + 40, 13, GRAY.fg);
-    text(`Measured ${MAP.measured} by comparing Wisp with the original Qwen3.6-35B-A3B.`, 24, fy + 62, 12,
-         "#8C94A1");
+    y += 14;
+    y = para(`${MAP.changedTensors} of the ${MAP.tensors} weight tensors changed, all in layers ${FIRST} to ${LAST}.`,
+             PAD, y, PX.line, GRAY.fg);
+    y = para(`${billions(MAP.moved)} weights (${pct(MAP.moved, MAP.weights)}) have new values, each changed a little.`,
+             PAD, y, PX.line, GRAY.fg);
+    y = para("Every change points the same way: along the direction the original model used for refusing.", PAD, y,
+             PX.line, GRAY.fg);
+    y = para(`Measured ${MAP.measured} by comparing Wisp with the original Qwen3.6-35B-A3B.`, PAD, y + 8, PX.label,
+             LABEL);
+    return y + 4;
   }
 
   const EYE_SVG = `<svg class="eye-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
@@ -266,7 +322,6 @@
       <p class="eye-intro">What Wisp is made of, and what was changed to make it. The weights themselves stay on the
         mini PC; everything here is counted and measured from them.</p>
       <div class="eye-picture"><canvas role="img"></canvas></div>
-      <button type="button" class="eye-zoom" aria-pressed="false">Full size</button>
       <dl class="eye-facts"></dl>
       <p class="eye-warning" hidden></p>
       <div class="eye-actions">
@@ -277,7 +332,7 @@
       <p class="eye-source"></p>
     </section>
     <button type="button" class="eye-button" aria-haspopup="dialog" aria-expanded="false" aria-controls="eye-panel"
-            title="Eye: look at Wisp's weights">${EYE_SVG}<span>Eye</span></button>`;
+            aria-label="Wisp's Eye: look at Wisp's weights" title="Wisp's Eye: look at Wisp's weights">${EYE_SVG}</button>`;
   const $ = (sel) => eyeShadow.querySelector(sel);
   const eyeButton = $(".eye-button"), panel = $(".eye-panel"), canvas = $("canvas"), facts = $(".eye-facts");
   const status = $(".eye-status"), warning = $(".eye-warning"), showButton = $(".eye-show");
@@ -287,7 +342,21 @@
     "Qwen3.6-35B-A3B, tensor by tensor, in full precision (before it became the chat's Q8_0 file). " +
     "Rows marked live are what the chat server says now.";
 
-  let drawn = false, asked = false, vision = true;
+  let factsShown = false, asked = false, vision = true;
+
+  // On screen the picture is exactly as wide as the panel (never narrower than SCREEN_MIN: then it scrolls), and it's
+  // drawn again whenever that width changes, so its words stay their full size
+  const pictureBox = $(".eye-picture");
+  let drawnWidth = 0;
+  function drawOnScreen() {
+    if (!pictureBox.clientWidth) return;
+    const width = Math.max(SCREEN_MIN, Math.floor(pictureBox.clientWidth));
+    if (width === drawnWidth) return;
+    drawnWidth = width;
+    canvas.style.width = `${width}px`;
+    drawPicture(canvas, width, Math.max(2, Math.ceil(window.devicePixelRatio || 1)));
+  }
+  if ("ResizeObserver" in window) new ResizeObserver(() => { if (!panel.hidden) drawOnScreen(); }).observe(pictureBox);
 
   function fact(label, value, live) {
     const dt = document.createElement("dt");
@@ -347,10 +416,10 @@
     panel.hidden = !open;
     eyeButton.setAttribute("aria-expanded", String(open));
     if (!open) return;
-    if (!drawn) {
-      drawPicture(canvas, 2);
+    drawOnScreen();
+    if (!factsShown) {
       showFacts(null, null);
-      drawn = true;
+      factsShown = true;
     }
     if (!asked) {
       asked = true;
@@ -361,10 +430,6 @@
 
   eyeButton.addEventListener("click", () => toggle(panel.hidden));
   $(".eye-close").addEventListener("click", () => { toggle(false); eyeButton.focus(); });
-  $(".eye-zoom").addEventListener("click", (e) => {
-    const zoomed = $(".eye-picture").classList.toggle("zoomed");
-    e.currentTarget.setAttribute("aria-pressed", String(zoomed));
-  });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && !panel.hidden) { toggle(false); eyeButton.focus(); }
   });
@@ -396,7 +461,7 @@
       let attached = false;
       if (vision && fileBox) {
         const picture = document.createElement("canvas");
-        drawPicture(picture, 1);
+        drawPicture(picture, SENT_WIDTH, 1);
         const blob = await new Promise((done) => picture.toBlob(done, "image/png"));
         if (blob) {
           const d = new Date();

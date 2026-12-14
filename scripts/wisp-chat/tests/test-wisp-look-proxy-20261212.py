@@ -173,8 +173,19 @@ class ProxyTests(unittest.TestCase):
         css = self.request("GET", "/wisp-look/wisp-look-20261212.css")[1].decode()
         self.assertIn('class="eye-button"', js)
         self.assertIn('aria-controls="eye-panel"', js)
-        self.assertIn("<span>Eye</span>", js)
+        # Only the eye on the button, no word (Astra, 2026-12-14); its name is there for screen readers
+        self.assertNotIn("<span>Eye</span>", js)
+        self.assertIn("aria-label=\"Wisp's Eye: look at Wisp's weights\"", js)
         self.assertIn(">Show Wisp<", js)
+        # Big enough to read (Astra, 2026-12-14: "that popup is way too small text for me to read"): nothing in the
+        # panel under 14 px, and the picture's words 17 px or more, drawn as wide as the panel so they never shrink
+        eye_css = css.split("/* The Eye:", 1)[1]
+        sizes = [float(s) for s in re.findall(r"font(?:-size)?:[^;]*?(\d+(?:\.\d+)?)px", eye_css)]
+        self.assertTrue(sizes and min(sizes) >= 14, sizes)
+        picture_px = [int(n) for n in re.findall(r"\d+", js.split("const PX = {", 1)[1].split("}", 1)[0])]
+        self.assertTrue(picture_px and min(picture_px) >= 17, picture_px)
+        self.assertIn("drawPicture(canvas, width,", js)  # on screen: the panel's own width
+        self.assertNotIn("Full size", js)
         self.assertIn("wisp-eye {", css)
         self.assertIn("bottom: var(--wisp-eye-bottom, 96px);", css)  # where the Look button was
         # It asks only the chat server behind this page, for two read-only answers, and nothing else
