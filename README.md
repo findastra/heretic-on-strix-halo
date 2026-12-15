@@ -163,6 +163,8 @@ HarmBench and its judge ran with the GEEKOM's copy of the tool from before pull 
 
 Wisp runs on the GEEKOM in llama.cpp's own chat page, at http://127.0.0.1:9931/ on that computer only. The chat is started by hand (below) and never during a Heretic run: the chat and the runs share one lock file, so they never load at the same time. Nothing starts it again by itself after a run or a restart.
 
+**Starting System Message.** The start script gives the chat page one starting setting (`--ui-config`, from `SYSTEM_MESSAGE` in the script): new chats get the System Message *Answer plainly. If you don't know how you work inside, say so instead of guessing. Don't end with questions back to me or dramatic sign-offs.* A browser gets it when it has no saved settings for the page: on its first visit, or every time in Tor Browser, which forgets them when it closes. A browser that already saved settings of its own keeps them. Anyone can change the line under Settings > General > System Message, or for one chat in the **+** menu by the message box.
+
 **The desktop icon, once.** On the GEEKOM, signed in to your own account, open Terminal and run:
 
 ```bash
