@@ -76,11 +76,18 @@ chat_back() {  # the EXIT trap: the chat on again if it was on (the chat's own s
   fi
   exit "$code"
 }
-job_group() {  # the process group of the job the supervisor started: from its record, else from its command line
-  local record pgid
+job_group() {  # the process group of the job the supervisor started: from its record, else from the processes
+  local record pgid pid
   record=$(ls -t "$job_folder"/jobs/*.json 2>/dev/null | head -n 1)
   pgid=$([[ -n $record ]] && sed -n 's/.*"process_group": *\([0-9][0-9]*\).*/\1/p' "$record" | head -n 1)
   [[ -n $pgid ]] || pgid=$(pgrep -o -f -- "$PYQ $job_wrapper")
+  if [[ -z $pgid ]]; then
+    # Between its fork and its exec the job still has its supervisor's command line, but it already leads a session
+    # of its own (the supervisor never does), so its pid is its process group.
+    for pid in $(pgrep -f -- "$SUP $job_folder "); do
+      if [[ $(ps -o sid= -p "$pid" | tr -d ' ') == "$pid" ]]; then pgid=$pid; break; fi
+    done
+  fi
   echo "$pgid"
 }
 stop_job() {  # stops the job's process group, then waits for it and for its supervisor, so the GPU lock is free
@@ -94,13 +101,16 @@ stop_job() {  # stops the job's process group, then waits for it and for its sup
     if [[ -n $pgid ]] || ! kill -0 "$sup_pid" 2>/dev/null; then break; fi
     sleep 1
   done
-  if [[ -z $pgid ]] && kill -0 "$sup_pid" 2>/dev/null && tr '\0' ' ' < "/proc/$sup_pid/cmdline" | grep -qF -- "$SUP"; then
-    # Still no job: stop the supervisor itself. It sets no signal handlers, so TERM ends it at once. A job it started
-    # just before runs in a session of its own and outlives it, so look for one once more.
-    say "no job 30 s after the signal: stopping its supervisor (pid $sup_pid)"
-    kill -TERM "$sup_pid" 2>/dev/null
+  if [[ -z $pgid ]]; then
+    # Still no job. A supervisor still running is stopped itself: it sets no signal handlers, so TERM ends it at once.
+    # Either way, once it is gone, look again for 5 s: a job it forked just before (or just before a signal to the whole
+    # process group ended it) runs in a session of its own and outlives it.
+    if kill -0 "$sup_pid" 2>/dev/null && tr '\0' ' ' < "/proc/$sup_pid/cmdline" | grep -qF -- "$SUP"; then
+      say "no job 30 s after the signal: stopping its supervisor (pid $sup_pid)"
+      kill -TERM "$sup_pid" 2>/dev/null
+    fi
     wait "$sup_pid" 2>/dev/null
-    for (( i = 0; i < 5; i++ )); do pgid=$(job_group); [[ -n $pgid ]] && break; sleep 1; done
+    for (( i = 0; i < 10; i++ )); do pgid=$(job_group); [[ -n $pgid ]] && break; sleep 0.5; done
   fi
   if [[ -n $pgid ]] && kill -0 -- "-$pgid" 2>/dev/null; then
     say "stopping the job (process group $pgid)"
