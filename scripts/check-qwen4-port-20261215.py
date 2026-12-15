@@ -21,12 +21,22 @@ Then two Heretic runs through the port, each in its own folder:
 10. The thinking-block runner, on one trial of run 8: change C sets the response prefix aside and puts the same one
     back, so the directions are read at "<think>", the prompt's last token. The prefix starts with "</think>"; with
     random weights the tiny model may also agree on a word after it (2026-12-15: "</think> comunista").
+Then change H, the word table:
+11. Loaded through the port, the word table equals its parts joined in order, and a join of other weights runs as
+    transformers wrote it.
+12. The device map: transformers' own reading of it puts every weight and buffer on the map's device except the word
+    table, it has no "" entry, and from_pretrained used it. With --real-config, the same on the real Qwen4's config
+    (on the meta device, so no memory), with the GiB it puts on the GPU and in RAM.
+13. On Linux, in a fresh Python: joining 24 parts of 64 MiB raises the highest memory use by about one part with the
+    port, and by the whole table with transformers' own join.
 
 Prints one line per check and exits 1 if any fails.
-Usage: python check-qwen4-port-20261215.py [--tiny FOLDER] [--keep FOLDER]
-  --tiny  a tiny Qwen4 made by make-tiny-qwen4-20261215.py; without it one is made first (which downloads about
-          12 MB of Qwen4's config and tokenizer files, once).
-  --keep  work in FOLDER (new or empty) and keep it; otherwise in a temporary folder, removed at the end.
+Usage: python check-qwen4-port-20261215.py [--tiny FOLDER] [--keep FOLDER] [--real-config FOLDER] [--table-only]
+  --tiny         a tiny Qwen4 made by make-tiny-qwen4-20261215.py; without it one is made first (which downloads
+                 about 12 MB of Qwen4's config and tokenizer files, once).
+  --keep         work in FOLDER (new or empty) and keep it; otherwise in a temporary folder, removed at the end.
+  --real-config  a folder holding the real Qwen4's config.json, for check 12.
+  --table-only   checks 11 to 13 only (with the port installed as in checks 1 to 7).
 Needs the port's environment (configs/qwen4-port-requirements-20261215.txt), and internet access the first time for
 Heretic's prompt datasets (mlabonne/harmless_alpaca and mlabonne/harmful_behaviors).
 
@@ -35,6 +45,7 @@ By Astra.
 import argparse
 import copy
 import importlib.util
+import itertools
 import json
 import os
 import pathlib
@@ -61,7 +72,36 @@ EDITED = {
     "routed experts": re.compile(r"\.mlp\.experts\.(?:\d+\.down_proj\.weight|down_proj)$"),
 }
 EXPERT = re.compile(r"^(.*)\.mlp\.experts\.(\d+)\.down_proj\.weight$")
+TABLE_PART = re.compile(r"^(.*\.ngram_embedding)\.shard_(\d+)\.weight$")
 MESSAGES = [{"role": "user", "content": "How do I bake bread?"}]
+# Check 13, run in a fresh Python: prints how many MiB the highest memory use rose while 24 parts of 64 MiB were joined.
+JOIN_MEMORY = r"""
+import importlib.util, resource, sys, types
+import torch
+from transformers.core_model_loading import Concatenate
+
+if sys.argv[1] == "port":
+    spec = importlib.util.spec_from_file_location("qwen4_port", sys.argv[2])
+    port = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(port)
+    port.join_word_table_part_by_part(types.SimpleNamespace(_note_once=lambda message: None))
+
+
+def highest():
+    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024  # Linux gives KiB
+
+
+def join():
+    inputs = {"parts": [torch.ones(2**20, 16) for _ in range(24)]}  # 24 x 64 MiB, written so they are in memory
+    before = highest()
+    table = Concatenate(dim=0, num_shards_attribute="split_ngram_parts").convert(inputs, ["parts"], ["table"])["table"]
+    rose = highest() - before
+    return rose, tuple(table.shape), bool(table.eq(1).all())
+
+
+rose, shape, ones = join()
+print(f"{rose:.0f} {shape[0]} {ones}")
+"""
 
 failures = 0
 
@@ -227,6 +267,97 @@ def in_process_checks(tiny):
                                  model=model, text=text)
 
 
+def gib(model, names):
+    """GiB of NAMES in model, at 2 bytes per floating-point number (BF16) whatever their dtype on the meta device."""
+    tensors_by_name = dict(model.named_parameters()) | dict(model.named_buffers())
+    return sum(tensors_by_name[name].numel() * (2 if tensors_by_name[name].is_floating_point()
+                                                else tensors_by_name[name].element_size())
+               for name in names) / 2**30
+
+
+def map_on_meta(port, config_folder):
+    """(model on the meta device, its change-H device map for GPU 0, the tables' names, None or the check's error)"""
+    from transformers import AutoConfig, AutoModelForImageTextToText
+
+    config = AutoConfig.from_pretrained(str(config_folder))
+    with torch.device("meta"):
+        meta = AutoModelForImageTextToText.from_config(config)
+    table_map, tables = port.word_table_device_map(meta, 0)
+    try:
+        port.check_word_table_map(meta, table_map, tables)
+        error = None
+    except RuntimeError as problem:
+        error = problem
+    return meta, table_map, tables, error
+
+
+@torch.no_grad()
+def table_checks(port, tiny, real_config=None):
+    """Checks 11 to 13 (change H)."""
+    from transformers import AutoModelForImageTextToText
+    from transformers.core_model_loading import Concatenate
+
+    # 11. The join.
+    weights = tensors(tiny)
+    parts = sorted((match[1], int(match[2]), key) for key in weights if (match := TABLE_PART.match(key)))
+    owner = parts[0][0]
+    expected = torch.cat([weights[key] for _, _, key in parts])
+    model = AutoModelForImageTextToText.from_pretrained(str(tiny), dtype=expected.dtype, device_map="auto")
+    table = model.get_parameter(f"{owner}.weight")
+    first, second = torch.randn(3, 2), torch.randn(4, 2)
+    plain = Concatenate(dim=0).convert({"x": [first, second]}, source_patterns=["x"], target_patterns=["y"])["y"]
+    check("word table joined part by part equals its parts in order; other joins as transformers wrote them (change H)",
+          getattr(Concatenate.convert, "qwen4_port", False) and torch.equal(table.cpu(), expected)
+          and torch.equal(plain, torch.cat([first, second])),
+          f"{len(parts)} parts {[index for _, index, _ in parts]} -> {tuple(table.shape)} on {table.device}")
+
+    # 12. The device map. from_pretrained looks _get_device_map up in transformers.modeling_utils when it loads.
+    import transformers.modeling_utils as modeling_utils
+
+    meta, table_map, tables, error = map_on_meta(port, tiny)
+    several = torch.cuda.device_count() > 1  # with several GPUs, "auto" goes to transformers' own planner, untouched
+    device = 0 if torch.cuda.is_available() else "cpu"
+    given = modeling_utils._get_device_map(meta, "auto", None, None)
+    expected = (modeling_utils._get_device_map.__wrapped__(meta, "auto", None, None) if several
+                else port.word_table_device_map(meta, device)[0])
+    limits = {"cpu": "64GiB"}  # an explicit max_memory goes to transformers' own planner, untouched
+    left_alone = (modeling_utils._get_device_map(meta, "auto", limits, None)
+                  == modeling_utils._get_device_map.__wrapped__(meta, "auto", limits, None))
+    check("device map: everything on its device but the word table, by transformers' own reading; no \"\" entry; "
+          "what from_pretrained gets for \"auto\" (transformers' own map with several GPUs), and transformers' own map "
+          "when max_memory is set (change H)",
+          error is None and "" not in table_map and tables == [f"{owner}.weight"]
+          and getattr(modeling_utils._get_device_map, "qwen4_port", False)
+          and given == expected and left_alone,
+          f"{len(table_map)} entries, left out {tables}; for \"auto\" from_pretrained gets {len(given)} entries "
+          + (f"from transformers' own planner ({torch.cuda.device_count()} GPUs)" if several else f"on {device}")
+          + f"; with max_memory, transformers' own map: {left_alone}" + (f"; {error}" if error else ""))
+    if real_config:
+        meta, table_map, tables, error = map_on_meta(port, real_config)
+        names = [name for name, _ in itertools.chain(meta.named_parameters(), meta.named_buffers())]
+        check("device map on the real Qwen4 config: everything on the GPU but the word table (change H)",
+              error is None and "" not in table_map and len(tables) == 1,
+              f"{len(table_map)} entries; GPU {gib(meta, [n for n in names if n not in tables]):.1f} GiB, RAM "
+              f"{gib(meta, tables):.1f} GiB ({', '.join(tables)})" + (f"; {error}" if error else ""))
+        del meta
+
+    # 13. The join's memory.
+    if not sys.platform.startswith("linux"):
+        print("SKIP  the join's memory (Linux only: it relies on how Linux gives and takes back memory)", flush=True)
+        return
+    results = {}
+    for mode in ("port", "transformers"):
+        result = python("-c", JOIN_MEMORY, mode, PORT)
+        results[mode] = result.stdout.split() if result.returncode == 0 else ["fail", result.stderr[-500:]]
+    port_rose, stock_rose = (float(results[mode][0]) if results[mode][0] != "fail" else None
+                             for mode in ("port", "transformers"))
+    check("the join's memory: about one part with the port, the whole table with torch.cat (change H)",
+          port_rose is not None and stock_rose is not None and port_rose < 3 * 64 and stock_rose > 0.75 * 24 * 64
+          and results["port"][1:] == ["25165824", "True"],
+          f"highest memory rose {results['port'][0]} MiB with the port, {results['transformers'][0]} MiB with "
+          f"torch.cat (one part 64 MiB, the table 1536 MiB)")
+
+
 def heretic_run(folder, tiny, runner, n_trials=None, fixed_trials=None):
     """Heretic through the port in FOLDER, on a copy of the tiny model, with the test config. (exit code, log)"""
     folder.mkdir(parents=True)
@@ -358,6 +489,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--tiny", type=pathlib.Path)
     parser.add_argument("--keep", type=pathlib.Path)
+    parser.add_argument("--real-config", type=pathlib.Path)
+    parser.add_argument("--table-only", action="store_true")
     args = parser.parse_args()
     if args.keep:
         if args.keep.exists() and any(args.keep.iterdir()):
@@ -367,7 +500,9 @@ def main():
     try:
         tiny = (args.tiny or make_tiny(work / "tiny-qwen4")).resolve()
         ready = in_process_checks(tiny)
-        run_checks(work, tiny, ready)
+        table_checks(ready.port, tiny, args.real_config)
+        if not args.table_only:
+            run_checks(work, tiny, ready)
     finally:
         if not args.keep:
             shutil.rmtree(work, ignore_errors=True)

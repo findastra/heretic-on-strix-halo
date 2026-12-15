@@ -58,7 +58,7 @@ on the real weights, not only on a tiny copy:
 | 1 | The port: Heretic and the house add-ons on a tiny random Qwen4 with the real settings and tokenizer | Done 2026-12-15: 17 checks pass ([report](../reports/qwen4-port-20261215.md)) |
 | 2 | The GEEKOM's kit: a venv of its own, the download checked file by file, llama.cpp b13304 | Venv and llama.cpp ready 2026-12-15; the download is running |
 | 3 | A Heretic-saved Qwen4 becomes a GGUF, and llama.cpp predicts the same next tokens as transformers | Done 2026-12-15 on the tiny Qwen4, on the GEEKOM's CPU with llama.cpp b13304: for 3 prompts the same next token, log-probabilities at most 1.1e-05 apart |
-| 4 | The real model loads on the GEEKOM with its memory watched, and stock Qwen4's own scores | Planned after 2026-12-20, with Wisp's chat off while it runs |
+| 4 | The real model loads on the GEEKOM with its memory watched, and stock Qwen4's own scores | From 2026-12-15, with Wisp's chat off while it runs; the load needs the port's change H, which keeps the word table in RAM ([run plan](../reports/qwen4-run-plan-20261215.md)) |
 | 5 | The Heretic search on the real model, the save, the GGUF, and the final test against stock Qwen4 | After step 4 |
 
 Until steps 4 and 5 pass, Qwen4 is a target, not a result.
