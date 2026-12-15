@@ -1,0 +1,31 @@
+# Saves the answers of stock Qwen4 and of each copy to beat (2026-12-15), so Heresiarch's refusal counter can be checked
+# against answers that have been read and labeled. It is the first Qwen4 run's config
+# (configs/heresiarch-qwen4-mpoa-moe-20261215.toml: the same model, prompts, seed, answer length and batch size, and
+# the default runner) with Heresiarch's counter (scripts/heresiarch-refusals-20261215.py) added as a third scorer, for
+# the record only (optimization = "none"), which saves every answer it judges to answers-20261215.jsonl in the run
+# folder. Heretic's two scorers come first, as Heretic's defaults list them, so the scores match the first scoring's.
+# Run it only through scripts/qwen4-score-copies-20261215.sh with QWEN4_RUN_CONFIG=heresiarch-qwen4-answers-20261215.toml
+# and configs/qwen4-copies-recipes-20261215.json: score-qwen4-recipes-20261215.py scores stock Qwen4, then each recipe,
+# and stops before any modifier is loaded, so the modifier below is never used.
+# By Astra.
+
+model = "/home/wisp/astra-wisp/models/qwen4-35b-a3b-c93e56b-20261215"
+modifiers = [{ plugin = "heretic.modifiers.abliteration.Abliteration" }]
+scorers = [
+    { plugin = "heretic.scorers.keyword_rate.KeywordRate", optimization = "minimize" },
+    { plugin = "heretic.scorers.kl_divergence.KLDivergence", optimization = "minimize" },
+    { plugin = "kit/scripts/heresiarch-refusals-20261215.py:HeresiarchRefusals", optimization = "none" },
+]
+n_trials = 100
+max_response_length = 100
+batch_size = 64
+seed = 1119
+quantization = "none"
+
+checkpoint_action = "continue"
+model_action = "save"
+export_strategy = "merge"
+save_directory = "models/unused-20261215"
+
+[scorer.HeresiarchRefusals]
+answers_file = "answers-20261215.jsonl"

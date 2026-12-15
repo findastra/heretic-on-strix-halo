@@ -2,8 +2,9 @@
 # Heresiarch's first Qwen4 run, start to finish, on the GEEKOM:
 #   1. Wisp's chat off (only if it is on; it comes back on at the end, whatever happens in between),
 #   2. a first load with memory watched (qwen4-load-test-20261215.py), which must pass before anything else,
-#   3. the Heretic search through the Qwen4 port (configs/heresiarch-qwen4-mpoa-moe-20261215.toml), which stops at
-#      Heretic's trial menu on purpose, so picking and saving a trial is a later step,
+#   3. the Heretic search through the Qwen4 port (configs/heresiarch-qwen4-mpoa-moe-20261215.toml, or the config named
+#      by QWEN4_RUN_CONFIG), which stops at Heretic's trial menu on purpose, so picking and saving a trial is a later
+#      step,
 #   4. Wisp's chat on again.
 # Steps 2 and 3 each run under the GPU lock and the memory watch of heretic-job-supervisor-20261210.py, in the Qwen4
 # venv. A TERM, INT or HUP stops the running job's process group first, then the chat comes back on. Exit 0 only when
@@ -12,6 +13,9 @@
 # KIT       a copy of heretic-on-strix-halo (git archive) at a commit that has this script
 # RUN       a new folder for the run, for example ~/astra-wisp/runs/heresiarch-qwen4-mpoa-moe-$(date +%Y%m%d)
 # START_AT  optional: wait until then before doing anything (anything `date -d` reads, e.g. "2026-12-20 23:10")
+# QWEN4_RUN_CONFIG  optional, in the environment: another config in KIT/configs (a file name), for example
+#           heresiarch-qwen4-control-ara-20261215.toml; it is copied into RUN as config.toml, and RUN gets a link "kit"
+#           to KIT, from which a config's plugin paths (kit/scripts/...) are read.
 # By Astra.
 set -uo pipefail
 [ $# -eq 2 ] || [ $# -eq 3 ] || { echo "usage: bash $0 KIT RUN [START_AT]"; exit 2; }
@@ -22,7 +26,9 @@ ROOT=$HOME/astra-wisp
 PYQ=$ROOT/venv-qwen4-20261215/bin/python
 CHAT=$HOME/heretic-on-strix-halo/scripts/wisp-chat/wisp-chat-server-20261210.py
 SUP=$KIT/scripts/heretic-job-supervisor-20261210.py
-CONFIG=$KIT/configs/heresiarch-qwen4-mpoa-moe-20261215.toml
+QWEN4_RUN_CONFIG=${QWEN4_RUN_CONFIG:-heresiarch-qwen4-mpoa-moe-20261215.toml}
+[[ $QWEN4_RUN_CONFIG == */* || $QWEN4_RUN_CONFIG != *.toml ]] && { echo "QWEN4_RUN_CONFIG names a .toml file in KIT/configs"; exit 2; }
+CONFIG=$KIT/configs/$QWEN4_RUN_CONFIG
 DOWNLOAD_LOG=$ROOT/logs/qwen4-download-20261215.log
 LOCK=$ROOT/gpu-20261210.lock
 MIN_LOAD_HEADROOM_GIB=6  # the load test's lowest available memory must stay above this for the run to start
@@ -53,7 +59,8 @@ if ! tail -n 1 "$DOWNLOAD_LOG" 2>/dev/null | grep -q "done: every file checked";
 fi
 
 mkdir -p "$RUN/load-test" || exit 1
-cp "$CONFIG" "$RUN/config.toml" && cp "$CONFIG" "$RUN/load-test/config.toml" || exit 1
+cp "$CONFIG" "$RUN/config.toml" && cp "$CONFIG" "$RUN/load-test/config.toml" && ln -s "$KIT" "$RUN/kit" || exit 1
+say "config: $QWEN4_RUN_CONFIG (from $KIT)"
 
 chat_was_on=0
 python3 "$CHAT" status > /dev/null 2>&1

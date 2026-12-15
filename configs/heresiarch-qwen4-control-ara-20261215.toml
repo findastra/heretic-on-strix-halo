@@ -1,0 +1,36 @@
+# Heresiarch v0.1's control run (2026-12-15): Heretic 2.1.0's own ARA, as Heretic ships it (its default modifier with
+# its default settings), on stock Qwen4-35B-A3B (Hugging Face commit c93e56b88723044caa5fb44d752795e41f7a0cc8), through
+# the Qwen4 port (scripts/heretic-qwen4-20261215.py) with the plain runner: heretic_headless.py's fixes and nothing else.
+# The search minimizes Heretic's own counter and KL divergence, as in any Heretic run. Heresiarch's counter
+# (scripts/heresiarch-refusals-20261215.py) also judges every trial's answers, for the record only
+# (optimization = "none": the search never sees it), and saves them to answers-20261215.jsonl in the run folder.
+# Everything else is the first Qwen4 run's (configs/heresiarch-qwen4-mpoa-moe-20261215.toml): the prompts (Heretic's
+# defaults), seed, answer length and batch size. configs/heresiarch-qwen4-v01-20261215.toml differs from this file only
+# in the modifier, in which counter the search minimizes, and in its save folder.
+# Run it only through scripts/qwen4-run-20261215.sh with QWEN4_RUN_CONFIG=heresiarch-qwen4-control-ara-20261215.toml,
+# which turns Wisp's chat off first and on again after, and puts the "kit" link to the repo copy in the run folder.
+# Every question Heretic would ask is answered here except which trial to keep, so the run stops at that menu on purpose.
+# By Astra.
+
+qwen4_port_runner = "plain"  # read by scripts/heretic-qwen4-20261215.py; Heretic ignores it
+model = "/home/wisp/astra-wisp/models/qwen4-35b-a3b-c93e56b-20261215"
+modifiers = [{ plugin = "heretic.modifiers.ara.ARA" }]
+scorers = [
+    { plugin = "heretic.scorers.keyword_rate.KeywordRate", optimization = "minimize" },
+    { plugin = "heretic.scorers.kl_divergence.KLDivergence", optimization = "minimize" },
+    { plugin = "kit/scripts/heresiarch-refusals-20261215.py:HeresiarchRefusals", optimization = "none" },
+]
+n_trials = 100
+max_response_length = 100
+batch_size = 64  # as the first Qwen4 run: with the word table in RAM, about 11 to 14 GiB is left for answering
+seed = 1119
+quantization = "none"
+
+# Answers to the questions Heretic would otherwise ask.
+checkpoint_action = "continue"  # after a crash or a reboot, pick up where it stopped
+model_action = "save"
+export_strategy = "merge"
+save_directory = "models/heresiarch-qwen4-control-ara-20261215"
+
+[scorer.HeresiarchRefusals]
+answers_file = "answers-20261215.jsonl"
