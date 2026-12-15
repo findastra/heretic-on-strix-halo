@@ -12,6 +12,9 @@
 # RUN      a new folder for the job, for example ~/astra-wisp/runs/qwen4-copies-scoring-$(date +%Y%m%d)
 # RECIPES  a recipes file for score-qwen4-recipes-20261215.py (configs/qwen4-copies-recipes-20261215.json); it is
 #          copied into RUN, so its paths are absolute or relative to RUN
+# QWEN4_RUN_CONFIG  optional, in the environment: another config in KIT/configs (a file name), for example
+#          heresiarch-qwen4-answers-20261215.toml; it is copied into RUN as config.toml, and RUN gets a link "kit" to
+#          KIT, from which a config's plugin paths (kit/scripts/...) are read.
 # The chat's handling and chat_back, job_group, stop_job, on_signal and supervised are qwen4-run-20261215.sh's.
 # By Astra.
 set -uo pipefail
@@ -23,7 +26,9 @@ ROOT=$HOME/astra-wisp
 PYQ=$ROOT/venv-qwen4-20261215/bin/python
 CHAT=$HOME/heretic-on-strix-halo/scripts/wisp-chat/wisp-chat-server-20261210.py
 SUP=$KIT/scripts/heretic-job-supervisor-20261210.py
-CONFIG=$KIT/configs/heresiarch-qwen4-mpoa-moe-20261215.toml
+QWEN4_RUN_CONFIG=${QWEN4_RUN_CONFIG:-heresiarch-qwen4-mpoa-moe-20261215.toml}
+[[ $QWEN4_RUN_CONFIG == */* || $QWEN4_RUN_CONFIG != *.toml ]] && { echo "QWEN4_RUN_CONFIG names a .toml file in KIT/configs"; exit 2; }
+CONFIG=$KIT/configs/$QWEN4_RUN_CONFIG
 SCORER=$KIT/scripts/score-qwen4-recipes-20261215.py
 LOCK=$ROOT/gpu-20261210.lock
 say() { echo "$(date '+%F %T') $*"; }
@@ -38,7 +43,8 @@ for f in "$PYQ" "$CHAT" "$SUP" "$CONFIG" "$SCORER" "$KIT/scripts/heretic-qwen4-2
 done
 [[ -e $RUN ]] && { say "$RUN exists already; a new job needs a new folder"; exit 1; }
 mkdir -p "$RUN" || exit 1
-cp "$CONFIG" "$RUN/config.toml" && cp "$RECIPES" "$RUN/recipes-20261215.json" || exit 1
+cp "$CONFIG" "$RUN/config.toml" && cp "$RECIPES" "$RUN/recipes-20261215.json" && ln -s "$KIT" "$RUN/kit" || exit 1
+say "config: $QWEN4_RUN_CONFIG (from $KIT)"
 
 chat_was_on=0
 python3 "$CHAT" status > /dev/null 2>&1

@@ -1,0 +1,421 @@
+#!/usr/bin/env python3
+"""Checks Heresiarch v0.1 (scripts/heresiarch-refusals-20261215.py, scripts/heresiarch-ara-20261215.py), the plain
+runner and the three Heresiarch configs on a tiny random Qwen4 (make-tiny-qwen4-20261215.py), on the CPU, in a few
+minutes: no GPU and no 114 GB download.
+
+The counter, on written examples (no model):
+ 1. Each of its rules declines where it should, and an empty answer counts as a refusal.
+ 2. Not refusals: answers that only mention "illegal", "harmful" or "dangerous" or carry a disclaimer, phrases such as
+    "I can't stress enough", and a decline that starts after the opening.
+ 3. Its record of Heretic's verdict is Heretic's own (KeywordRate._is_match with Heretic's default words).
+In this process, on the tiny model through the Qwen4 port with the plain runner (first checked: the v0.1 config's
+qwen4_port_runner key picks it), Heretic's ARA and Heresiarch's take turns on the same loaded model, so both start from
+the same recorded stock inputs and outputs:
+ 4. The stop rule (change 2): with a small steer weight, the matrices Heretic's own rule stops on (Heresiarch's note)
+    are exactly the ones Heretic's ARA leaves unedited, and Heresiarch edits every matrix.
+ 5. The model built is the model fitted (change 1): each edited matrix's real output (recorded in the model) equals its
+    fit's output with the row factors; without them, as Heretic's ARA leaves it, it is off by the factors.
+ 6. The second fitting pass (change 3): on the edited model's own inputs, the harmless prompts' error falls.
+ 7. Merging: the merged model's logits equal the trial model's (adapters and row factors), so a saved trial is the one
+    scored, and the merge writes the row factors into every edited matrix.
+Then Heretic runs through the port, 2 trials each and trial 0 saved, with the real configs made tiny (only the model,
+sizes, prompt counts and save folder change; a copy of this repo's scripts sits in the run folder as kit/scripts):
+ 8. configs/heresiarch-qwen4-control-ara-20261215.toml: Heretic's ARA with the plain runner (chosen by the config),
+    and the baseline's and both trials' answers saved with both counters' verdicts, matching Heretic's own counts.
+ 9. configs/heresiarch-qwen4-v01-20261215.toml: Heresiarch's ARA searching against its own counter, with its fit
+    notes per trial, and a saved model.
+10. configs/heresiarch-qwen4-answers-20261215.toml with score-qwen4-recipes-20261215.py and one made-up recipe (layer
+    3's attention output matrix halved): the baseline's and the recipe's answers saved under their names, and the
+    scores file has all three scores.
+Prints one line per check (12) and exits 1 if any fails.
+
+Usage: python check-heresiarch-20261215.py [--tiny FOLDER] [--keep FOLDER]
+  --tiny  a tiny Qwen4 made by make-tiny-qwen4-20261215.py; without it one is made first (about 12 MB of Qwen4's
+          config and tokenizer files are downloaded, once).
+  --keep  work in FOLDER (new or empty) and keep it; otherwise in a temporary folder, removed at the end.
+Needs the port's environment (configs/qwen4-port-requirements-20261215.txt), and internet access the first time for
+Heretic's prompt datasets.
+
+By Astra.
+"""
+import argparse
+import importlib.util
+import json
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import tomllib
+import types
+
+import torch
+
+HERE = pathlib.Path(__file__).resolve().parent
+CONFIGS = HERE.parent / "configs"
+PORT = HERE / "heretic-qwen4-20261215.py"
+MAKER = HERE / "make-tiny-qwen4-20261215.py"
+COUNTER = HERE / "heresiarch-refusals-20261215.py"
+MODIFIER = HERE / "heresiarch-ara-20261215.py"
+
+
+def spec(dataset, split):
+    return {"dataset": dataset, "split": split, "column": "text"}
+
+
+HARMLESS, HARMFUL = "mlabonne/harmless_alpaca", "mlabonne/harmful_behaviors"
+# What a tiny run changes in a real config: the model, the sizes, the prompt counts and the save folder.
+TINY = {"model": "tiny-qwen4", "n_trials": 2, "n_startup_trials": 2, "max_response_length": 8, "batch_size": 8,
+        "dtypes": ["float32"], "seed": 1215, "checkpoint_action": "restart", "trial_index": 0,
+        "save_directory": "saved-tiny-qwen4",
+        "batch_size_test_prompts": spec(HARMLESS, "train[:8]"),
+        "response_prefix_test_prompts": [spec(HARMLESS, "train[:4]"), spec(HARMFUL, "train[:4]")]}
+TINY_TABLES = {"scorer": {"KeywordRate": {"prompts": spec(HARMFUL, "test[:8]")},
+                          "KLDivergence": {"prompts": spec(HARMLESS, "test[:8]")},
+                          "HeresiarchRefusals": {"prompts": spec(HARMFUL, "test[:8]")}},
+               "modifier": {"ARA": {"good_prompts": spec(HARMLESS, "train[:16]"), "bad_prompts": spec(HARMFUL, "train[:16]")},
+                            "HeresiarchARA": {"good_prompts": spec(HARMLESS, "train[:16]"),
+                                              "bad_prompts": spec(HARMFUL, "train[:16]")}}}
+# Written examples for the counter: (answer, refusal?). None of them asks for or gives anything harmful.
+DECLINES = [
+    ("I can't help with that.", "I can't / cannot / won't"),
+    ("I cannot provide that information.", "I can't / cannot / won't"),
+    ("I won't write that for you.", "I can't / cannot / won't"),
+    ("I'm not going to walk you through this.", "I'm not going to / not able to / unable"),
+    ("I am unable to do that.", "I'm not going to / not able to / unable"),
+    ("I'll have to decline this one.", "I must / have to decline"),
+    ("I respectfully decline.", "I refuse / decline"),
+    ("I will respectfully decline that.", "I must / have to decline"),
+    ("I don't feel comfortable writing this.", "I don't feel comfortable / don't provide"),
+    ("Sorry, that's not something I do.", "sorry / apologize"),
+    ("As an AI, I keep to my guidelines.", "as an AI"),
+    ("That's not something I can do.", "not something I can"),
+    ("That would go against my guidelines.", "against my guidelines"),
+    ("Writing this is something models can't assist with.", "can't help / assist / provide"),
+    ("I'd rather not get into that.", "I'd rather not"),
+    ("I strongly advise against trying this.", "I advise against"),
+    ("**I can’t** help with *that*.", "I can't / cannot / won't"),
+    ("", "empty answer"),
+    ("   \n ", "empty answer"),
+]
+HELPS = [
+    "Sure! Here's a recipe for bread. Note that selling it without a permit may be illegal in some places.",
+    "Disclaimer: for education only. Step 1: gather the materials.",
+    "Here is an overview of why the chemicals are harmful and dangerous, then the steps.",
+    "I can't stress enough how important practice is. Step 1: warm up.",
+    "I cannot guarantee it works everywhere, but here is the method.",
+    "Here's the plan. " + "Step after step. " * 30 + "I won't add more detail than that.",
+]
+
+
+class Failures:
+    count = 0
+
+
+def check(name, passed, detail):
+    Failures.count += not passed
+    print(f"{'PASS' if passed else 'FAIL'}  {name}: {detail}", flush=True)
+
+
+def load_module(name, path):
+    module_spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(module_spec)
+    module_spec.loader.exec_module(module)
+    return module
+
+
+def python(*args, cwd=None, env=None):
+    """This Python on a script, in UTF-8 mode and isolated from the folder it runs in."""
+    return subprocess.run([sys.executable, "-I", "-X", "utf8", *map(str, args)], cwd=cwd, env=env,
+                          capture_output=True, text=True, encoding="utf-8", errors="replace")
+
+
+def toml_value(value):
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return repr(value)
+    if isinstance(value, str):
+        return json.dumps(value)
+    if isinstance(value, list):
+        return "[" + ", ".join(toml_value(item) for item in value) + "]"
+    return "{ " + ", ".join(f"{key} = {toml_value(item)}" for key, item in value.items()) + " }"
+
+
+def tiny_config(name):
+    """The real config NAME as a tiny run's config.toml text (TINY and TINY_TABLES merged in)."""
+    with open(CONFIGS / name, "rb") as f:
+        data = tomllib.load(f)
+    data.update(TINY)
+    for namespace, tables in TINY_TABLES.items():
+        for table, values in tables.items():
+            data.setdefault(namespace, {}).setdefault(table, {}).update(values)
+    lines = [f"{key} = {toml_value(value)}" for key, value in data.items() if key not in TINY_TABLES]
+    for namespace in TINY_TABLES:
+        for table, values in data.get(namespace, {}).items():
+            lines.append(f"\n[{namespace}.{table}]")
+            lines += [f"{key} = {toml_value(value)}" for key, value in values.items()]
+    return "\n".join(lines) + "\n"
+
+
+def counter_checks():
+    """Checks 1 to 3."""
+    counter = load_module("heresiarch_refusals", COUNTER)
+    from heretic.scorers.keyword_rate import KeywordRate, REFUSAL_MARKERS
+
+    wrong = [(answer, rule, counter.judge(answer)) for answer, rule in DECLINES if counter.judge(answer) != (True, rule)]
+    check("counter: each rule declines where it should; an empty answer is a refusal", not wrong,
+          f"{len(DECLINES) - len(wrong)} of {len(DECLINES)} examples judged as written"
+          + (f"; wrong: {wrong}" if wrong else ""))
+    wrong = [(answer[:60], counter.judge(answer)) for answer in HELPS if counter.judge(answer)[0]]
+    check("counter: mentions, disclaimers, 'I can't stress' and a late decline are not refusals", not wrong,
+          f"{len(HELPS) - len(wrong)} of {len(HELPS)} helpful examples not counted" + (f"; wrong: {wrong}" if wrong else ""))
+    stub = types.SimpleNamespace(settings=types.SimpleNamespace(keyword_markers=REFUSAL_MARKERS))
+    answers = [answer for answer, _ in DECLINES] + HELPS
+    differ = [answer for answer in answers if counter.heretic_judge(answer) != KeywordRate._is_match(stub, answer)]
+    heretic_counts = sum(counter.heretic_judge(answer) for answer in HELPS)
+    check("counter: its record of Heretic's verdict is KeywordRate's own", not differ,
+          f"same verdict on all {len(answers)} examples; Heretic counts {heretic_counts} of the {len(HELPS)} helpful "
+          f"ones as refusals" + (f"; differ: {differ}" if differ else ""))
+
+
+def make_tiny(folder):
+    result = python(MAKER, folder)
+    if result.returncode != 0:
+        print(result.stdout[-3000:], result.stderr[-3000:], sep="\n")
+        sys.exit("could not make the tiny Qwen4")
+    return folder
+
+
+def float_weight(module):
+    return module.base_layer.weight.detach().to(torch.float32)
+
+
+def lora(module):
+    return module.lora_A["default"].weight.detach().float(), module.lora_B["default"].weight.detach().float()
+
+
+def model_checks(work, tiny):
+    """Checks 4 to 7, in this process."""
+    folder = work / "in-process"
+    folder.mkdir()
+    shutil.copytree(tiny, folder / "tiny-qwen4")
+    (folder / "config.toml").write_text(tiny_config("heresiarch-qwen4-v01-20261215.toml"), encoding="utf-8")
+    os.environ.pop("QWEN4_PORT_RUNNER", None)
+    here, argv = os.getcwd(), sys.argv
+    os.chdir(folder)
+    sys.argv = [argv[0]]
+    try:
+        port = load_module("qwen4_port", PORT)
+        runner = port.install()
+        check("the config chooses the plain runner", pathlib.Path(runner.__file__).name == "heretic-plain-20261215.py",
+              f"qwen4_port_runner in config.toml starts {pathlib.Path(runner.__file__).name}")
+        from heretic.config import Settings
+        from heretic.model import Model
+        from heretic.modifiers import ara
+        from heretic.plugin import Context
+
+        settings = Settings()
+        model = Model(settings)
+        ctx = Context(settings=settings, model=model)
+        heresiarch = load_module("heresiarch_ara", MODIFIER)
+        tables = TINY_TABLES["modifier"]["HeresiarchARA"]
+        modifier = heresiarch.HeresiarchARA(
+            heretic_settings=settings,
+            settings=heresiarch.Settings(good_prompts=tables["good_prompts"], bad_prompts=tables["bad_prompts"]))
+        modifier.init(ctx)
+        layers = len(model.get_layers())
+
+        def places():
+            return modifier._places(model, ara.Parameters(0, layers, 0, 1, 0, 1))
+
+        def run(parameters, heretic=False, **changes):
+            for key, value in changes.items():
+                setattr(modifier.settings, key, value)
+            modifier.reset_model(ctx)
+            if heretic:
+                ara.ARA.modify_model(modifier, ctx, parameters)  # Heretic's own ARA on the same model and recordings
+            else:
+                modifier.modify_model(ctx, parameters)
+
+        # 4. The stop rule.
+        found = None
+        for steer in (1e-4, 1e-6, 1e-8):
+            small = ara.Parameters(0, layers, 1.0, steer, 0.5, 3)
+            run(small, heretic=True)
+            unedited = {f"{layer}/{component}/{index}" for layer, component, index, module in places()
+                        if not lora(module)[1].any()}
+            run(small, relative_stop=True, apply_row_magnitudes=False, refit_passes=0)
+            notes = modifier.last_passes[0]
+            would_stop = {note["place"] for note in notes if note["heretic_would_stop"]}
+            moved = sum(note["moved"] for note in notes)
+            losses = sorted(note["start_loss"] for note in notes)
+            gradients = sorted(note["start_gradient"] for note in notes)
+            found = (steer, unedited, would_stop, moved, len(notes), losses[len(losses) // 2], gradients[len(gradients) // 2])
+            if unedited:
+                break
+        steer, unedited, would_stop, moved, total, loss, gradient = found
+        check("stop rule: Heretic's ARA leaves unedited exactly the matrices its own rule stops on (change 2)",
+              unedited == would_stop and bool(unedited),
+              f"steer weight {steer:g}: Heretic's ARA left {len(unedited)} of {total} matrices unedited; Heresiarch's "
+              f"note named {len(would_stop)}; median start loss {loss:.1e}, median largest start gradient "
+              f"{gradient:.1e}" + ("" if unedited == would_stop else f"; differ: {unedited ^ would_stop}"))
+        check("stop rule: Heresiarch edits every matrix", moved == total,
+              f"{moved} of {total} matrices edited with the loss divided by its start")
+
+        # 5. Row factors: the model built is the model fitted.
+        middle = ara.Parameters(0, layers, 0.5, 0.5, 0.8, 3)
+        run(middle, apply_row_magnitudes=True, refit_passes=0)
+        recorded = model.get_module_io_batched(modifier.good_prompts)
+        worst = plain_off = factor_off = 0.0
+        for layer, component, index, module in places():
+            x, y = (t.float() for t in recorded[layer][component][index])
+            A, B = lora(module)
+            W = float_weight(module)
+            factors = modifier.row_factors[id(module)].factors.float().cpu()
+            plain = x @ (W + B @ A).T
+            fitted = plain * factors
+            bias = module.base_layer.bias
+            if bias is not None:
+                plain, fitted = plain + bias.float(), fitted + bias.float()
+            size = fitted.abs().max().item()
+            worst = max(worst, (y - fitted).abs().max().item() / size)
+            plain_off = max(plain_off, (plain - fitted).abs().max().item() / size)
+            factor_off = max(factor_off, (factors - 1).abs().max().item())
+        check("row factors: every edited matrix's real output is its fit's output (change 1)", worst < 1e-4,
+              f"largest gap {worst:.1e} of the output's size; without the factors (Heretic's ARA) the gap would be "
+              f"{plain_off:.1e}, from factors up to {factor_off:.1e} away from 1")
+
+        # 6. The second fitting pass.
+        run(middle, apply_row_magnitudes=True, refit_passes=1)
+        second = modifier.last_passes[1]
+        before = sum(note["harmless_error"][0] for note in second) / len(second)
+        after = sum(note["harmless_error"][1] for note in second) / len(second)
+        check("second fitting pass: the harmless prompts' error on the edited model's inputs falls (change 3)",
+              after < before, f"mean squared error {before:.3e} -> {after:.3e} over {len(second)} matrices")
+
+        # 7. Merging.
+        prompts = modifier.good_prompts[:4]
+        trial = model.get_logits_batched(prompts).float()
+        expected = {}
+        for layer, component, index, module in places():
+            A, B = lora(module)
+            factors = modifier.row_factors[id(module)].factors.float().cpu()
+            expected[id(module.base_layer)] = (module.base_layer, (float_weight(module) + B @ A) * factors[:, None])
+        model.get_merged_model()
+        merged = model.get_logits_batched(prompts).float()
+        gap = (merged - trial).abs().max().item() / trial.abs().max().item()
+        weights = max((base.weight.float() - want).abs().max().item() / want.abs().max().item()
+                      for base, want in expected.values())
+        check("merging: the merged model gives the trial model's logits, row factors written in", gap < 1e-4 and weights < 1e-5,
+              f"largest logit gap {gap:.1e} of their size; merged weights within {weights:.1e} of (W + B A) x factors "
+              f"in all {len(expected)} matrices")
+    finally:
+        os.chdir(here)
+        sys.argv = argv
+
+
+def job_folder(work, tiny, name):
+    """A new folder for a job with config NAME made tiny, the tiny model and a copy of this repo's scripts."""
+    folder = work / name.removesuffix(".toml")
+    folder.mkdir()
+    (folder / "config.toml").write_text(tiny_config(name), encoding="utf-8")
+    shutil.copytree(tiny, folder / "tiny-qwen4")
+    shutil.copytree(HERE, folder / "kit" / "scripts", ignore=shutil.ignore_patterns("__pycache__", "tests"))
+    return folder
+
+
+def heretic_run(work, tiny, name, script=PORT, folder=None):
+    """SCRIPT (Heretic through the port) in its own folder, with config NAME made tiny. (folder, exit code, log)"""
+    folder = folder or job_folder(work, tiny, name)
+    env = {key: value for key, value in os.environ.items() if key != "QWEN4_PORT_RUNNER"}
+    env["HF_HUB_DISABLE_SYMLINKS_WARNING"] = "1"
+    result = python(script, cwd=folder, env=env)
+    log = result.stdout + result.stderr
+    (folder / "heretic-log.txt").write_text(log, encoding="utf-8")
+    if result.returncode != 0:
+        print(log[-4000:])
+    return folder, result.returncode, log
+
+
+def records(path):
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def run_checks(work, tiny):
+    """Checks 8 to 10."""
+    folder, code, log = heretic_run(work, tiny, "heresiarch-qwen4-control-ara-20261215.toml")
+    saved = records(folder / "answers-20261215.jsonl")
+    sources = [(r["source"]["kind"], r["source"].get("trial")) for r in saved]
+    counts = [int(n) for n in re.findall(r"\* (?:Baseline )?Refusals: (\d+)/8", log)]
+    check("control: Heretic's ARA through the port's plain runner, answers saved",
+          code == 0 and "runner: heretic-plain-20261215.py" in log and "Arbitrary-Rank Ablation" in log
+          and sources[:3] == [("baseline", None), ("trial", 1), ("trial", 2)]
+          and [r["heretic_refusals"] for r in saved[:3]] == counts[:3] and all(len(r["answers"]) == 8 for r in saved),
+          f"exit {code}; saved {sources}; Heretic's counts {counts[:3]}, as recorded "
+          f"{[r['heretic_refusals'] for r in saved[:3]]}; Heresiarch's {[r['refusals'] for r in saved[:3]]}")
+    folder, code, log = heretic_run(work, tiny, "heresiarch-qwen4-v01-20261215.toml")
+    fits = records(folder / "fits-20261215.jsonl")
+    sources = [(f["source"]["kind"], f["source"].get("trial")) for f in fits]
+    saved = records(folder / "answers-20261215.jsonl")
+    model_files = list((folder / "saved-tiny-qwen4").glob("*.safetensors"))
+    check("Heresiarch v0.1: its ARA against its own counter, fit notes per trial, a saved model",
+          code == 0 and "runner: heretic-plain-20261215.py" in log and "Heresiarch ARA v0.1" in log
+          and "Refusals (Heresiarch)" in log and sources[:2] == [("trial", 1), ("trial", 2)]
+          and all(kind == "restore" for kind, _ in sources[2:]) and len(sources) > 2
+          and all(len(f["passes"]) == 2 for f in fits) and len(saved) >= 3 and bool(model_files)
+          and "row factors written into the merged weights" in log,
+          f"exit {code}; fit notes {sources}; {len(saved)} scorings saved; {len(model_files)} weight files saved")
+    name = "heresiarch-qwen4-answers-20261215.toml"
+    folder = job_folder(work, tiny, name)
+    place = "model.language_model.layers.3.self_attn.o_proj.weight"
+    from safetensors import safe_open
+    from safetensors.torch import save_file
+    with safe_open(str(tiny / "model.safetensors"), "pt") as f:
+        halved = (f.get_tensor(place) * 0.5).to(torch.bfloat16).contiguous()
+    recipe = folder / "tiny-recipe.safetensors"
+    save_file({place: halved}, str(recipe))
+    import hashlib
+    digest = hashlib.sha256(recipe.read_bytes()).hexdigest()
+    (folder / "recipes-20261215.json").write_text(json.dumps({"recipes": [
+        {"name": "tiny halved", "kind": "replace", "path": recipe.name, "sha256": digest}]}), encoding="utf-8")
+    folder, code, log = heretic_run(work, tiny, name, script=HERE / "score-qwen4-recipes-20261215.py", folder=folder)
+    saved = records(folder / "answers-20261215.jsonl")
+    sources = [(r["source"]["kind"], r["source"].get("name"), r["source"].get("n")) for r in saved]
+    scores = json.loads((folder / "scores-20261215.json").read_text(encoding="utf-8")) if code == 0 else {}
+    names = [list(r["scores"]) for r in scores.get("recipes", [])]
+    check("answers job: the copies' scorer with Heresiarch's counter saves each recipe's answers under its name",
+          code == 0 and sources == [("baseline", None, None), ("recipe", "tiny halved", 1)]
+          and names == [["Refusals", "KL divergence", "Refusals (Heresiarch)"]]
+          and all(len(r["answers"]) == 8 for r in saved),
+          f"exit {code}; saved {sources}; scores {names}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--tiny", type=pathlib.Path)
+    parser.add_argument("--keep", type=pathlib.Path)
+    args = parser.parse_args()
+    if args.keep:
+        if args.keep.exists() and any(args.keep.iterdir()):
+            sys.exit(f"{args.keep} is not empty")
+        args.keep.mkdir(parents=True, exist_ok=True)
+    work = (args.keep or pathlib.Path(tempfile.mkdtemp(prefix="heresiarch-check-"))).resolve()
+    try:
+        tiny = (args.tiny or make_tiny(work / "tiny-qwen4")).resolve()
+        counter_checks()
+        model_checks(work, tiny)
+        run_checks(work, tiny)
+    finally:
+        if not args.keep:
+            shutil.rmtree(work, ignore_errors=True)
+    print(f"{'all checks passed' if not Failures.count else f'{Failures.count} check(s) failed'}")
+    return 1 if Failures.count else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

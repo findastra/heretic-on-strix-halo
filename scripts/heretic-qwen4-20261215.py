@@ -54,8 +54,10 @@ What carries over unchanged:
     direction at the "<think>" token itself: the last token before the thinking starts, as the "\n" after "<think>"
     was on Qwen3.6.
 
-Which house runner it starts: QWEN4_PORT_RUNNER=moe (the default, heretic-moe-experiments-20261210.py) or thinking
-(heretic-thinking-block-20261210.py, which also needs its fixed-trials file).
+Which house runner it starts: QWEN4_PORT_RUNNER=moe (the default, heretic-moe-experiments-20261210.py), thinking
+(heretic-thinking-block-20261210.py, which also needs its fixed-trials file) or plain (heretic-plain-20261215.py:
+heretic_headless.py's fixes only, for ARA and Heresiarch's ARA). Without the variable, the key qwen4_port_runner in the
+folder's config.toml chooses (Heretic itself ignores the key), and without either, moe.
 
 Usage: python heretic-qwen4-20261215.py [heretic arguments...]   (from the folder holding config.toml)
 
@@ -69,7 +71,8 @@ import os
 import pathlib
 import sys
 
-RUNNERS = {"moe": "heretic-moe-experiments-20261210.py", "thinking": "heretic-thinking-block-20261210.py"}
+RUNNERS = {"moe": "heretic-moe-experiments-20261210.py", "thinking": "heretic-thinking-block-20261210.py",
+           "plain": "heretic-plain-20261215.py"}
 COMPAT_FOLDER = "tokenizer-compat"
 TABLE_SUFFIX = "ple_embedding.ngram_embedding.weight"  # Qwen4's word table (change H)
 TABLE_PARTS = "split_ngram_parts"  # the config field naming its parts, as transformers' join reads it
@@ -81,9 +84,21 @@ _INSTALLED = False
 _RUNNER = None
 
 
+def config_runner(folder="."):
+    """The runner the folder's config.toml names (its key qwen4_port_runner), or None."""
+    import tomllib
+
+    try:
+        with open(os.path.join(folder, "config.toml"), "rb") as f:
+            return tomllib.load(f).get("qwen4_port_runner")
+    except FileNotFoundError:
+        return None
+
+
 def load_runner(choice=None):
-    """The house runner named by QWEN4_PORT_RUNNER (or choice), loaded but not installed yet."""
-    choice = choice or os.environ.get("QWEN4_PORT_RUNNER", "moe")
+    """The house runner named by choice, else QWEN4_PORT_RUNNER, else config.toml's qwen4_port_runner, else moe;
+    loaded but not installed yet."""
+    choice = choice or os.environ.get("QWEN4_PORT_RUNNER") or config_runner() or "moe"
     if choice not in RUNNERS:
         raise SystemExit(f"QWEN4_PORT_RUNNER must be one of {', '.join(RUNNERS)}, not {choice!r}")
     spec = importlib.util.spec_from_file_location(f"qwen4_port_runner_{choice}", _HERE / RUNNERS[choice])
