@@ -13,9 +13,11 @@ read, not verdicts: Qwen's own template says "do not tell the user" about tool c
 metadata (the tokenizer's tokens) are skipped. A text file (a .jinja template) gets its size, sha256 and signs.
 
 Pickle files (.bin, .pt, .pth, .ckpt, .pkl, .pickle, .joblib; PyTorch's zip files included): loading a pickle can run
-any function it names, the way most malicious models worked before the GGUF ones. It lists every function and class
-the pickles import, read from their opcodes without loading them, and flags UNEXPECTED IMPORTS: any beyond what plain
-tensors and NumPy arrays need.
+any function it names, the way most malicious models worked before the GGUF ones. It reads the pickles' opcodes with
+pickletools, loading nothing, and lists every import they name: GLOBAL and INST, STACK_GLOBAL with the two strings it
+takes from the stack (the stack is followed the way the unpickler builds it, so strings pushed and popped as decoys
+don't count), and copyreg extensions. It flags UNEXPECTED IMPORTS: any beyond what plain tensors and NumPy arrays
+need, and any whose name the check can't follow ("?").
 
 Exit 0 when every file could be checked and nothing follows any file's data but padding and no pickle imports more
 than tensors need; 1 when a file has unexpected bytes after its data, ends before its data does, has tensor types
@@ -25,10 +27,15 @@ Usage: python3 -I check-model-files-20261215.py FILE...      (.gguf, .safetensor
        python3 -I check-model-files-20261215.py --selftest   (made-up files in a temporary folder)
 By Astra.
 """
+import collections
+import datetime
+import decimal
+import fractions
 import hashlib
 import io
 import json
 import os
+import pickle
 import pickletools
 import re
 import struct
@@ -63,7 +70,8 @@ MEMO_PUTS = ("MEMOIZE", "PUT", "BINPUT", "LONG_BINPUT")
 MEMO_GETS = ("GET", "BINGET", "LONG_BINGET")
 STRINGS = ("SHORT_BINUNICODE", "BINUNICODE", "BINUNICODE8", "UNICODE", "SHORT_BINSTRING", "BINSTRING", "STRING")
 EXTENSIONS = ("EXT1", "EXT2", "EXT4")
-KEEP_ARGS = MEMO_PUTS + MEMO_GETS + STRINGS + EXTENSIONS + ("GLOBAL", "INST")
+MARK = object()  # a MARK opcode's place on the emulated stack
+MAX_PICKLES_IN_ZIP = 64
 
 
 def signs(text):
@@ -119,6 +127,8 @@ def check_gguf(path):
                 et, n = struct.unpack("<I", read(4))[0], length("an array")
                 if et in SCALARS:
                     f.seek(struct.calcsize(SCALARS[et]) * n, os.SEEK_CUR)
+                elif n > 1 << 24:  # Qwen's tokenizer has about 250,000 tokens
+                    raise ValueError(f"an array of {n} strings or arrays")
                 else:
                     for _ in range(n):
                         skip(et)
@@ -206,42 +216,66 @@ def check_safetensors(path):
 
 
 def pickle_imports(f):
-    """The (module, name) pairs that the pickles in the file object F import, read from their opcodes and never run.
+    """The (module, name) pairs that the pickles in the file object F import, read with pickletools and never run.
     Several pickles in a row are read, as the old torch.save wrote them. Returns the pairs, how many pickles ended
-    properly, and what stopped the reading (raw tensor bytes after the last pickle, or not a pickle), if anything."""
+    properly, and what stopped the reading (raw tensor bytes after the last pickle, or not a pickle), if anything.
+    Everything before a stop is counted, because an unpickler runs everything before the opcode it fails on."""
     found, whole = set(), 0
     while True:
-        ops, memo, error = [], {}, None
+        stack, marks, memo, error = [], [], {}, None
         try:
             for op, arg, _ in pickletools.genops(f):
-                ops.append((op.name, arg if op.name in KEEP_ARGS else None))
+                if op.name in ("GLOBAL", "INST"):
+                    found.add(tuple(arg.split(" ", 1)))
+                elif op.name in EXTENSIONS:  # an import through copyreg's extension registry, by number
+                    found.add(("copyreg extension", str(arg)))
+                elif op.name == "STACK_GLOBAL":  # the module and name are the top two items of the stack
+                    pair = stack[-2:]
+                    found.add(tuple(v if isinstance(v, str) else "?" for v in pair) if len(pair) == 2 else ("?", "?"))
+                follow(stack, marks, memo, op, arg)
             whole += 1
-        except Exception as e:  # noqa: BLE001 - whatever stops pickletools ends the reading
+        except Exception as e:  # noqa: BLE001 - whatever stops pickletools or the stack ends the reading
             error = f"{type(e).__name__}: {e}"[:200]
-        for n, (name, arg) in enumerate(ops):
-            if name == "MEMOIZE" and n:
-                memo[len(memo)] = ops[n - 1][1]
-            elif name in MEMO_PUTS and n:
-                memo[arg] = ops[n - 1][1]
-            elif name in ("GLOBAL", "INST"):
-                found.add(tuple(arg.split(" ", 1)))
-            elif name in EXTENSIONS:  # an import through copyreg's extension registry, by number
-                found.add(("copyreg extension", str(arg)))
-            elif name == "STACK_GLOBAL":  # its module and name are the last two strings pushed before it
-                values = []
-                for back in range(n - 1, -1, -1):
-                    back_name, back_arg = ops[back]
-                    if back_name in MEMO_PUTS:
-                        continue
-                    values.append(str(memo.get(back_arg, "?")) if back_name in MEMO_GETS
-                                  else str(back_arg) if back_name in STRINGS else "?")
-                    if len(values) == 2:
-                        break
-                values += ["?"] * (2 - len(values))
-                found.add((values[1], values[0]))
         if error or not f.read(1):
             return found, whole, error
         f.seek(-1, os.SEEK_CUR)
+
+
+def follow(stack, marks, memo, op, arg):
+    """One opcode's effect on the emulated stack and memo, from pickletools' description of each opcode. Strings keep
+    their values (memo gets and DUP included), so STACK_GLOBAL sees the strings the unpickler would; anything else is
+    None. Like the unpickler, nothing is taken from below the last MARK."""
+    floor = marks[-1] + 1 if marks else 0
+    if op.name in MEMO_PUTS + ("DUP",):  # store or copy the top item and leave it there
+        if len(stack) <= floor:
+            raise ValueError(f"{op.name} with nothing above the last MARK")
+        if op.name == "DUP":
+            stack.append(stack[-1])
+        else:
+            memo[len(memo) if op.name == "MEMOIZE" else arg] = stack[-1]
+        return
+    before = op.stack_before
+    if pickletools.markobject in before or (op.name == "POP" and stack and stack[-1] is MARK):
+        if not marks:
+            raise ValueError(f"{op.name} without a MARK")
+        del stack[marks.pop():]
+        count = before.index(pickletools.markobject) if pickletools.markobject in before else 0
+        floor = marks[-1] + 1 if marks else 0
+    else:
+        count = len(before)
+    if count:
+        if len(stack) - count < floor:
+            raise ValueError(f"{op.name} takes {count} items, more than the stack holds above the last MARK")
+        del stack[-count:]
+    if op.name == "MARK":
+        marks.append(len(stack))
+        stack.append(MARK)
+    elif op.name in STRINGS:
+        stack.append(arg)
+    elif op.name in MEMO_GETS:
+        stack.append(memo.get(arg))
+    else:
+        stack.extend([None] * len(op.stack_after))
 
 
 def check_pickle(path):
@@ -260,6 +294,8 @@ def check_pickle(path):
                     if info.file_size > 1 << 28:
                         raise ValueError(f"{info.filename!a} is larger than 256 MiB")
                     members += 1
+                    if members > MAX_PICKLES_IN_ZIP:
+                        raise ValueError(f"more than {MAX_PICKLES_IN_ZIP} pickles in one zip")
                     one, done, err = pickle_imports(io.BytesIO(z.read(info)))
                     found, whole, error = found | one, whole + done, error or err
             where = f"a zip with {members} pickles in it"
@@ -353,6 +389,81 @@ def zip_bytes(members):
 TENSOR_PICKLE = b"\x80\x02ctorch._utils\n_rebuild_tensor_v2\nq\x00ccollections\nOrderedDict\nq\x01)Rq\x02\x86q\x03."
 EVAL_PICKLE = b"\x80\x04\x8c\x08builtins\x940h\x00\x8c\x04eval\x94\x93."
 OLD_LAYOUT = b"\x80\x02K\x01." + b"\x80\x02cbuiltins\neval\nq\x00." + b"\0" * 16
+# builtins and eval pushed, then a MARK, two decoy strings made into a tuple, and the tuple popped: STACK_GLOBAL takes
+# builtins and eval, though the last two strings written are torch and FloatStorage.
+DECOY_PICKLE = b"\x80\x04\x8c\x08builtins\x8c\x04eval(\x8c\x05torch\x8c\x0cFloatStoraget0\x93."
+
+
+class _StandIn:
+    """What the comparison below hands Python's unpickler for every import, so nothing real is ever called."""
+    def __new__(cls, *args, **kwargs):
+        return object.__new__(cls)
+
+    def __init__(self, *args, **kwargs):
+        pass
+
+    def __call__(self, *args, **kwargs):
+        return _StandIn()
+
+    def __setitem__(self, key, value):
+        pass
+
+    def __setstate__(self, state):
+        pass
+
+    def append(self, item):
+        pass
+
+    def extend(self, items):
+        pass
+
+    def add(self, item):
+        pass
+
+
+class _ImportRecorder(pickle.Unpickler):
+    """Python's own unpickler, noting each import it is asked for and answering with a stand-in."""
+    def find_class(self, module, name):
+        self.seen.add((module, name))
+        return _StandIn
+
+    def persistent_load(self, pid):
+        return _StandIn()
+
+
+_Point = collections.namedtuple("_Point", "x y")
+
+
+class _WithState:
+    def __init__(self):
+        self.note = "state"
+
+
+def compare_with_python():
+    """Pickles of ordinary objects in every protocol: the imports this check finds, and the ones Python's own
+    unpickler asks for. Returns how many pickles were compared and which disagreed."""
+    shared, loop = [1, 2], []
+    loop.append(loop)
+    samples = [
+        collections.OrderedDict([("a", 1), ("b", shared), ("c", shared)]),
+        {"t": (1, 2.5, "s", b"b", bytearray(b"ba"), None, True, 10 ** 30), "s": {1, 2}, "f": frozenset({3})},
+        ["collections", "OrderedDict", collections.OrderedDict(), "builtins", len],
+        [collections.Counter("abc"), collections.deque([1]), collections.defaultdict(list, {"k": [1]})],
+        [datetime.datetime(2026, 12, 15, 13, 0), decimal.Decimal("1.5"), fractions.Fraction(1, 3)],
+        [_Point(1, "y"), _WithState(), loop],
+    ]
+    compared, differ = 0, []
+    for protocol in range(pickle.HIGHEST_PROTOCOL + 1):
+        for n, sample in enumerate(samples):
+            data = pickle.dumps(sample, protocol=protocol)
+            recorder = _ImportRecorder(io.BytesIO(data))
+            recorder.seen = set()
+            recorder.load()
+            found, whole, error = pickle_imports(io.BytesIO(data))
+            compared += 1
+            if found != recorder.seen or whole != 1 or error:
+                differ.append((protocol, n))
+    return compared, differ
 
 
 def selftest():
@@ -376,6 +487,10 @@ def selftest():
          "imports only what plain tensors and arrays need", "'torch._utils._rebuild_tensor_v2'"),
         ("eval.pkl", EVAL_PICKLE, "UNEXPECTED IMPORTS: ['builtins.eval']", None),
         ("extension.pkl", b"\x80\x02\x82\x05.", "UNEXPECTED IMPORTS: ['copyreg extension.5']", None),
+        ("decoys.pkl", DECOY_PICKLE, "1 imports; UNEXPECTED IMPORTS: ['builtins.eval']", None),
+        ("decoys-popped.pkl", b"\x80\x04\x8c\x08builtins\x94\x8c\x04eval\x94\x8c\x05torch\x94\x8c\x0cFloatStorage\x9400\x93.",
+         "1 imports; UNEXPECTED IMPORTS: ['builtins.eval']", None),
+        ("not-strings.pkl", b"\x80\x04K\x01K\x02\x93.", "UNEXPECTED IMPORTS: ['?.?']", None),
         ("old-layout.bin", OLD_LAYOUT, "2 whole pickles, 1 imports; UNEXPECTED IMPORTS: ['builtins.eval']",
          "reading stopped there"),
         ("not-a-pickle.bin", bytes(range(16)), "COULD NOT CHECK: no whole pickle", None),
@@ -402,11 +517,18 @@ def selftest():
     failed += not ok
     print(f"{'PASS' if ok else 'FAIL'}  exit status: {clean_code} for the {len(clean_names)} clean files (two with "
           f"signs), {dirty_code} with all {len(cases)}")
-    print(f"{len(cases) + 1 - failed} of {len(cases) + 1} self-checks passed")
+    compared, differ = compare_with_python()
+    failed += bool(differ)
+    print(f"{'FAIL' if differ else 'PASS'}  the imports found match the ones Python's own unpickler asks for, in "
+          f"{compared - len(differ)} of {compared} pickles of ordinary objects (protocols 0 to {pickle.HIGHEST_PROTOCOL})"
+          + (f"; differ: {differ}" if differ else ""))
+    print(f"{len(cases) + 2 - failed} of {len(cases) + 2} self-checks passed")
     return 1 if failed else 0
 
 
 if __name__ == "__main__":
+    if hasattr(sys.stdout, "reconfigure"):  # a file's own text can't stop the report on a console that lacks a letter
+        sys.stdout.reconfigure(errors="backslashreplace")
     if sys.argv[1:] == ["--selftest"]:
         sys.exit(selftest())
     if not sys.argv[1:] or any(arg.startswith("--") for arg in sys.argv[1:]):
