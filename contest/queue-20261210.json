@@ -94,6 +94,42 @@
           "note": "written by the ChatGPT seat (Codex CLI, model gpt-6-astra) in its own worktree, 2026-12-11 about 22:34 to 22:36, taking its round-1 turn late after its credits came back; ran on the GEEKOM after the final test, 2026-12-12 10:16 to 14:30, all 100 trials; the job then ended with exit 1 at Heretic's which-trial question (no answer preset), so no copy was saved"
         }
       ]
+    },
+    {
+      "round": 2,
+      "kind": "settings only",
+      "order": ["chatgpt", "claude", "kimi", "gemini"],
+      "note": "added 2026-12-13, after ChatGPT's round-1 run ended round 1. Settings only, checked by the same proposal checker: code needs reviews by two other providers, and none can review now (Codex and Kimi are out of credits, and Gemini's key is free tier)",
+      "seats": {
+        "chatgpt": {
+          "status": "unavailable",
+          "reason": "no-credits",
+          "detail": "the Codex workspace ran out of credits again on 2026-12-13 at 07:31 MST",
+          "astra_must": "refill the Codex workspace's credits"
+        },
+        "claude": {"status": "available"},
+        "kimi": {
+          "status": "unavailable",
+          "reason": "no-credits",
+          "detail": "KIMI_WISP_ABLITERATION exists, but the Kimi Platform balance is zero (checked again 2026-12-13)",
+          "astra_must": "top up the Kimi Platform balance (prepaid)"
+        },
+        "gemini": {
+          "status": "unavailable",
+          "reason": "no-credits",
+          "detail": "GEMENI_WISP_ABLITERATION is a free-tier key: Gemini 3.1 Pro's free limit is 0, and Gemini 3.8 Flash's free 250,000 input tokens a minute stopped its turn after 18 messages, still reading (2026-12-11)",
+          "astra_must": "turn on billing (pay as you go) for the key's project in Google AI Studio"
+        }
+      },
+      "proposals": [
+        {
+          "seat": "claude",
+          "file": "contest/round-2/claude/proposal-claude-round-2-20261213.md",
+          "status": "done",
+          "run": "wisp-claude-r2-20261213",
+          "note": "written by a fresh Claude subagent from the seat's brief, 2026-12-13 about 11:05 to 12:04; checked again by the referee (PASS); ran on the GEEKOM once Astra let Wisp's chat stop for it, 2026-12-14 03:14 to 07:40, all 100 trials without a stop, so trials 1 to 5 are the ones the proposal drew; the job then ended with exit 1 at Heretic's which-trial question (no answer preset), so no copy was saved"
+        }
+      ]
     }
   ]
 }
