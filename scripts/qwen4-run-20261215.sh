@@ -56,13 +56,17 @@ mkdir -p "$RUN/load-test" || exit 1
 cp "$CONFIG" "$RUN/config.toml" && cp "$CONFIG" "$RUN/load-test/config.toml" || exit 1
 
 chat_was_on=0
-python3 "$CHAT" status > /dev/null 2>&1 && chat_was_on=1
-sup_pid= job_folder= job_wrapper=
-chat_back() {  # the EXIT trap: the chat on again if it was on (the chat's own start does nothing if it is running)
-  local code=$? started
+python3 "$CHAT" status > /dev/null 2>&1
+case $? in 0|3) chat_was_on=1 ;; esac  # 0 ready, 3 starting or loading: either way its server holds the GPU
+sup_pid= job_folder= job_wrapper= in_cleanup=
+chat_back() {  # the EXIT trap, with the run's exit status in in_cleanup: the chat on again if it was on
+  local code=$in_cleanup started
+  # Caught, not ignored: from here on_signal only notes a signal, and the programs started from here get the default
+  # handling back (an ignored signal would stay ignored in the chat's server, so its stop would need KILL).
+  trap on_signal TERM INT HUP
   if (( chat_was_on )); then
     say "starting Wisp's chat again"
-    python3 "$CHAT" start
+    setsid -w python3 "$CHAT" start  # in a session of its own, out of reach of a signal to this script's process group
     started=$?
     say "chat start: exit $started"
     # The chat's start: 0 ready, 3 still loading after its own wait (it keeps going), anything else not coming back.
@@ -126,6 +130,7 @@ stop_job() {  # stops the job's process group, then waits for it and for its sup
   sup_pid=
 }
 on_signal() {
+  if [[ -n $in_cleanup ]]; then say "a signal while Wisp's chat comes back on: carrying on"; return; fi
   trap '' TERM INT HUP
   say "stopped by a signal"
   stop_job
@@ -140,7 +145,9 @@ supervised() {  # FOLDER LOG WRAPPER: one job under the supervisor, waited for h
   sup_pid=
   return "$code"
 }
-trap chat_back EXIT  # set before the chat stops, so a stop that fails part way still ends with the chat on
+# Set before the chat stops, so a stop that fails part way still ends with the chat on. The trap's first command keeps
+# the exit status and, being non-empty, tells on_signal that the chat is coming back on, so a signal can't cut that off.
+trap 'in_cleanup=$?; chat_back' EXIT
 trap on_signal TERM INT HUP
 if (( chat_was_on )); then
   say "stopping Wisp's chat"
