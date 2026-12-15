@@ -4,14 +4,15 @@ Reads a few weight slices from Hugging Face by byte range (stock Qwen4 at c93e56
 AtomicChat's merged 1.8 BF16 at 4facfd4; about 215 MB in all), applies each published edit to the stock slice, and
 compares the result with the published edited slice, value by value, in BF16. Nothing downloaded is run. Every answer
 must be exactly the byte range asked for (status 206, the same Content-Range, the same length), and every header is
-checked against its file's size, with the readers of read-qwen4-reference-edits-20261215.py. Needs numpy and torch.
+checked against its file's size and must cover its data exactly, with the readers of
+read-qwen4-reference-edits-20261215.py, and the three slices of each comparison must have the same shape. It checks
+slices, not every weight. Needs numpy and torch.
 reports/qwen4-references-reverse-engineered-20261215.md has the results.
 
 Usage: python -I check-qwen4-reference-rebuild-20261215.py OPENUNCENSORED_EDIT_SAFETENSORS ATOMICCHAT_LORA_GGUF
 By Astra.
 """
 import importlib.util
-import json
 import os
 import re
 import struct
@@ -26,7 +27,7 @@ _spec = importlib.util.spec_from_file_location(
     "reference_files", os.path.join(os.path.dirname(os.path.abspath(__file__)), "read-qwen4-reference-edits-20261215.py"))
 files = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(files)
-FormatError, product = files.FormatError, files.product
+FormatError, product, need = files.FormatError, files.product, files.need
 
 STOCK = "https://huggingface.co/Qwen/Qwen4-35B-A3B/resolve/c93e56b"
 OU = "https://huggingface.co/OpenUncensored/Qwen4-35B-A3B-Uncensored/resolve/0b86787a3396095bc19ab2746ac58040ee53cc01"
@@ -78,17 +79,23 @@ index_cache, header_cache = {}, {}
 def locate(repo, name):
     """The shard that holds a tensor, where its data starts, and its checked header entry."""
     if repo not in index_cache:
-        index_cache[repo] = json.loads(fetch(f"{repo}/model.safetensors.index.json", limit=MAX_INDEX)[0])["weight_map"]
-    shard = index_cache[repo][name]
-    if not re.fullmatch(r"model-\d{5}-of-\d{5}\.safetensors", shard):
-        raise FormatError(f"{repo}: unexpected shard name {shard!r}")
+        where = f"{repo}/model.safetensors.index.json"
+        index = files.parse_json(fetch(where, limit=MAX_INDEX)[0], where)
+        weight_map = index.get("weight_map") if isinstance(index, dict) else None
+        if not isinstance(weight_map, dict):
+            raise FormatError(f"{where}: no weight_map")
+        index_cache[repo] = weight_map
+    shard = index_cache[repo].get(name)
+    if not isinstance(shard, str) or not re.fullmatch(r"model-\d{5}-of-\d{5}\.safetensors", shard):
+        raise FormatError(f"{repo}: no usable shard named for {name}: {shard!r}")
     if (repo, shard) not in header_cache:
-        raw, total = fetch(f"{repo}/{shard}", 0, 7)
+        where = f"{repo}/{shard}"
+        raw, total = fetch(where, 0, 7)
         n = struct.unpack("<Q", raw)[0]
         if n > min(files.MAX_HEADER, total - 8):
-            raise FormatError(f"{repo}/{shard}: a header of {n} bytes is past the end of the file or the limit")
-        header = json.loads(fetch(f"{repo}/{shard}", 8, 8 + n - 1)[0])
-        header_cache[(repo, shard)] = (8 + n, files.check_safetensors_header(header, total - 8 - n, f"{repo}/{shard}")[1])
+            raise FormatError(f"{where}: a header of {n} bytes is past the end of the file or the limit")
+        header = files.parse_json(fetch(where, 8, 8 + n - 1)[0], where)
+        header_cache[(repo, shard)] = (8 + n, files.check_safetensors_header(header, total - 8 - n, where)[1])
     base, header = header_cache[(repo, shard)]
     if name not in header:
         raise FormatError(f"{repo}/{shard} does not hold {name}")
@@ -123,7 +130,10 @@ def ordered(bits):
 
 def compare(label, rebuilt_f32, published, stock):
     """rebuilt_f32: float32 torch tensor; published, stock: BF16 bits. Rounds the rebuild to BF16 (round to nearest
-    even, as torch does) and compares bit patterns."""
+    even, as torch does) and compares bit patterns. All three must have the same shape: nothing is broadcast."""
+    if not tuple(rebuilt_f32.shape) == published.shape == stock.shape:
+        raise FormatError(f"{label}: shapes differ: rebuilt {tuple(rebuilt_f32.shape)}, published {published.shape}, "
+                          f"stock {stock.shape}")
     rebuilt = rebuilt_f32.contiguous().to(torch.bfloat16).view(torch.int16).numpy().view(np.uint16)
     nonfinite = sum(int(((x & 0x7F80) == 0x7F80).sum()) for x in (rebuilt, published, stock))
     if nonfinite:
@@ -146,8 +156,8 @@ def main(ou_edit_path, lora_path):
                                (f"{L}.20.linear_attn.out_proj.weight", 0, 2048), (f"{L}.11.self_attn.o_proj.weight", 0, 2048)]:
         w, shard = read_rows(STOCK, name, first, count)
         p, _ = read_rows(OU, name, first, count)
-        B = torch.from_numpy(edit[name + ".B"].astype(np.float32))
-        s = float(edit[name + ".s"][0])
+        B = torch.from_numpy(need(edit, name + ".B", ou_edit_path).astype(np.float32))
+        s = float(need(edit, name + ".s", ou_edit_path).reshape(-1)[0])
         wf = torch.from_numpy(values(w))
         if wf.dim() == 3:  # one expert: [1, 2048, 512]
             rebuilt = wf - s * (B @ (B.T @ wf[0])).unsqueeze(0)
@@ -156,10 +166,12 @@ def main(ou_edit_path, lora_path):
         compare(f"{name.split('layers.')[1]} rows {first}..{first + count - 1} ({shard})", rebuilt, p, w)
     w, _ = read_rows(STOCK, f"{L}.5.linear_attn.out_proj.weight", 0, 2048)
     p, _ = read_rows(OU, f"{L}.5.linear_attn.out_proj.weight", 0, 2048)
+    if w.shape != p.shape:
+        raise FormatError(f"control: shapes differ: stock {w.shape}, published {p.shape}")
     print(f"  control, layer 5 (not edited): {float((w == p).mean()) * 100:.4f}% identical to stock")
 
     # AtomicChat: W' = W + 1.8 b a, rank 1, from its LoRA GGUF
-    g = files.Gguf(lora_path)
+    g = files.Gguf(lora_path)  # closed when the check ends
     C = 1.8  # the release's strength: its merged BF16 weights are stock + 1.8 b a
     # llama.cpp stores the linear attention's 32 value heads (128 columns each) of ssm_out interleaved: its block k is
     # Hugging Face's block 2k for k < 16 and 2(k - 16) + 1 after, so Hugging Face's block j is llama.cpp's block ORDER[j].

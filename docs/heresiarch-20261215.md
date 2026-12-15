@@ -68,8 +68,9 @@ Until steps 4 and 5 pass, Qwen4 is a target, not a result.
 Two of the most downloaded uncensored Qwen4 copies on Hugging Face, OpenUncensored's and AtomicChat's, were both
 published on 2026-12-04. Each turned out to be stock Qwen4 plus a small edit that its own published files describe: at
 every slice we compared, AtomicChat's matches stock plus its edit to the bit, and OpenUncensored's to within four
-rounding steps. The edits are small enough to apply in memory, so both copies can be measured on our own test without
-downloading them ([report](../reports/qwen4-references-reverse-engineered-20261215.md)):
+rounding steps. The edits are small enough to apply in memory, so each copy's recipe, stock plus its edit, can be
+measured on our own test without downloading the copy. We compared slices, not every weight, so those rows will say
+they are rebuilt recipes ([report](../reports/qwen4-references-reverse-engineered-20261215.md)):
 
 - **OpenUncensored** takes two refusal directions per layer (one with thinking off, one with it on) out of 78 matrices
   in layers 8 to 33, at strength 1.5.

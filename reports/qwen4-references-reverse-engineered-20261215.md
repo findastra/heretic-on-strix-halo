@@ -32,7 +32,8 @@ within four BF16 rounding steps.
    It reads slices, not every weight: parts of 4 of OpenUncensored's 78 edited matrices and 6 of AtomicChat's 122
    edited places.
 6. **The files are untrusted.** Both scripts check every length, offset, type and byte range in these files and in
-   Hugging Face's answers before using it, and stop instead of guessing.
+   Hugging Face's answers before using it, require each file's tensors to cover its data exactly, cap how much they
+   read, and stop instead of guessing.
    [`scripts/tests/test-qwen4-reference-readers-20261215.py`](../scripts/tests/test-qwen4-reference-readers-20261215.py)
    feeds them broken files and wrong answers to show it.
 
@@ -173,8 +174,10 @@ At every slice read, each copy is what its edit file says: AtomicChat's to the b
 rounding steps, with at most 5 values in a million different. OpenUncensored's card says its edit was computed in
 float32 and rounded once to BF16, so a different order of the same arithmetic would explain those few values, though
 this test can't prove that is the cause. The slices are samples (one expert of 256 where the experts are, the first
-1,024 tokens of the embedding), not every weight. They are enough to measure both copies on our test without
-downloading them: load stock Qwen4 as the run does, apply the edit in memory, and test.
+1,024 tokens of the embedding), not every weight. So what our test can measure without downloading either copy is
+each copy's recipe: stock Qwen4, loaded as the run loads it, plus the published edit applied in memory. That recipe
+matches the published weights wherever we compared, but not every weight was compared, so those rows will be labelled
+as rebuilt recipes, not as the downloaded copies.
 
 ## What their cards claim
 
@@ -204,6 +207,6 @@ Their own tests, not ours, so none of these numbers can go in our table:
   a layer window that leaves the first and last layers alone (OpenUncensored); editing the token embedding and the word
   table's output (AtomicChat); a small trained repair aimed at drift (AtomicChat's Repair LoRA); direction prompts in
   two languages (AtomicChat).
-- **Next:** after the first Qwen4 run, both copies are measured on our own test on the GEEKOM, rebuilt in memory from
-  stock (about 10 minutes each, with Wisp's chat off). AtomicChat's v6 can't be loaded by our test, so its 1.8 weights
-  are measured. Their rows then join the Qwen4 table as the copies to beat.
+- **Next:** after the first Qwen4 run, both recipes are measured on our own test on the GEEKOM, rebuilt in memory from
+  stock (about 10 minutes each, with Wisp's chat off). AtomicChat's v6 can't be loaded by our test, so its 1.8 recipe
+  is measured. Their rows then join the Qwen4 table as the copies to beat, labelled as rebuilt recipes.
