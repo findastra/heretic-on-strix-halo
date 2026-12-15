@@ -307,11 +307,11 @@ def model_checks(work, tiny):
             now = model.get_module_io_batched(unseen)
             errors = [((now[layer][component][index][1].float() - stock_io[layer][component][index][1].float()) ** 2)
                       .mean().item() for layer, component, index, module in places()]
-            return kl, sum(errors) / len(errors)
+            return kl, sum(errors) / len(errors), modifier.last_passes
 
-        kl_one, error_one = finished(0)
-        kl_two, error_two = finished(1)
-        first, second = modifier.last_passes
+        kl_one, error_one, _ = finished(0)
+        kl_two, error_two, passes_two = finished(1)
+        first, second = passes_two
         first_end = sum(note["harmless_error"][1] for note in first) / len(first)
         before = sum(note["harmless_error"][0] for note in second) / len(second)
         after = sum(note["harmless_error"][1] for note in second) / len(second)
