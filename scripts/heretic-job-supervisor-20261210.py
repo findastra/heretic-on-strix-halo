@@ -49,7 +49,8 @@ LOCK = os.path.join(HOME, "astra-wisp", "gpu-20261210.lock")
 BUSY = 75
 GRACE = 20  # seconds between TERM and KILL
 NIGHT_MARK = "WISP_NIGHT_SHIFT"  # the night shift's mark for the start that runs this supervisor, if any
-HERETIC = r"^[^ ]*python[0-9.]* [^ ]*(heretic_headless|heretic-moe-experiments-[0-9]+|heretic-thinking-block-[0-9]+)\.py"
+HERETIC = (r"^[^ ]*python[0-9.]* [^ ]*"
+           r"(heretic_headless|heretic-moe-experiments-[0-9]+|heretic-thinking-block-[0-9]+|heretic-qwen4-[0-9]+)\.py")
 
 
 def stamp():

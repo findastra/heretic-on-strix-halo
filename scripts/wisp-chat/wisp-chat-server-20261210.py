@@ -29,6 +29,7 @@ By Astra.
 import fcntl
 import glob
 import hashlib
+import json
 import os
 import re
 import select
@@ -55,8 +56,17 @@ CONTROL_LOCK = os.path.join(BASE, "chat", "wisp-chat-control-20261210.lock")
 LOG = os.path.join(BASE, "logs", "wisp-chat-server-20261210.log")
 PORT = 9931
 URL = f"http://127.0.0.1:{PORT}/"
-CONTEXT = 65536  # tokens; Qwen3.6's cache for this is about 1.3 GiB (10 full-attention layers, 2 KV heads of 256)
-HEADROOM_GIB = 12  # the context cache, compute buffers and the rest, on top of the GGUF and vision files' size
+# The chat page's starting settings (llama-server --ui-config). A browser with no saved settings for the page (on its
+# first visit, or Tor Browser, which forgets them every time it closes) gives its new chats this System Message. A browser
+# that saved settings of its own keeps them, and anyone can change the line under Settings > General > System Message.
+# Astra, 2026-12-14: asked about itself, Wisp had made up how it works inside and ended on a dramatic sign-off.
+SYSTEM_MESSAGE = ("Answer plainly. If you don't know how you work inside, say so instead of guessing. "
+                  "Don't end with questions back to me or dramatic sign-offs.")
+UI_CONFIG = json.dumps({"systemMessage": SYSTEM_MESSAGE}, separators=(",", ":"))
+# Tokens: Qwen3.6's full trained length (2026-12-13: Astra's chat outgrew 65,536). Only the 10 full-attention layers keep
+# a cache that grows with it, 2 KV heads of 256 numbers each, keys and values, in f16: 20 KiB a token, 5 GiB in all.
+CONTEXT = 262144
+HEADROOM_GIB = 16  # the context cache (5 GiB), compute buffers and the rest, on top of the GGUF and vision files' size
 LOAD_TIMEOUT_S = 300
 LOCK_BUSY = 75
 
@@ -197,10 +207,11 @@ def log_tail(lines=8):
 
 
 def server_command(gguf, mmproj):
-    """What start() runs: llama-server under the GPU lock, with the vision file when there is one."""
+    """What start() runs: llama-server under the GPU lock, with the chat page's starting settings (UI_CONFIG) and the
+    vision file when there is one."""
     command = ["flock", "-n", "-E", str(LOCK_BUSY), GPU_LOCK, SERVER, "-m", gguf,
                "--host", "127.0.0.1", "--port", str(PORT), "-ngl", "999", "-c", str(CONTEXT),
-               "-np", "1", "--jinja", "--alias", "wisp"]
+               "-np", "1", "--jinja", "--alias", "wisp", "--ui-config", UI_CONFIG]
     if mmproj:
         command += ["--mmproj", mmproj, "--image-min-tokens", str(IMAGE_MIN_TOKENS)]
     return command

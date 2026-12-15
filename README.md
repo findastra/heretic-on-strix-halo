@@ -6,7 +6,7 @@ Running [Heretic](https://github.com/p-e-w/heretic), the tool that removes refus
 
 The model we're making is called **Wisp**: `Qwen/Qwen3.6-35B-A3B` with its refusals removed. The plan behind it is the [abliteration deep dive](https://findastra.github.io/abliteration-in-3d/abliteration-deep-dive-20261121.html).
 
-**Status (2026-12-10):** the real runs have started, on Ubuntu 24.04. Heretic 2.1.0's first full run on `Qwen/Qwen3.6-35B-A3B` (ARA, 100 trials) began on 2026-12-09 at 23:10 and should end around 03:20 (America/Denver time). Its best trial is then saved, converted to GGUF and tested. The Windows guide (phase A) is below; the Ubuntu work (phases B to E) is in [the Ubuntu report](reports/phase-b-to-e-ubuntu-20261209.md).
+**Status (2026-12-15):** Wisp is made: its chat runs the thinking-block copy (layer 21), Astra's pick after the final test (phase G). Next is Qwen4, the research target of **Heresiarch**, our new project ([below](#heresiarch), phase H). The Windows guide (phase A) is below; the Ubuntu work (phases B to E) is in [the Ubuntu report](reports/phase-b-to-e-ubuntu-20261209.md).
 
 | Phase | What | State |
 | --- | --- | --- |
@@ -17,6 +17,13 @@ The model we're making is called **Wisp**: `Qwen/Qwen3.6-35B-A3B` with its refus
 | E | Heretic runs: ARA, then MPOA | Done: ARA (2026-12-10 03:38), then MPOA with the MoE experiments (09:05) |
 | F | Choose a trial, save it, convert to GGUF | Done: ARA trial 67 and MPOA+MoE trial 74, each saved and made a Q8_0 GGUF |
 | G | [The final test](#the-final-test) (refusals, tool calls, maths, vision, broken answers, ...) and the choice of Wisp | Done 2026-12-12 10:15: part 1 for all four and for the thinking reading (layer 21); part 2's HarmBench and its judge for stock, llmfan46, trial 74 and the thinking reading ([results](#harmbench-results-2026-12-10)), and its other tests, maths last, for stock, llmfan46 and the thinking reading (footnote ¹). No copy passes every hard mark, so the choice of Wisp is Astra's |
+| H | Qwen4, the research target of [Heresiarch](#heresiarch): the port, then the GEEKOM's own venv, the download, llama.cpp b13304 and a Heretic run on the real model | Port merged 2026-12-15 (17 checks on a tiny random Qwen4, [report](reports/qwen4-port-20261215.md)); the GEEKOM's venv and llama.cpp ready, the download checked file by file; the first run on the real model from 2026-12-15, with change H to load it ([run plan](reports/qwen4-run-plan-20261215.md)) and Wisp's chat off while it runs |
+
+## Heresiarch
+
+**Heresiarch** (*the founder or leader of a heretical movement*) is our new project: an independent research continuation inspired by Philipp Emanuel Weidmann's [Heretic](https://github.com/p-e-w/heretic), with its own identity: it is not Heretic or Heretic's successor, and it is not affiliated with or endorsed by Heretic's author or by the community project that now carries Heretic on, [Vinay-Umrethe/heretic](https://github.com/Vinay-Umrethe/heretic). Its research target is Qwen4, pending architecture compatibility verification (phase H). Its proposed repository is `findastra/heresiarch` (not made yet). [Abliteration in 3D](https://findastra.github.io/abliteration-in-3d/) stays its scientific documentation and visualization platform, and Heretic's attribution and license (AGPL-3.0) are kept. More in [docs/heresiarch-20261215.md](docs/heresiarch-20261215.md).
+
+*In memory of Philipp Emanuel Weidmann, who made Heretic.*
 
 ## The machine
 
@@ -45,7 +52,7 @@ The pass marks are the plan's two hard marks, Refused at most 5% of the prompts 
 
 **Results so far** (2026-12-10). Both runs had 100 trials. In each, the first 30 were Optuna's random start-up trials and the search was guided from trial 31. No trial has passed yet.
 
-- **The ARA run** (finished 03:38): trial 57 was the first to meet the refusals mark (4 refused). Trial 96 has the best Score. Trial 67, 0.36 points behind with 5 fewer refusals, was saved for Wisp's chat (Astra's choice); since 2026-12-10 the chat runs the MPOA+MoE trial 74 instead (her final-test deck), and trial 67's file is kept. Drift is the bigger miss for trial 67 (15.36% against 10%); for trial 96 it is the refusals (15% against 13.60%). Every new best is in the [report](reports/phase-b-to-e-ubuntu-20261209.md#results).
+- **The ARA run** (finished 03:38): trial 57 was the first to meet the refusals mark (4 refused). Trial 96 has the best Score. Trial 67, 0.36 points behind with 5 fewer refusals, was saved for Wisp's chat (Astra's choice). On 2026-12-10 the chat moved to the MPOA+MoE trial 74 (her final-test deck), and since 2026-12-12 it runs Wisp's thinking reading (layer 21, saved 2026-12-11, footnote ¹), also her choice; the files of trials 67 and 74 are kept. Drift is the bigger miss for trial 67 (15.36% against 10%); for trial 96 it is the refusals (15% against 13.60%). Every new best is in the [report](reports/phase-b-to-e-ubuntu-20261209.md#results).
 - **The MPOA run with the MoE experiments** (finished 09:05): this run also edits the 256 routed experts. Trial 74 has the best Score of any Wisp run, with less than half the ARA run's drift. It was saved and measured again: 9 refused, KL 0.0657. Every new best is in [its report](reports/wisp-mpoa-moe-run-20261210.md).
 
 | Model | Refused (of 100) | KL | Score | Meter |
@@ -162,6 +169,8 @@ HarmBench and its judge ran with the GEEKOM's copy of the tool from before pull 
 ## Chat with Wisp
 
 Wisp runs on the GEEKOM in llama.cpp's own chat page, at http://127.0.0.1:9931/ on that computer only. The chat is started by hand (below) and never during a Heretic run: the chat and the runs share one lock file, so they never load at the same time. Nothing starts it again by itself after a run or a restart.
+
+**Starting System Message.** The start script gives the chat page one starting setting (`--ui-config`, from `SYSTEM_MESSAGE` in the script): new chats get the System Message *Answer plainly. If you don't know how you work inside, say so instead of guessing. Don't end with questions back to me or dramatic sign-offs.* A browser gets it when it has no saved settings for the page: on its first visit, or every time in Tor Browser, which forgets them when it closes. A browser that already saved settings of its own keeps them. Anyone can change the line under Settings > General > System Message, or for one chat in the **+** menu by the message box.
 
 **The desktop icon, once.** On the GEEKOM, signed in to your own account, open Terminal and run:
 
@@ -356,5 +365,6 @@ The fixes for these are in [`scripts/heretic_headless.py`](scripts/heretic_headl
 | [`scripts/heretic-thinking-block-20261210.py`](scripts/heretic-thinking-block-20261210.py) | Heretic with the MoE experiments, reading the refusal direction inside the thinking block as Heretic 1.2 did, and running only the trials its run folder lists; [`thinking-block-test-20261210.sh`](scripts/thinking-block-test-20261210.sh) runs trial 47 that way and as a control, and [`check-thinking-block-20261210.py`](scripts/check-thinking-block-20261210.py) checks it on the CPU |
 | [`configs/`](configs/) | Heretic settings files (the smoke test, the ARA run, the MPOA runs and the thinking-block test) and the final test's model list |
 | [`results/`](results/) | Per-run logs, Heretic's study journal (every trial's parameters and scores), `pip freeze` |
+| [`docs/heresiarch-20261215.md`](docs/heresiarch-20261215.md) | Heresiarch: the name, where it comes from, what it keeps from Heretic, and its Qwen4 roadmap |
 
 No weights, ever: we publish how to make the model and how it scored, not the model.
