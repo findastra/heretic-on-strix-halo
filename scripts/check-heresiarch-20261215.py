@@ -27,7 +27,7 @@ sizes, prompt counts and save folder change; a copy of this repo's scripts sits 
 10. configs/heresiarch-qwen4-answers-20261215.toml with score-qwen4-recipes-20261215.py and one made-up recipe (layer
     3's attention output matrix halved): the baseline's and the recipe's answers saved under their names, and the
     scores file has all three scores.
-Prints one line per check (13) and exits 1 if any fails.
+Prints one line per check (12) and exits 1 if any fails.
 
 Usage: python check-heresiarch-20261215.py [--tiny FOLDER] [--keep FOLDER]
   --tiny  a tiny Qwen4 made by make-tiny-qwen4-20261215.py; without it one is made first (about 12 MB of Qwen4's

@@ -143,7 +143,8 @@ chat comes back on between jobs.
 ## Checked on a tiny random Qwen4
 
 [`scripts/check-heresiarch-20261215.py`](../scripts/check-heresiarch-20261215.py), on the CPU, in about three
-minutes, with the tiny model of the port's checks (`make-tiny-qwen4-20261215.py`). All 13 checks pass:
+minutes, with the tiny model of the port's checks (`make-tiny-qwen4-20261215.py`). Its 12 checks pass, and so do the
+port's own 19 (row 13):
 
 | # | Check | Result |
 | --- | --- | --- |
