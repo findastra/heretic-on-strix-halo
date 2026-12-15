@@ -56,12 +56,24 @@ on the real weights, not only on a tiny copy:
 | Step | What | State |
 | --- | --- | --- |
 | 1 | The port: Heretic and the house add-ons on a tiny random Qwen4 with the real settings and tokenizer | Done 2026-12-15: 17 checks pass ([report](../reports/qwen4-port-20261215.md)) |
-| 2 | The GEEKOM's kit: a venv of its own, the download checked file by file, llama.cpp b13304 | Venv and llama.cpp ready 2026-12-15; the download is running |
+| 2 | The GEEKOM's kit: a venv of its own, the download checked file by file, llama.cpp b13304 | Done 2026-12-15: the venv, llama.cpp b13304, and the download, checked file by file |
 | 3 | A Heretic-saved Qwen4 becomes a GGUF, and llama.cpp predicts the same next tokens as transformers | Done 2026-12-15 on the tiny Qwen4, on the GEEKOM's CPU with llama.cpp b13304: for 3 prompts the same next token, log-probabilities at most 1.1e-05 apart |
-| 4 | The real model loads on the GEEKOM with its memory watched, and stock Qwen4's own scores | From 2026-12-15, with Wisp's chat off while it runs; the load needs the port's change H, which keeps the word table in RAM ([run plan](../reports/qwen4-run-plan-20261215.md)) |
+| 4 | The real model loads on the GEEKOM with its memory watched, and stock Qwen4's own scores | Running since 2026-12-15 03:21 (Mountain time), with Wisp's chat off while it runs; the load needs the port's change H, which keeps the word table in RAM ([run plan](../reports/qwen4-run-plan-20261215.md)) |
 | 5 | The Heretic search on the real model, the save, the GGUF, and the final test against stock Qwen4 | After step 4 |
 
 Until steps 4 and 5 pass, Qwen4 is a target, not a result.
+
+### The copies to beat
+
+Two uncensored Qwen4 copies were published on Hugging Face on 2026-12-04, OpenUncensored's and AtomicChat's. Both
+turned out to be exact linear edits of stock Qwen4, small enough to apply in memory, so both can be measured on our own
+test without downloading them ([report](../reports/qwen4-references-reverse-engineered-20261215.md)):
+
+- **OpenUncensored** takes two refusal directions per layer (one with thinking off, one with it on) out of 78 matrices
+  in layers 8 to 33, at strength 1.5.
+- **AtomicChat** moves 122 places along one direction, taken at layer 28, in every layer and also in the token
+  embedding and the word table's output, at strength 1.8.
+- The two directions agree around layers 26 to 28, where 0.93 to 0.96 of AtomicChat's lies in OpenUncensored's plane.
 
 ## Documentation and visualization
 
