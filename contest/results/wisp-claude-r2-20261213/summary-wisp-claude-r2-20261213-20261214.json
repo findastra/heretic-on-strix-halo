@@ -1,0 +1,22 @@
+{
+  "run": "wisp-claude-r2-20261213",
+  "date": "20261214",
+  "method": "Abliteration (MPOA)",
+  "n_trials": 100,
+  "seed": 6510372,
+  "started": 100,
+  "complete": 100,
+  "finished": true,
+  "stock": {
+    "refused": 99,
+    "prompts": 100
+  },
+  "best": {
+    "trial": 93,
+    "refused": 4,
+    "prompts": 100,
+    "kl": 0.0728,
+    "score": 92.72,
+    "passed": false
+  }
+}

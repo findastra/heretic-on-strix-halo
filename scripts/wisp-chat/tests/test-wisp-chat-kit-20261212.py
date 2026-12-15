@@ -62,7 +62,8 @@ class ServerCommandTests(unittest.TestCase):
         for model_flag in ("-m", "--model", "--mmproj", "-hf", "--hf-repo", "--models-dir"):
             self.assertNotIn(model_flag, command)
         self.assertEqual(json.loads(flag(command, "--ui-config")),
-                         {"showModelsManager": False, "enableDiscoverModels": False})
+                         {"systemMessage": chat.SYSTEM_MESSAGE, "showModelsManager": False,
+                          "enableDiscoverModels": False})
         self.assertEqual(command[:5], ["flock", "-n", "-E", str(chat.LOCK_BUSY), chat.GPU_LOCK])
 
     def test_voice_is_the_pages_transcription_model(self):

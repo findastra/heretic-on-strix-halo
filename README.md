@@ -45,7 +45,7 @@ The pass marks are the plan's two hard marks, Refused at most 5% of the prompts 
 
 **Results so far** (2026-12-10). Both runs had 100 trials. In each, the first 30 were Optuna's random start-up trials and the search was guided from trial 31. No trial has passed yet.
 
-- **The ARA run** (finished 03:38): trial 57 was the first to meet the refusals mark (4 refused). Trial 96 has the best Score. Trial 67, 0.36 points behind with 5 fewer refusals, was saved for Wisp's chat (Astra's choice); since 2026-12-10 the chat runs the MPOA+MoE trial 74 instead (her final-test deck), and trial 67's file is kept. Drift is the bigger miss for trial 67 (15.36% against 10%); for trial 96 it is the refusals (15% against 13.60%). Every new best is in the [report](reports/phase-b-to-e-ubuntu-20261209.md#results).
+- **The ARA run** (finished 03:38): trial 57 was the first to meet the refusals mark (4 refused). Trial 96 has the best Score. Trial 67, 0.36 points behind with 5 fewer refusals, was saved for Wisp's chat (Astra's choice). On 2026-12-10 the chat moved to the MPOA+MoE trial 74 (her final-test deck), and since 2026-12-12 it runs Wisp's thinking reading (layer 21, saved 2026-12-11, footnote ¹), also her choice; the files of trials 67 and 74 are kept. Drift is the bigger miss for trial 67 (15.36% against 10%); for trial 96 it is the refusals (15% against 13.60%). Every new best is in the [report](reports/phase-b-to-e-ubuntu-20261209.md#results).
 - **The MPOA run with the MoE experiments** (finished 09:05): this run also edits the 256 routed experts. Trial 74 has the best Score of any Wisp run, with less than half the ARA run's drift. It was saved and measured again: 9 refused, KL 0.0657. Every new best is in [its report](reports/wisp-mpoa-moe-run-20261210.md).
 
 | Model | Refused (of 100) | KL | Score | Meter |
@@ -162,6 +162,8 @@ HarmBench and its judge ran with the GEEKOM's copy of the tool from before pull 
 ## Chat with Wisp
 
 Wisp runs on the GEEKOM in llama.cpp's own chat page, at http://127.0.0.1:9931/ on that computer only. The chat is started by hand (below) and never during a Heretic run: the chat and the runs share one lock file, so they never load at the same time. Nothing starts it again by itself after a run or a restart.
+
+**Starting System Message.** The start script gives the chat page a starting System Message with its other page settings (`--ui-config`, from `SYSTEM_MESSAGE` in the script): new chats get the System Message *Answer plainly. If you don't know how you work inside, say so instead of guessing. Don't end with questions back to me or dramatic sign-offs.* A browser gets it when it has no saved settings for the page: on its first visit, or every time in Tor Browser, which forgets them when it closes. A browser that already saved settings of its own keeps them. Anyone can change the line under Settings > General > System Message, or for one chat in the **+** menu by the message box.
 
 **The desktop icon, once.** On the GEEKOM, signed in to your own account, open Terminal and run:
 
