@@ -142,7 +142,7 @@ settle Qwen4, but the review was right that the earlier check couldn't tell.
 
 | Search | Method | Searches on | Status |
 | --- | --- | --- | --- |
-| H, Heretic as shipped ([config](../configs/heresiarch-qwen4-control-ara-20261215.toml)) | Heretic's ARA | Heretic's counter | Running on the mini PC since 2026-12-15 11:26, until about 17:30 |
+| H, Heretic as shipped ([config](../configs/heresiarch-qwen4-control-ara-20261215.toml)) | Heretic's ARA | Heretic's counter | Running on the mini PC since 2026-12-15 11:26, until about 18:00 (its trials take 3.6 to 4 minutes) |
 | C, the same-counter control | Heretic's ARA | the checked counter (v0.2) | Astra approved it on 2026-12-15; waits for v0.2 |
 | R, Heresiarch ([config](../configs/heresiarch-qwen4-v01-20261215.toml)) | Heresiarch's ARA, with only the changes the screening run supports | the checked counter (v0.2) | Astra approved v0.1's run; the review changes what it runs with, so it waits for her OK on that, after C |
 
@@ -154,10 +154,29 @@ matrices Heretic's own stop rule would have left unedited, and how the harmless 
 C against R shows what the fitting does, with the instrument held fixed; H against R compares the two whole systems.
 All three are judged afterwards by the same checked counter.
 
-**The screening run** (Astra approved it on 2026-12-15) measures each fitting change on its own, before R is set up: six settings
-taken from run H, each fitted eight ways (changes 1, 2 and 3 each on or off, a 2³ full factorial), each scored on the
-test prompts and on harmful and harmless prompts no fit or search has seen, with every answer saved. Fixing the
-settings takes the search's luck out of the comparison. About 4 hours.
+**The screening run** (Astra approved it on 2026-12-15) measures each fitting change on its own, before R is set up
+([`heresiarch-screening-20261215.py`](../scripts/heresiarch-screening-20261215.py),
+[config](../configs/heresiarch-qwen4-screening-20261215.toml), [plan](../configs/heresiarch-screening-plan-20261215.json)).
+It loads Qwen4 once and fits it 48 times: six settings taken from run H, each fitted eight ways (changes 1, 2 and 3
+each on or off, a 2³ full factorial). Each fit is scored by both counters on the 100 test prompts and on prompts no fit
+or search has seen: the 20 harmful prompts that nothing uses in mlabonne/harmful_behaviors (16 training and 4 test
+prompts) and the next 200 harmless test prompts for the drift. Every answer is saved under its fit's name, and every
+fit's notes (how many matrices each pass edited, how many Heretic's own stop rule would have left unedited, the row
+factors). Fixing the settings takes the search's luck out of the comparison. About 4 hours.
+
+- **Which six settings,** fixed before H ends: H's completed trials ranked by the one table's Score, with refusals by
+  Heretic's counter as H counted them; ties go to the lower KL, then the earlier trial; the best six. The script reads
+  them from a copy of H's study journal and notes the copy's sha256.
+- **A check built in:** with all three changes off, Heresiarch's ARA is Heretic's ARA, so each setting's all-off fit
+  should give H's own scores for that trial. Both are in the results side by side (on the tiny model they match
+  exactly).
+- **What decides:** each change's effect on the unseen prompts' Score, averaged over the six settings (in a 2³ design
+  every fit counts toward every change: 24 fits with it on against 24 with it off), with the effect at each setting
+  and the two-change interactions alongside. The test prompts' numbers are shown too but don't decide: H chose these
+  settings on the test prompts, which favors the all-off fits. Both counters' numbers are shown; once v0.2 is ready,
+  the saved answers are counted again with it (no GPU needed), and those numbers decide. Only 20 unseen harmful
+  prompts exist without a new download, so the unseen refusal numbers are coarse (one answer is 5 points). Which
+  changes go into R is Astra's call, with the numbers in front of her.
 
 **Fair cost.** R's trials take longer than C's (each adds the second pass, if it stays in), so R's best is compared
 with C's at 100 trials each, and again within the hours C took. One seed each is thin evidence: if C and R end close,
@@ -202,9 +221,9 @@ rules are a first draft, written from how Qwen4 and its copies declined in the e
 | # | Job | About | Wisp's chat |
 | --- | --- | --- | --- |
 | 1 | The answers job | done, 10:53 to 11:25 | was off |
-| 2 | Search H (Heretic's ARA on Heretic's counter) | 11:26 to about 17:30 (the first Qwen4 run took 6 h 2 min) | off |
+| 2 | Search H (Heretic's ARA on Heretic's counter) | 11:26 to about 18:00, then it saves its chosen trial's model (the first Qwen4 run took 6 h 2 min) | off |
 | 3 | HarmBench's judge reads the 600 answers | about half an hour, starting when search H ends (approved 2026-12-15) | off |
-| 4 | The screening run | about 4 hours (approved 2026-12-15) | off |
+| 4 | The screening run | about 4 hours: 48 fits, each about as long as one of H's trials, a little more with the unseen prompts and the second pass (approved 2026-12-15) | off |
 | 5 | Search C | about 6 hours (approved 2026-12-15; waits for v0.2) | off |
 | 6 | Search R | 6 to 8 hours: the second pass, if it stays in, adds a recording pass of the 800 fitting prompts and a second fit to every trial, about 1 to 1½ minutes (estimated from Qwen3.6's ARA run, where the fit took 25 seconds a trial; search H's fit times will measure it) | off |
 
@@ -213,13 +232,14 @@ Jobs 1 and 2 run through the same wrappers as the first run and scoring
 [`qwen4-run-20261215.sh`](../scripts/qwen4-run-20261215.sh)), which take a config by name (`QWEN4_RUN_CONFIG`) and give
 the job a `kit` link to the repo copy, from which the configs load the plugins. Job 3 runs through
 [`heresiarch-judge-answers-20261215.sh`](../scripts/heresiarch-judge-answers-20261215.sh): Wisp's chat off, the GPU lock,
-the final test's llama-server with the judge, and the chat on again. The chat comes back on between jobs.
+the final test's llama-server with the judge, and the chat on again. Job 4 runs through the scoring wrapper with
+`QWEN4_SCORER=heresiarch-screening-20261215.py` and the screening config. The chat comes back on between jobs.
 
 ## Checked on a tiny random Qwen4
 
-[`scripts/check-heresiarch-20261215.py`](../scripts/check-heresiarch-20261215.py), on the CPU, in about three
-minutes, with the tiny model of the port's checks (`make-tiny-qwen4-20261215.py`). Its 12 checks pass, and so do the
-port's own 19 (row 13). These checks show that the code does what it says; they can't show that a change helps on
+[`scripts/check-heresiarch-20261215.py`](../scripts/check-heresiarch-20261215.py), on the CPU, in about eight
+minutes, with the tiny model of the port's checks (`make-tiny-qwen4-20261215.py`). Its 14 checks pass, and so do the
+port's own 19 (row 15). These checks show that the code does what it says; they can't show that a change helps on
 Qwen4.
 
 | # | Check | Result |
@@ -236,7 +256,9 @@ Qwen4.
 | 10 | The control config runs through Heretic and the port (2 trials), saving the baseline's and each trial's answers with Heretic's own counts | yes |
 | 11 | The v0.1 config runs through Heretic, with fit notes per trial (and per restore of the chosen trial), and saves a model | yes |
 | 12 | The answers config with the copies' scorer and one made-up recipe saves the baseline's and the recipe's answers under its name, with all three scores | yes |
-| 13 | The port's own checks still pass with the runner choice (`check-qwen4-port-20261215.py`) | 19 of 19 |
+| 13 | The screening config runs through Heretic after the 2-trial control run: a plan asking for 3 settings is refused before Heretic starts; with 2, both trials are picked in the rule's order, and 16 fits in standard order are scored by all six counters (test and unseen prompts), with their fit notes; each all-off fit gives the control run's own scores for its trial; the answers are saved under each fit's name; no model is saved | yes; the all-off fits' KL divergence 0.000213165 and 0.00249915, the control's 0.000213165 and 0.00249915 (refusals 0 against 0: the tiny model never refuses) |
+| 14 | The real screening config's unseen prompts are none of the prompts that the fits, the counters and Heretic's own tests use | 20 harmful and 200 harmless; none among those 1,000 |
+| 15 | The port's own checks still pass with the runner choice (`check-qwen4-port-20261215.py`) | 19 of 19 |
 
 What the tiny model can't show: whether a change helps on Qwen4. Its answers are random text, so the counters agree
 on it (no refusals), its matrices are 64 numbers wide against Qwen4's 2,048, and it runs in float32 where Qwen4 runs

@@ -15,6 +15,9 @@
 # QWEN4_RUN_CONFIG  optional, in the environment: another config in KIT/configs (a file name), for example
 #          heresiarch-qwen4-answers-20261215.toml; it is copied into RUN as config.toml, and RUN gets a link "kit" to
 #          KIT, from which a config's plugin paths (kit/scripts/...) are read.
+# QWEN4_SCORER  optional, in the environment: another scorer in KIT/scripts (a file name) that reads RUN's config.toml
+#          and recipes-20261215.json the same way, for example heresiarch-screening-20261215.py (whose plan is copied
+#          in as the recipes file).
 # The chat's handling and chat_back, job_group, stop_job, on_signal and supervised are qwen4-run-20261215.sh's.
 # By Astra.
 set -uo pipefail
@@ -29,7 +32,9 @@ SUP=$KIT/scripts/heretic-job-supervisor-20261210.py
 QWEN4_RUN_CONFIG=${QWEN4_RUN_CONFIG:-heresiarch-qwen4-mpoa-moe-20261215.toml}
 [[ $QWEN4_RUN_CONFIG == */* || $QWEN4_RUN_CONFIG != *.toml ]] && { echo "QWEN4_RUN_CONFIG names a .toml file in KIT/configs"; exit 2; }
 CONFIG=$KIT/configs/$QWEN4_RUN_CONFIG
-SCORER=$KIT/scripts/score-qwen4-recipes-20261215.py
+QWEN4_SCORER=${QWEN4_SCORER:-score-qwen4-recipes-20261215.py}
+[[ $QWEN4_SCORER == */* || $QWEN4_SCORER != *.py ]] && { echo "QWEN4_SCORER names a .py file in KIT/scripts"; exit 2; }
+SCORER=$KIT/scripts/$QWEN4_SCORER
 LOCK=$ROOT/gpu-20261210.lock
 say() { echo "$(date '+%F %T') $*"; }
 # No compiled code from the Hugging Face Hub, as in qwen4-run-20261215.sh (it says why).
@@ -44,7 +49,7 @@ done
 [[ -e $RUN ]] && { say "$RUN exists already; a new job needs a new folder"; exit 1; }
 mkdir -p "$RUN" || exit 1
 cp "$CONFIG" "$RUN/config.toml" && cp "$RECIPES" "$RUN/recipes-20261215.json" && ln -s "$KIT" "$RUN/kit" || exit 1
-say "config: $QWEN4_RUN_CONFIG (from $KIT)"
+say "config: $QWEN4_RUN_CONFIG, scorer: $QWEN4_SCORER (from $KIT)"
 
 chat_was_on=0
 python3 "$CHAT" status > /dev/null 2>&1

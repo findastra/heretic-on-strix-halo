@@ -4,8 +4,9 @@
 # the Qwen4 venv) and a fake kit (a stand-in supervisor and a dummy scorer). Nothing here touches the real chat, lock,
 # models or runs. Linux only (setsid, flock, pgrep, /proc); about 2 minutes. Each case checks the exit status, the
 # chat's state, that no scorer or supervisor is left and the lock is free, and that the chat's start (when the chat
-# was on) gets TERM's default handling in a session of its own. Then: a RUN that exists already, or a missing recipes
-# file, changes nothing (the chat is never stopped), and the recipes file and the run's config reach RUN.
+# was on) gets TERM's default handling in a session of its own. Then: a RUN that exists already, a missing recipes
+# file, or a QWEN4_SCORER that is not a file name in KIT/scripts changes nothing (the chat is never stopped); the
+# recipes file and the run's config reach RUN; and QWEN4_SCORER starts the scorer it names there.
 # Usage: bash scripts/tests/test-qwen4-score-signals-20261215.sh      (ONLY='^(L|M)-' runs only the matching cases)
 # By Astra.
 set -uo pipefail
@@ -14,7 +15,7 @@ T=$(mktemp -d /tmp/qwen4-score-signals-XXXXXX) || exit 2
 trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/kit/scripts" && cp "$RUN_SCRIPT" "$T/kit/scripts/" || exit 2
 H=$T/home
-procs="$T/kit/scripts/(score-qwen4-recipes-20261215|heretic-job-supervisor-20261210)\.py"
+procs="$T/kit/scripts/(score-qwen4-recipes-20261215|heresiarch-screening-20261215|heretic-job-supervisor-20261210)\.py"
 mkdir -p "$H/astra-wisp/venv-qwen4-20261215/bin" "$H/heretic-on-strix-halo/scripts/wisp-chat" \
   "$T/kit/configs" "$T/kit/scripts"
 ln -sf "$(command -v python3)" "$H/astra-wisp/venv-qwen4-20261215/bin/python"
@@ -98,6 +99,12 @@ if mode == "fail":
 time.sleep(600)
 PY
 
+cat > "$T/kit/scripts/heresiarch-screening-20261215.py" <<'PY2'
+import os
+print("dummy screening: found plan:", os.path.exists("recipes-20261215.json"), "config:", os.path.exists("config.toml"),
+      flush=True)
+PY2
+
 pass=0 fail=0
 run_case() {  # NAME CHAT_START_CODE SEARCH_MODE SUP_DELAY SIGNAL_AT SIGNAL_TO EXPECT_EXIT EXPECT_CHAT [EXEC_GAP [CHAT_BEFORE [CHAT_START_DELAY [SIGNAL_AFTER]]]]
   local name=$1 start_code=$2 mode=$3 delay=$4 at=$5 to=$6 expect=$7 expect_chat=$8 gap=${9:-0}
@@ -107,7 +114,7 @@ run_case() {  # NAME CHAT_START_CODE SEARCH_MODE SUP_DELAY SIGNAL_AT SIGNAL_TO E
   echo "$before" > "$T/chat-state"; echo "$start_code" > "$T/chat-start-code"; echo "$chat_delay" > "$T/chat-start-delay"
   echo "$mode" > "$T/search-mode"; echo "$delay" > "$T/sup-delay"; echo "$gap" > "$T/exec-gap"; rm -f "$T/chat-start-signals"
   t0=$(date +%s)
-  FAKE_T=$T HOME=$H setsid bash "$T/kit/scripts/qwen4-score-copies-20261215.sh" "$T/kit" "$run" "$T/recipes.json" > "$out" 2>&1 < /dev/null &
+  FAKE_T=$T HOME=$H QWEN4_SCORER=${CASE_SCORER:-} setsid bash "$T/kit/scripts/qwen4-score-copies-20261215.sh" "$T/kit" "$run" "$T/recipes.json" > "$out" 2>&1 < /dev/null &
   pid=$!
   if [[ $at != none ]]; then
     for (( i = 0; i < 100; i++ )); do grep -q "$after" "$out" && break; sleep 0.2; done
@@ -143,16 +150,27 @@ run_case L-term-in-chat-start    0    done  0     1      script 0    on   0   on
 run_case M-group-in-chat-start   0    done  0     1      group  0    on   0   on      3          "starting Wisp's chat again"
 run_case N-chat-loading-before   0    done  0     none   -      0    on   0   loading
 run_case O-chat-off-before       0    done  0     none   -      0    off  0   off
+CASE_SCORER=heresiarch-screening-20261215.py \
+run_case S-other-scorer         0    done  0     none   -      0    on
 if grep -q "found recipes: True config: True" "$T/run-A-done-chat-ok/scorer.log" 2>/dev/null \
    && cmp -s "$T/recipes.json" "$T/run-A-done-chat-ok/recipes-20261215.json"; then
   pass=$(( pass + 1 )); echo "PASS the recipes file and the config reach RUN, and the scorer runs there"
 else
   fail=$(( fail + 1 )); echo "FAIL the recipes file or the config did not reach RUN"
 fi
+if [[ -z ${ONLY:-} || S-other-scorer =~ $ONLY ]]; then
+  if grep -q "dummy screening: found plan: True config: True" "$T/run-S-other-scorer/scorer.log" 2>/dev/null \
+     && grep -q "scorer: heresiarch-screening-20261215.py" "$T/out-S-other-scorer.log"; then
+    pass=$(( pass + 1 )); echo "PASS QWEN4_SCORER starts the scorer it names, in RUN, with the plan and the config"
+  else
+    fail=$(( fail + 1 )); echo "FAIL QWEN4_SCORER did not start the scorer it names in RUN"
+  fi
+fi
 refused_case() {  # NAME EXPECT_EXIT ARGS...: refused before the chat is touched
   local name=$1 expect=$2 out=$T/out-$1.log code; shift 2
   echo on > "$T/chat-state"; rm -f "$T/chat-start-signals"
-  FAKE_T=$T HOME=$H bash "$T/kit/scripts/qwen4-score-copies-20261215.sh" "$@" > "$out" 2>&1 < /dev/null; code=$?
+  FAKE_T=$T HOME=$H QWEN4_SCORER=${CASE_SCORER:-} bash "$T/kit/scripts/qwen4-score-copies-20261215.sh" "$@" > "$out" 2>&1 < /dev/null
+  code=$?
   if [[ $code == "$expect" && $(cat "$T/chat-state") == on && ! -e $T/chat-start-signals ]]; then
     pass=$(( pass + 1 )); echo "PASS $name: exit $code, the chat never stopped"
   else
@@ -161,6 +179,8 @@ refused_case() {  # NAME EXPECT_EXIT ARGS...: refused before the chat is touched
 }
 [[ -z ${ONLY:-} ]] && refused_case P-run-exists 1 "$T/kit" "$T/run-A-done-chat-ok" "$T/recipes.json"
 [[ -z ${ONLY:-} ]] && refused_case Q-no-recipes 2 "$T/kit" "$T/run-Q" "$T/no-such-recipes.json"
+[[ -z ${ONLY:-} ]] && CASE_SCORER=../score-qwen4-recipes-20261215.py \
+  refused_case R-scorer-with-a-path 2 "$T/kit" "$T/run-R" "$T/recipes.json"
 for c in E-term-before-job F-supervisor-stuck L-term-in-chat-start M-group-in-chat-start N-chat-loading-before; do
   [[ -f $T/out-$c.log ]] && { echo "--- case $c's log"; sed 's/^/    /' "$T/out-$c.log"; }
 done
