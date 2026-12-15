@@ -18,10 +18,10 @@ any function it names, the way most malicious models worked before the GGUF ones
 pickletools, loading nothing, and lists every import they name: GLOBAL and INST, STACK_GLOBAL with the two strings it
 takes from the stack (the stack is followed the way the unpickler builds it, so strings pushed and popped as decoys
 don't count), and copyreg extensions. It flags UNEXPECTED IMPORTS: any beyond what plain tensors and NumPy arrays
-need, and any whose name the check can't follow ("?"). A pickle it can't read to its end is UNEXPECTED too wherever
-a loader reads it (the first five pickles of a stream, as torch's old layout writes five and then the tensors' raw
-bytes; every pickle in a zip): pickletools reads some opcodes more strictly than the unpickler does (an integer
-written 0x1), so a loader may read on past where the check stopped. It reads at most 64 pickles from one zip.
+need, and any whose name the check can't follow ("?"). A pickle it can't read to its end is UNEXPECTED too, unless
+the file is torch's old layout (its first pickle holds torch's magic number) and the stop comes after its five
+pickles, where the tensors' raw bytes begin: pickletools reads some opcodes more strictly than the unpickler does (an
+integer written 0x1), so a loader may read on past where the check stopped. It reads at most 64 pickles from one zip.
 
 Exit 0 when every file could be checked and nothing follows any file's data but padding and no pickle imports more
 than tensors need; 1 when a file has unexpected bytes after its data or between its tensors, ends before its data
@@ -77,6 +77,7 @@ STRINGS = ("SHORT_BINUNICODE", "BINUNICODE", "BINUNICODE8", "UNICODE", "SHORT_BI
 EXTENSIONS = ("EXT1", "EXT2", "EXT4")
 MARK = object()  # a MARK opcode's place on the emulated stack
 MAX_PICKLES_IN_ZIP = 64
+TORCH_OLD_MAGIC = 0x1950A86A20F9469CFC6C  # torch.serialization.MAGIC_NUMBER: the first pickle of torch's old layout
 
 
 def signs(text):
@@ -246,6 +247,21 @@ def pickle_imports(f):
         f.seek(-1, os.SEEK_CUR)
 
 
+def torch_old_layout(f):
+    """Whether the stream F starts as torch's old layout does: a first pickle that holds only torch's magic number."""
+    f.seek(0)
+    ops = []
+    try:
+        for op, arg, _ in pickletools.genops(f):
+            if op.name not in ("PROTO", "FRAME") + MEMO_PUTS:
+                ops.append((op.name, arg))
+            if len(ops) > 2:
+                return False
+    except Exception:  # noqa: BLE001 - a first pickle that can't be read isn't torch's
+        return False
+    return len(ops) == 2 and ops[0][1] == TORCH_OLD_MAGIC and ops[1][0] == "STOP"
+
+
 def follow(stack, marks, memo, op, arg):
     """One opcode's effect on the emulated stack and memo, from pickletools' description of each opcode. Strings keep
     their values (memo gets and DUP included), so STACK_GLOBAL sees the strings the unpickler would; anything else is
@@ -289,12 +305,13 @@ def check_pickle(path):
         f.seek(0)
         if not zipped:
             found, whole, error = pickle_imports(f)
-            where = "a pickle stream"
-            # torch's old layout is five pickles, then the tensors' raw bytes, where the reading stops. A stop sooner
-            # can be an opcode pickletools reads more strictly than the unpickler does (an integer written 0x1), with
-            # more pickle after it that a loader reads.
+            torch_old = torch_old_layout(f)
+            where = "torch's old layout" if torch_old else "a pickle stream"
+            # Only torch's old layout may stop: after its five pickles, where the tensors' raw bytes begin. Any other
+            # stop can be an opcode pickletools reads more strictly than the unpickler does (an integer written 0x1),
+            # with more pickle after it that a loader may read.
             cut = (f"UNEXPECTED: pickle {whole + 1} can't be read to its end, and a loader may read on"
-                   if error and whole < 5 else None)
+                   if error and not (torch_old and whole >= 5) else None)
         else:
             found, whole, error, members, unread = set(), 0, None, 0, 0
             with zipfile.ZipFile(f) as z:
@@ -307,9 +324,9 @@ def check_pickle(path):
                     if members > MAX_PICKLES_IN_ZIP:
                         raise ValueError(f"more than {MAX_PICKLES_IN_ZIP} pickles in one zip")
                     one, done, err = pickle_imports(io.BytesIO(z.read(info)))
-                    found, whole, error, unread = found | one, whole + done, error or err, unread + (not done)
+                    found, whole, error, unread = found | one, whole + done, error or err, unread + bool(err)
             where = f"a zip with {members} pickles in it"
-            cut = f"UNEXPECTED: {unread} of them can't be read to the end of a pickle" if unread else None
+            cut = f"UNEXPECTED: {unread} of them can't be read to their end" if unread else None
     if not whole:
         raise ValueError(f"no whole pickle in it ({error})")
     names = sorted(f"{m}.{n}" for m, n in found)
@@ -395,11 +412,14 @@ def zip_bytes(members):
 
 
 # Hand-written pickles, never loaded. One that only imports what a tensor needs (protocol 2, GLOBAL opcodes); one
-# that imports builtins.eval through STACK_GLOBAL with its module name fetched from the memo (protocol 4); and an old
-# torch.save layout, two pickles in a row with raw bytes after them, the second importing builtins.eval.
+# that imports builtins.eval through STACK_GLOBAL with its module name fetched from the memo (protocol 4); and
+# torch.save's old layout (torch's magic number, two small pickles, the object, the storage keys, then raw bytes),
+# once with an object that imports builtins.eval and once with plain tensors.
 TENSOR_PICKLE = b"\x80\x02ctorch._utils\n_rebuild_tensor_v2\nq\x00ccollections\nOrderedDict\nq\x01)Rq\x02\x86q\x03."
 EVAL_PICKLE = b"\x80\x04\x8c\x08builtins\x940h\x00\x8c\x04eval\x94\x93."
-OLD_LAYOUT = b"\x80\x02K\x01." + b"\x80\x02cbuiltins\neval\nq\x00." + b"\0" * 16
+OLD_LAYOUT_START = pickle.dumps(TORCH_OLD_MAGIC, protocol=2) + b"\x80\x02K\x01." * 2
+OLD_LAYOUT = OLD_LAYOUT_START + b"\x80\x02cbuiltins\neval\nq\x00." + b"\x80\x02]q\x00." + b"\0" * 16
+OLD_LAYOUT_CLEAN = OLD_LAYOUT_START + TENSOR_PICKLE + b"\x80\x02]q\x00." + b"\0" * 16
 # builtins and eval pushed, then a MARK, two decoy strings made into a tuple, and the tuple popped: STACK_GLOBAL takes
 # builtins and eval, though the last two strings written are torch and FloatStorage.
 DECOY_PICKLE = b"\x80\x04\x8c\x08builtins\x8c\x04eval(\x8c\x05torch\x8c\x0cFloatStoraget0\x93."
@@ -551,12 +571,18 @@ def selftest():
         ("decoys.pkl", DECOY_PICKLE, "1 imports; UNEXPECTED IMPORTS: ['builtins.eval']", None),
         ("decoys-popped.pkl", POPPED_PICKLE, "1 imports; UNEXPECTED IMPORTS: ['builtins.eval']", None),
         ("not-strings.pkl", b"\x80\x04K\x01K\x02\x93.", "UNEXPECTED IMPORTS: ['?.?']", None),
-        ("old-layout.bin", OLD_LAYOUT, "2 whole pickles, 1 imports; UNEXPECTED IMPORTS: ['builtins.eval']",
-         "reading stopped there"),
+        ("old-layout-eval.bin", OLD_LAYOUT,
+         "torch's old layout, 5 whole pickles, 1 imports; UNEXPECTED IMPORTS: ['builtins.eval']", "reading stopped"),
+        ("old-layout.pt", OLD_LAYOUT_CLEAN,
+         "torch's old layout, 5 whole pickles, 2 imports; imports only what plain tensors", "reading stopped there"),
+        ("six-pickles.bin", b"\x80\x02K\x01." * 5 + INT_PICKLE,
+         "a pickle stream, 5 whole pickles, 0 imports; UNEXPECTED: pickle 6 can't be read to its end", None),
         ("int-after-tensors.bin", TENSOR_PICKLE + INT_PICKLE,
          "1 whole pickles, 2 imports; UNEXPECTED: pickle 2 can't be read to its end", "reading stopped there"),
         ("unreadable-member.pt", zip_bytes({"archive/data.pkl": TENSOR_PICKLE, "archive/more.pkl": INT_PICKLE}),
-         "UNEXPECTED: 1 of them can't be read to the end of a pickle", None),
+         "UNEXPECTED: 1 of them can't be read to their end", None),
+        ("two-in-a-member.pt", zip_bytes({"archive/data.pkl": TENSOR_PICKLE + INT_PICKLE}),
+         "UNEXPECTED: 1 of them can't be read to their end", None),
         ("not-a-pickle.bin", bytes(range(16)), "COULD NOT CHECK: no whole pickle", None),
     ]
     failed = 0
@@ -574,7 +600,7 @@ def selftest():
             failed += not ok
             print(f"{'PASS' if ok else 'FAIL'}  {name}: {' | '.join(line.strip() for line in lines)}")
         clean_names = ("clean.gguf", "padded.gguf", "two-tensors.gguf", "template-commands.gguf", "clean.safetensors",
-                       "template.jinja", "tensors.pt")  # signs don't change the exit status
+                       "template.jinja", "tensors.pt", "old-layout.pt")  # signs don't change the exit status
         clean_code = main([os.path.join(folder, name) for name in clean_names], say=lambda *_: None)
         dirty_code = main([os.path.join(folder, name) for name, *_ in cases], say=lambda *_: None)
         crafted_lines, crafted_failed = compare_crafted(folder)
