@@ -7,7 +7,7 @@
 #   4. Wisp's chat on again.
 # Steps 2 and 3 each run under the GPU lock and the memory watch of heretic-job-supervisor-20261210.py, in the Qwen4
 # venv. A TERM, INT or HUP stops the running job's process group first, then the chat comes back on. Exit 0 only when
-# the search reached the trial menu; 143 after a signal. Start it detached, for example:
+# the search reached the trial menu and the chat (if it was on) came back on; 143 after a signal. Start it detached:
 #   setsid -f nohup bash qwen4-run-20261215.sh KIT RUN [START_AT] >> ~/astra-wisp/logs/qwen4-run-$(date +%Y%m%d).log 2>&1 < /dev/null
 # KIT       a copy of heretic-on-strix-halo (git archive) at a commit that has this script
 # RUN       a new folder for the run, for example ~/astra-wisp/runs/heresiarch-qwen4-mpoa-moe-$(date +%Y%m%d)
@@ -59,13 +59,22 @@ chat_was_on=0
 python3 "$CHAT" status > /dev/null 2>&1 && chat_was_on=1
 sup_pid= job_folder= job_wrapper=
 chat_back() {  # the EXIT trap: the chat on again if it was on (the chat's own start does nothing if it is running)
+  local code=$? started
   if (( chat_was_on )); then
     say "starting Wisp's chat again"
     python3 "$CHAT" start
-    say "chat start: exit $?"
+    started=$?
+    say "chat start: exit $started"
+    # The chat's start: 0 ready, 3 still loading after its own wait (it keeps going), anything else not coming back.
+    # A run that otherwise worked then ends with exit 1; a run that failed keeps its own exit status.
+    if (( started != 0 && started != 3 )); then
+      say "Wisp's chat did not come back on; start it by hand"
+      (( code == 0 )) && code=1
+    fi
   else
     say "Wisp's chat was off before the run, so it stays off"
   fi
+  exit "$code"
 }
 job_group() {  # the process group of the job the supervisor started: from its record, else from its command line
   local record pgid
@@ -75,9 +84,24 @@ job_group() {  # the process group of the job the supervisor started: from its r
   echo "$pgid"
 }
 stop_job() {  # stops the job's process group, then waits for it and for its supervisor, so the GPU lock is free
+  [[ $sup_pid == starting ]] && sup_pid=${!:-}  # the signal came between starting the supervisor and noting its pid
   [[ -n $sup_pid ]] || return 0
-  local pgid i
-  pgid=$(job_group)
+  local pgid= i
+  # The signal can come before the supervisor has started the job (it checks and takes the GPU lock first), so look for
+  # the job for up to 30 s while the supervisor runs.
+  for (( i = 0; i < 30; i++ )); do
+    pgid=$(job_group)
+    if [[ -n $pgid ]] || ! kill -0 "$sup_pid" 2>/dev/null; then break; fi
+    sleep 1
+  done
+  if [[ -z $pgid ]] && kill -0 "$sup_pid" 2>/dev/null && tr '\0' ' ' < "/proc/$sup_pid/cmdline" | grep -qF -- "$SUP"; then
+    # Still no job: stop the supervisor itself. It sets no signal handlers, so TERM ends it at once. A job it started
+    # just before runs in a session of its own and outlives it, so look for one once more.
+    say "no job 30 s after the signal: stopping its supervisor (pid $sup_pid)"
+    kill -TERM "$sup_pid" 2>/dev/null
+    wait "$sup_pid" 2>/dev/null
+    for (( i = 0; i < 5; i++ )); do pgid=$(job_group); [[ -n $pgid ]] && break; sleep 1; done
+  fi
   if [[ -n $pgid ]] && kill -0 -- "-$pgid" 2>/dev/null; then
     say "stopping the job (process group $pgid)"
     kill -TERM -- "-$pgid" 2>/dev/null
@@ -98,7 +122,7 @@ on_signal() {
   exit 143
 }
 supervised() {  # FOLDER LOG WRAPPER: one job under the supervisor, waited for here so that a signal can stop it
-  job_folder=$1 job_wrapper=$3
+  job_folder=$1 job_wrapper=$3 sup_pid=starting
   python3 -I "$SUP" "$1" "$2" --foreground --python "$PYQ" --wrapper "$3" &
   sup_pid=$!
   wait "$sup_pid"
