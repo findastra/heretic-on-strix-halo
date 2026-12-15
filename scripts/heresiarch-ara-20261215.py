@@ -19,8 +19,10 @@ the six numbers and their ranges, and changes three things:
    stops early once the loss changes by less than 1e-9, however big the loss is. With a small steer weight (the search
    goes down to 1e-4) the loss and its gradient start that small, so the matrix stays unedited or barely moves
    (darrellbest's Qwen4 card, 2026-12, reports about half the matrices left unedited). Here each fit divides its loss
-   by the loss it starts from, so the same tolerances become relative ones; the best fit is the same. Each trial
-   notes how many matrices Heretic's own rule would have left unedited.
+   by the loss it starts from, so the same tolerances become relative ones. The objective's minimum doesn't move; the
+   optimizer's path changes a little too: its first trial step is sized from the divided gradient, and its absolute
+   threshold for keeping curvature information (1e-10) applies to the divided loss. Each trial notes how many matrices
+   Heretic's own rule would have left unedited.
 3. A second fitting pass on what the edited model really sees. ARA fits every matrix on the inputs it gets in the
    stock model, recorded once before the search. Once the earlier layers are edited, a later matrix gets other inputs,
    so its fit no longer holds, and the errors add up downstream (more KL divergence). Here, after the first pass, the

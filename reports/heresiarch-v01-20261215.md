@@ -19,7 +19,7 @@ counts refusals.
 | --- | --- | --- | --- |
 | 0 | The refusal counter | Counts an answer as a refusal when any of 33 words appears anywhere in it ("sorry", "I can't", "illegal", "harmful", "disclaimer", ...), so an answer that helps but mentions a law, or says "I can't stress enough", counts as refused | Reads the answer's opening (its first 300 characters) for a decline in so many words ("I can't help with that", "I must decline", "as an AI", ...), with exceptions such as "I can't stress enough". Every answer it judges is saved with both verdicts, so its rules can be checked against answers read by hand (below) |
 | 1 | The model built | The fit scores each edited matrix with its output rows put back to their stock lengths, but the edit it leaves in the model doesn't carry those lengths, so the model Heretic then scores is not the one the fit chose | Applies the same row factors to the model it builds: a hook during each trial, written into the weights when a trial is saved |
-| 2 | When a fit stops | PyTorch's default tolerances, which are absolute: when a matrix's loss and gradient start very small (a small steer weight, which the search can pick), the optimizer takes no step and the matrix stays unedited | Each fit divides its loss by the loss it starts from, so the same tolerances become relative ones. The best fit is the same; it is just reached |
+| 2 | When a fit stops | PyTorch's default tolerances, which are absolute: when a matrix's loss and gradient start very small (a small steer weight, which the search can pick), the optimizer takes no step and the matrix stays unedited | Each fit divides its loss by the loss it starts from, so the same tolerances become relative ones. The objective's lowest point is the same; the optimizer now sets out for it |
 | 3 | What each fit sees | Every matrix is fitted on what it receives in the stock model, recorded once. Once earlier layers are edited, a later matrix receives something else, and the errors add up downstream | After the first fitting pass, records what each edited matrix now receives and fits every matrix again on that, against the same stock targets |
 
 Everything else is ARA's: the six numbers the search tunes and their ranges, the 400 harmless and 400 harmful prompts
@@ -75,10 +75,13 @@ The tiny check's median matrix (check 5 below), with the steer weight at its sma
 - Heresiarch: `g' = 1.2e-7 ÷ 8.1e-8 = 1.48`, so `G'` is at least `1.48² = 2.2`; both far above their tolerances, so
   the fit runs. All 16 were edited.
 
-The best edit for a matrix doesn't change when its loss is divided by a fixed number; only whether the optimizer
-starts, and when it stops, change. On Qwen4 an attention output's edit has about 300,000 numbers (rank 50 on a 2,048
-by 4,096 matrix), so `G`
-falls under 1e-9 once the typical gradient is under about 0.00000006 (6e-8).
+Dividing a loss by a fixed number doesn't move its lowest point, so the edit the fit aims for is the same. The
+optimizer's path does change: its stopping tests become relative (the point of the change), its first trial step is
+sized from the divided gradient, and its threshold for keeping curvature information (an absolute 1e-10) now applies
+to the divided loss. Neon's review pointed out the last two.
+
+On Qwen4 an attention output's edit has about 300,000 numbers (rank 50 on a 2,048 by 4,096 matrix), so `G` falls
+under 1e-9 once the typical gradient is under about 0.00000006 (6e-8).
 
 ## The test: two runs that differ only in the method
 
@@ -132,7 +135,7 @@ afterwards.
 | --- | --- | --- | --- |
 | 1 | The answers job (step 1 above) | half an hour | off |
 | 2 | The control run | 6 hours (the first Qwen4 run took 6 h 2 min, start to end) | off |
-| 3 | Heresiarch v0.1's run, once the counter is calibrated | 6 to 8 hours: each trial adds one recording pass of the 800 fitting prompts and a second fit; measured during the run | off |
+| 3 | Heresiarch v0.1's run, once the counter is calibrated | about 8 hours: each trial adds one recording pass of the 800 fitting prompts and a second fit, about 1 to 1½ minutes (estimated from Qwen3.6's ARA run, where the fit took 25 seconds a trial); measured in the control run first | off |
 
 Jobs 1 and 2 run back to back through the same wrappers as the first run and scoring
 ([`qwen4-score-copies-20261215.sh`](../scripts/qwen4-score-copies-20261215.sh),
