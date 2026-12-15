@@ -64,7 +64,9 @@ TEXT = {
     "indexer_n_heads": 2,
     "indexer_head_dim": 16,
     "indexer_budget": 8,
-    "ple_embed_dim": 32,
+    # As wide as the hidden state, as in the real model (2048 = 2048): llama.cpp builds the word table's key and
+    # value weights at the hidden size, so a narrower table converts to GGUF but won't load (seen 2026-12-15).
+    "ple_embed_dim": 64,
     "ngram_vocab_size_base": 1000,
     "make_ngram_vocab_size_divisible_by": 64,
     "split_ngram_parts": 4,
