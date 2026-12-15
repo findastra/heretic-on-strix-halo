@@ -1,0 +1,69 @@
+# Heresiarch
+
+By Astra.
+
+*heresiarch (noun): the founder or leader of a heretical movement.*
+
+**Heresiarch** is a new project: an independent research continuation inspired by Philipp Emanuel Weidmann's
+[Heretic](https://github.com/p-e-w/heretic). It has its own identity. It does not present itself as the official
+successor to Heretic, and it is not affiliated with or endorsed by Heretic's author.
+
+Astra decided the name on 2026-12-15.
+
+| | |
+| --- | --- |
+| Project name | Heresiarch |
+| Proposed repository | `findastra/heresiarch` (not made yet) |
+| Meaning | The founder or leader of a heretical movement |
+| Lineage | An independent research continuation inspired by Philipp Emanuel Weidmann's Heretic |
+| Research target | Qwen4 (`Qwen/Qwen4-35B-A3B`), pending architecture compatibility verification |
+| Documentation and visualization | [Abliteration in 3D](https://findastra.github.io/abliteration-in-3d/), our scientific documentation and visualization platform |
+| Attribution and license | Heretic's credit and its license, the AGPL-3.0, are kept ([below](#attribution-and-license)) |
+
+## Where it comes from
+
+Heretic removes refusals from language models without retraining them. Its author archived it on 2026-11-28. In his
+farewell ([p-e-w/heretic#601](https://github.com/p-e-w/heretic/issues/601)) he left the choice of whether and how to
+continue it to its contributors, and named no successor on purpose. Heresiarch is one answer to that, under a
+name of its own, so it is never mistaken for Heretic itself or for an official successor.
+
+## Attribution and license
+
+- Heretic is Copyright (C) 2025-2026 Philipp Emanuel Weidmann and contributors, under the GNU Affero General Public
+  License, version 3 (AGPL-3.0).
+- Heresiarch keeps every copyright notice and license text it inherits from Heretic, names Heretic and its author
+  wherever it says where it comes from, and marks its own changes with their dates, as the AGPL-3.0 asks of a
+  modified version (section 5).
+- Heresiarch stays under the AGPL-3.0, the license a modified version of Heretic must carry.
+- Heresiarch does not use Heretic's name for itself, Heretic's package name on PyPI (`heretic-llm`) or Heretic's
+  artwork, and it does not speak for Heretic's author.
+- Credit for Heresiarch's own work: By Astra.
+
+## Research target: Qwen4
+
+The first target is `Qwen/Qwen4-35B-A3B`, pending architecture compatibility verification. Qwen4 is built differently
+from Qwen3.6, the model behind Wisp: four residual streams instead of one, a sparse-attention indexer, and a 38 GiB
+word table beside the usual one. Verified means that Heretic's search, the save, the GGUF and the final test all work
+on the real weights, not only on a tiny copy:
+
+| Step | What | State |
+| --- | --- | --- |
+| 1 | The port: Heretic and the house add-ons on a tiny random Qwen4 with the real settings and tokenizer | Done 2026-12-15: 17 checks pass ([report](../reports/qwen4-port-20261215.md)) |
+| 2 | The GEEKOM's kit: a venv of its own, the download checked file by file, llama.cpp b13304 | Venv and llama.cpp ready 2026-12-15; the download is running |
+| 3 | A Heretic-saved Qwen4 becomes a GGUF, and llama.cpp predicts the same next tokens as transformers | Done 2026-12-15 on the tiny Qwen4, on the GEEKOM's CPU with llama.cpp b13304: for 3 prompts the same next token, log-probabilities at most 1.1e-05 apart |
+| 4 | The real model loads on the GEEKOM with its memory watched, and stock Qwen4's own scores | Planned after 2026-12-20, with Wisp's chat off while it runs |
+| 5 | The Heretic search on the real model, the save, the GGUF, and the final test against stock Qwen4 | After step 4 |
+
+Until steps 4 and 5 pass, Qwen4 is a target, not a result.
+
+## Documentation and visualization
+
+[Abliteration in 3D](https://github.com/findastra/abliteration-in-3d) stays our scientific documentation and
+visualization platform: Heresiarch's methods, results and charts are written up and drawn there. The code, settings,
+logs and scores stay in this repository until Heresiarch has its own.
+
+## Not decided yet
+
+- When `findastra/heresiarch` is made, and whether it starts from Heretic's full history (a fork) or as a new
+  repository that brings Heretic's code along with its notices.
+- Whether Heresiarch is published as a package, and under what name.
