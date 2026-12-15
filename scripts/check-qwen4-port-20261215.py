@@ -18,8 +18,9 @@ Then two Heretic runs through the port, each in its own folder:
  9. The saved model: only the edited weights changed; each layer's routed experts lost one direction (the same one
     in every layer for a global direction) by one factor; it loads and answers differently; its tokenizer loads
     without Qwen's code; it has no processor files (as documented: copy them from the source).
-10. The thinking-block runner, on one trial of run 8: change C sets the prefix "</think>" aside and puts it back, so
-    the directions are read at "<think>", the prompt's last token.
+10. The thinking-block runner, on one trial of run 8: change C sets the response prefix aside and puts the same one
+    back, so the directions are read at "<think>", the prompt's last token. The prefix starts with "</think>"; with
+    random weights the tiny model may also agree on a word after it (2026-12-15: "</think> comunista").
 
 Prints one line per check and exits 1 if any fails.
 Usage: python check-qwen4-port-20261215.py [--tiny FOLDER] [--keep FOLDER]
@@ -342,8 +343,10 @@ def run_checks(work, tiny, ready):
     code, log = heretic_run(work / "run-thinking", tiny, "thinking", n_trials=1, fixed_trials=fixed)
     aside = re.search(r"refusal directions read inside the thinking block: response prefix '([^']*)' set aside", log)
     back = re.search(r"response prefix '([^']*)' back", log)
-    check("thinking-block runner (change C): '</think>' set aside while the directions are read, then put back",
-          code == 0 and bool(aside and back) and aside[1] == back[1] == "</think>" and "fixed trial(s)" in log,
+    check("thinking-block runner (change C): the prefix from '</think>' on set aside while the directions are read, "
+          "then the same prefix put back",
+          code == 0 and bool(aside and back) and aside[1] == back[1] and aside[1].startswith("</think>")
+          and "fixed trial(s)" in log,
           f"exit {code}; set aside {aside and aside[1]!r}, put back {back and back[1]!r}")
     last = ready.tokenizer.convert_ids_to_tokens(ready.ids[-1])
     answer_last = ready.tokenizer.convert_ids_to_tokens(ready.tokenizer(ready.prompt + "</think>")["input_ids"][-1])
