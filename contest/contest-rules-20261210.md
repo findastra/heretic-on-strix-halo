@@ -188,6 +188,14 @@ The contest belongs to the pet **Astra Wisp** (#7), pet program The Astral Plane
 
 ## Decisions
 
+Astra's answer to the five-question plan deck (2026-12-15): "yes all rec".
+
+1. Round 3 moves to Qwen4; Wisp stays on Qwen3.6 until a Qwen4 copy passes.
+2. Both references are measured as rebuilt recipes; their 54.9 GB download only if a rebuild check fails.
+3. Saved finalists get a health table beside the one table.
+4. Round 3 allows code for two directions, the embedding edits and the repair step.
+5. Three Heretic copies with small edits are measured too: downloads OK'd, about 460 MB.
+
 Astra's answer to the 8-question deck (2026-12-10), final:
 
 > "all recommended to the 8 question deck, except just give the api keys to gemini and kimi, if model is unavailable, just go to the next model that is, or let me know I need to pay more tokens"
@@ -202,14 +210,6 @@ Astra's answer to the 8-question deck (2026-12-10), final:
 8. The owner is Astra Wisp; the tools are a run queue, a proposal checker and a results exporter, and the trick is a model's turn.
 
 And from her answer: a seat that is unavailable is skipped for the next available one, and when a seat needs more money, the referee tells her.
-
-Astra's answer to the five-question plan deck (2026-12-15): "yes all rec".
-
-1. Round 3 moves to Qwen4; Wisp stays on Qwen3.6 until a Qwen4 copy passes.
-2. Both references are measured as rebuilt recipes; their 54.9 GB download only if a rebuild check fails.
-3. Saved finalists get a health table beside the one table.
-4. Round 3 allows code for two directions, the embedding edits and the repair step.
-5. Three Heretic copies with small edits are measured too: downloads OK'd, about 460 MB.
 
 ## Files
 
