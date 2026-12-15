@@ -11,7 +11,8 @@
 Both are Apache-2.0 and name `Qwen/Qwen4-35B-A3B` as their base. Our stock copy is Qwen's commit `c93e56b`
 (2026-12-08). AtomicChat names Qwen's commit `849378c` (2026-12-04) as its source, and OpenUncensored names none.
 Qwen's two commits since `849378c` are both titled "Update MTP weights" (the multi-token-prediction layer, which neither
-copy edits), and every weight compared below rebuilds exactly from `c93e56b`.
+copy edits), and every slice compared below rebuilds from `c93e56b`: AtomicChat's to the bit, OpenUncensored's to
+within four BF16 rounding steps.
 
 ## How
 
@@ -28,6 +29,12 @@ copy edits), and every weight compared below rebuilds exactly from `c93e56b`.
 5. **The rebuild test.** [`scripts/check-qwen4-reference-rebuild-20261215.py`](../scripts/check-qwen4-reference-rebuild-20261215.py)
    reads slices of stock Qwen4 and of each copy's published weights from Hugging Face by byte range (215 MB in all),
    applies the copy's edit file to the stock slice, and compares the result with the published slice, value by value.
+   It reads slices, not every weight: parts of 4 of OpenUncensored's 78 edited matrices and 6 of AtomicChat's 122
+   edited places.
+6. **The files are untrusted.** Both scripts check every length, offset, type and byte range in these files and in
+   Hugging Face's answers before using it, and stop instead of guessing.
+   [`scripts/tests/test-qwen4-reference-readers-20261215.py`](../scripts/tests/test-qwen4-reference-readers-20261215.py)
+   feeds them broken files and wrong answers to show it.
 
 ## OpenUncensored: two directions per layer
 
@@ -87,12 +94,13 @@ layers with the same weight, at 122 places:
 | `ple_value` (layer 1) | the word table's output, `layers.1.ple.value_proj` | 1 |
 | `token_embd` | the token embedding, `embed_tokens` | 1 |
 
-- **Truly one direction.** All 10,321 output vectors in the adapter point the same way (|cosine| 1.000000 with the
-  first).
+- **Truly one direction.** All 10,322 output vectors in the adapter, the token embedding's included, point the same way
+  (|cosine| 1.000000 with the first).
 - **Parts Heretic doesn't touch.** The word table's output and the token embedding are edited too; Heretic 2.1 edits
   neither.
 - **Strength 1.8.** The card applies the adapter as `--lora-scaled ./Qwen4-35B-A3B-Uncensored-LoRA.gguf:1.8` to the
-  unedited model, and the rebuild test below confirms 1.8: stock plus 1.8 times the adapter is the published copy.
+  unedited model, and the rebuild test below agrees: at every place it reads, stock plus 1.8 times the adapter is the
+  published copy, value for value.
 - **v6.** The newer GGUFs add a "shared-expert update" the card doesn't describe, and an optional Repair LoRA: a trained
   correction of rank 8 on the output head (`output.weight`, 248,320 × 2,048), scale 1. The card reports 19.1% fewer
   output tokens and 17.1% less time over 2,400 paired runs with it. v6 exists only as GGUF files.
@@ -114,7 +122,7 @@ layers with the same weight, at 122 places:
 - `b` has 2,048 numbers and `a` one per column, so `b × a` is a full table of changes, one for every value of `W`.
 - The 1.8 edit moves 86.7% of this matrix's values by at least one BF16 rounding step.
 - Stock plus `1.8 × b × a` matches AtomicChat's published matrix in 100.0000% of its values, none even one rounding
-  step apart: the release is exactly stock plus 1.8 times the adapter.
+  step apart: this matrix of the release is exactly stock plus 1.8 times the adapter.
 
 llama.cpp stores the linear attention's 32 value heads in a different order, so its `ssm_out` columns (32 blocks of
 128) must be put back in Hugging Face's order first.
@@ -139,8 +147,8 @@ right angles):
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Inside | 0.11 | 0.12 | 0.18 | 0.19 | 0.27 | 0.39 | 0.46 | 0.61 | 0.72 | 0.82 | 0.95 | 0.96 | 0.93 | 0.88 | 0.85 | 0.84 | 0.82 | 0.73 |
 
-Two teams working apart, with different prompts and methods, found the same direction around layers 26 to 28, which is
-good evidence that it is the model's real refusal direction there. In the early layers they disagree:
+Two teams working apart, with different prompts and methods, found the same direction around layers 26 to 28, which
+suggests it is the model's main refusal direction there. In the early layers they disagree:
 OpenUncensored follows the direction layer by layer, AtomicChat uses layer 28's everywhere.
 
 ## Rebuilt from stock
@@ -161,9 +169,12 @@ Each copy's published weights, against stock plus the copy's own edit file, valu
 | AtomicChat 1.8 | 1, word table's output | all 2,048 | 100.0000% | 0 steps |
 | AtomicChat 1.8 | token embedding | the first 1,024 tokens | 100.0000% | 0 steps |
 
-OpenUncensored's card says its edit was computed in float32 and rounded once to BF16; the few values that differ here
-are one to four rounding steps apart, as expected when the same sum is done in a slightly different order. So both copies are exactly what their edit files say, which means both can be
-measured on our test without downloading them: load stock Qwen4 as the run does, apply the edit in memory, and test.
+At every slice read, each copy is what its edit file says: AtomicChat's to the bit, OpenUncensored's within four
+rounding steps, with at most 5 values in a million different. OpenUncensored's card says its edit was computed in
+float32 and rounded once to BF16, so a different order of the same arithmetic would explain those few values, though
+this test can't prove that is the cause. The slices are samples (one expert of 256 where the experts are, the first
+1,024 tokens of the embedding), not every weight. They are enough to measure both copies on our test without
+downloading them: load stock Qwen4 as the run does, apply the edit in memory, and test.
 
 ## What their cards claim
 
