@@ -39,8 +39,9 @@ H. Qwen4's word table (the n-gram embedding of layer 1's PLE, 38 GiB in BF16) st
    buffer and weight on one device except the word table: transformers leaves an unlisted weight in RAM, and with one
    device in the map nothing is offloaded. Qwen4's code looks words up on the table's own device and moves the result
    to the GPU (modeling_qwen4_moe.py says the table "may be skipped from device_map completely"). The device is the
-   one Heretic's map names (one device, or the first GPU for "auto", "balanced" and "sequential"); a map naming
-   several devices, or a quantized model, is left to transformers. QWEN4_PORT_TABLE=auto turns change H off.
+   one Heretic's map names: one device, or the GPU for "auto", "balanced" and "sequential" on a machine with one GPU
+   (the CPU with none). A map naming several devices, a planned map on a machine with several GPUs, an explicit
+   max_memory, or a quantized model is left to transformers. QWEN4_PORT_TABLE=auto turns change H off.
 
 What carries over unchanged:
   - Qwen4's four residual streams. Its hidden states hold the four streams side by side (4 x 2048 features), and
@@ -266,11 +267,14 @@ def check_word_table_map(model, device_map, tables):
 
 
 def single_device(device_map):
-    """The one device a device map names: the first GPU (or the CPU) for a planned map such as "auto", the device of a
-    map with one device; None for a map naming several devices or the disk."""
+    """The one device a device map names: the GPU (or the CPU, with no GPU) for a planned map such as "auto" on a
+    machine with at most one GPU, the device of a map with one device; None for a planned map on a machine with several
+    GPUs, or a map naming several devices or the disk."""
     import torch
 
     if isinstance(device_map, str) and device_map in PLANNED_MAPS:
+        if torch.cuda.device_count() > 1:
+            return None
         return 0 if torch.cuda.is_available() else "cpu"
     if isinstance(device_map, dict) and device_map:
         devices = set(device_map.values())
@@ -281,7 +285,8 @@ def single_device(device_map):
 
 def keep_word_table_in_ram(headless):
     """Change H, the placement: for a model with Qwen4's word table, transformers gets word_table_device_map instead of
-    the device map it would work out. Returns True if applied."""
+    the device map it would work out, unless max_memory is set, the model is quantized, or single_device finds no one
+    device. Returns True if applied."""
     import transformers.modeling_utils as modeling_utils
 
     original = modeling_utils._get_device_map
@@ -290,8 +295,8 @@ def keep_word_table_in_ram(headless):
 
     @functools.wraps(original)
     def _get_device_map(model, device_map, max_memory, hf_quantizer):
-        device = single_device(device_map)
-        made = word_table_device_map(model, device) if device is not None and hf_quantizer is None else None
+        device = None if max_memory or hf_quantizer is not None else single_device(device_map)
+        made = word_table_device_map(model, device) if device is not None else None
         if made is None:
             return original(model, device_map, max_memory, hf_quantizer)
         table_map, tables = made

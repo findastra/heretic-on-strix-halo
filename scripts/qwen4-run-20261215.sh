@@ -6,7 +6,8 @@
 #      Heretic's trial menu on purpose, so picking and saving a trial is a later step,
 #   4. Wisp's chat on again.
 # Steps 2 and 3 each run under the GPU lock and the memory watch of heretic-job-supervisor-20261210.py, in the Qwen4
-# venv. Start it detached, for example:
+# venv. A TERM, INT or HUP stops the running job's process group first, then the chat comes back on. Exit 0 only when
+# the search reached the trial menu; 143 after a signal. Start it detached, for example:
 #   setsid -f nohup bash qwen4-run-20261215.sh KIT RUN [START_AT] >> ~/astra-wisp/logs/qwen4-run-$(date +%Y%m%d).log 2>&1 < /dev/null
 # KIT       a copy of heretic-on-strix-halo (git archive) at a commit that has this script
 # RUN       a new folder for the run, for example ~/astra-wisp/runs/heresiarch-qwen4-mpoa-moe-$(date +%Y%m%d)
@@ -56,7 +57,8 @@ cp "$CONFIG" "$RUN/config.toml" && cp "$CONFIG" "$RUN/load-test/config.toml" || 
 
 chat_was_on=0
 python3 "$CHAT" status > /dev/null 2>&1 && chat_was_on=1
-chat_back() {
+sup_pid= job_folder= job_wrapper=
+chat_back() {  # the EXIT trap: the chat on again if it was on (the chat's own start does nothing if it is running)
   if (( chat_was_on )); then
     say "starting Wisp's chat again"
     python3 "$CHAT" start
@@ -65,17 +67,55 @@ chat_back() {
     say "Wisp's chat was off before the run, so it stays off"
   fi
 }
+job_group() {  # the process group of the job the supervisor started: from its record, else from its command line
+  local record pgid
+  record=$(ls -t "$job_folder"/jobs/*.json 2>/dev/null | head -n 1)
+  pgid=$([[ -n $record ]] && sed -n 's/.*"process_group": *\([0-9][0-9]*\).*/\1/p' "$record" | head -n 1)
+  [[ -n $pgid ]] || pgid=$(pgrep -o -f -- "$PYQ $job_wrapper")
+  echo "$pgid"
+}
+stop_job() {  # stops the job's process group, then waits for it and for its supervisor, so the GPU lock is free
+  [[ -n $sup_pid ]] || return 0
+  local pgid i
+  pgid=$(job_group)
+  if [[ -n $pgid ]] && kill -0 -- "-$pgid" 2>/dev/null; then
+    say "stopping the job (process group $pgid)"
+    kill -TERM -- "-$pgid" 2>/dev/null
+    for (( i = 0; i < 60; i++ )); do kill -0 -- "-$pgid" 2>/dev/null || break; sleep 1; done
+    if kill -0 -- "-$pgid" 2>/dev/null; then
+      say "the job ignored TERM for 60 s: killing its process group"
+      kill -KILL -- "-$pgid" 2>/dev/null
+      for (( i = 0; i < 60; i++ )); do kill -0 -- "-$pgid" 2>/dev/null || break; sleep 1; done
+    fi
+  fi
+  wait "$sup_pid" 2>/dev/null
+  sup_pid=
+}
+on_signal() {
+  trap '' TERM INT HUP
+  say "stopped by a signal"
+  stop_job
+  exit 143
+}
+supervised() {  # FOLDER LOG WRAPPER: one job under the supervisor, waited for here so that a signal can stop it
+  job_folder=$1 job_wrapper=$3
+  python3 -I "$SUP" "$1" "$2" --foreground --python "$PYQ" --wrapper "$3" &
+  sup_pid=$!
+  wait "$sup_pid"
+  local code=$?
+  sup_pid=
+  return "$code"
+}
+trap chat_back EXIT  # set before the chat stops, so a stop that fails part way still ends with the chat on
+trap on_signal TERM INT HUP
 if (( chat_was_on )); then
   say "stopping Wisp's chat"
   python3 "$CHAT" stop || { say "could not stop Wisp's chat; nothing started"; exit 1; }
 fi
-trap chat_back EXIT
-trap 'say "stopped by a signal"; exit 143' TERM INT HUP
 flock -w 180 "$LOCK" true || { say "the GPU lock is still held 3 minutes after the chat stopped; nothing started"; exit 1; }
 
 say "step 2: the first load, memory watched"
-python3 -I "$SUP" "$RUN/load-test" "$RUN/load-test/load-test.log" --foreground \
-  --python "$PYQ" --wrapper "$KIT/scripts/qwen4-load-test-20261215.py"
+supervised "$RUN/load-test" "$RUN/load-test/load-test.log" "$KIT/scripts/qwen4-load-test-20261215.py"
 code=$?
 lowest=$(sed -n 's/^lowest available: \([0-9.]*\) GiB.*/\1/p' "$RUN/load-test/load-test.log" | tail -n 1)
 say "load test: exit $code, lowest available memory ${lowest:-unknown} GiB"
@@ -85,6 +125,12 @@ if (( code != 0 )) || [[ -z $lowest ]] || ! awk -v l="$lowest" -v m="$MIN_LOAD_H
 fi
 
 say "step 3: the Heretic search"
-python3 -I "$SUP" "$RUN" "$RUN/heretic.log" --foreground \
-  --python "$PYQ" --wrapper "$KIT/scripts/heretic-qwen4-20261215.py"
-say "the search ended: exit $? (it stops at the trial menu on purpose; see $RUN/heretic.log)"
+supervised "$RUN" "$RUN/heretic.log" "$KIT/scripts/heretic-qwen4-20261215.py"
+code=$?
+# A finished search ends at Heretic's trial menu, which heretic_headless.py answers with an error and exit 1, on purpose.
+if (( code == 1 )) && grep -q "Heretic asked 'Which trial do you want to use?'" "$RUN/heretic.log"; then
+  say "the search ended at the trial menu, as planned (see $RUN/heretic.log)"
+  exit 0
+fi
+say "the search did not reach the trial menu: exit $code (see $RUN/heretic.log)"
+exit $(( code == 0 ? 1 : code ))

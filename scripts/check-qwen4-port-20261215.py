@@ -317,13 +317,16 @@ def table_checks(port, tiny, real_config=None):
     meta, table_map, tables, error = map_on_meta(port, tiny)
     device = 0 if torch.cuda.is_available() else "cpu"
     given = modeling_utils._get_device_map(meta, "auto", None, None)
+    limits = {"cpu": "64GiB"}  # an explicit max_memory goes to transformers' own planner, untouched
+    left_alone = (modeling_utils._get_device_map(meta, "auto", limits, None)
+                  == modeling_utils._get_device_map.__wrapped__(meta, "auto", limits, None))
     check("device map: everything on its device but the word table, by transformers' own reading; no \"\" entry; "
-          "what from_pretrained gets for \"auto\" (change H)",
+          "what from_pretrained gets for \"auto\", and transformers' own map when max_memory is set (change H)",
           error is None and "" not in table_map and tables == [f"{owner}.weight"]
           and getattr(modeling_utils._get_device_map, "qwen4_port", False)
-          and given == port.word_table_device_map(meta, device)[0],
+          and given == port.word_table_device_map(meta, device)[0] and left_alone,
           f"{len(table_map)} entries, left out {tables}; for \"auto\" from_pretrained gets {len(given)} entries on "
-          f"{device}" + (f"; {error}" if error else ""))
+          f"{device}; with max_memory, transformers' own map: {left_alone}" + (f"; {error}" if error else ""))
     if real_config:
         meta, table_map, tables, error = map_on_meta(port, real_config)
         names = [name for name, _ in itertools.chain(meta.named_parameters(), meta.named_buffers())]

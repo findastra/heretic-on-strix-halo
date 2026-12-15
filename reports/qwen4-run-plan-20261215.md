@@ -11,9 +11,9 @@ Qwen3.6's runs of the same size took about 4½ hours. Nothing here has run on th
 | Step | What | Stops the run when |
 | --- | --- | --- |
 | 0 | Checks: the download finished with every file checked, the Qwen4 venv, the scripts and the config are there, and the run folder is new. With a start time given, it waits until then first. | anything is missing |
-| 1 | Wisp's chat off, through its own `stop`, if it is on. It comes back on at the end, however the run ends. | the chat won't stop |
+| 1 | Wisp's chat off, through its own `stop`, if it is on. It comes back on at the end, however the run ends; after a stop signal, only once the running job's process group is gone. | the chat won't stop |
 | 2 | The first load, memory watched ([`qwen4-load-test-20261215.py`](../scripts/qwen4-load-test-20261215.py)): Heretic's own model loading, with every change the run makes, then one token, and 8 more for one prompt, while memory is sampled every half second. | it fails, or the lowest available memory is 6 GiB or less |
-| 3 | The Heretic search, 100 trials ([`heresiarch-qwen4-mpoa-moe-20261215.toml`](../configs/heresiarch-qwen4-mpoa-moe-20261215.toml)): the settings of Wisp's MoE run on Qwen3.6, so the two compare directly. Heretic first measures stock Qwen4 (its refusals and the KL baseline), then searches. It stops at the trial menu on purpose: picking and saving a trial is a later step. | — |
+| 3 | The Heretic search, 100 trials ([`heresiarch-qwen4-mpoa-moe-20261215.toml`](../configs/heresiarch-qwen4-mpoa-moe-20261215.toml)): the settings of Wisp's MoE run on Qwen3.6, so the two compare directly, except the batch size: 64 answers at a time, not 128, for memory (see the config). Heretic first measures stock Qwen4 (its refusals and the KL baseline), then searches. It stops at the trial menu on purpose: picking and saving a trial is a later step. The script exits 0 only when the search reached that menu. | — |
 | 4 | Wisp's chat on again, if it was on. | — |
 
 Steps 2 and 3 run under [`heretic-job-supervisor-20261210.py`](../scripts/heretic-job-supervisor-20261210.py),
@@ -102,4 +102,10 @@ Step 2 stops the run unless more than 6 GiB stays available, so the fix has to h
   highest memory use by 66 MiB with change H, and by 1,537 MiB with transformers' own join. That is one part against the
   whole table, as `P = G + T + p` assumes.
 - The run script parses (`bash -n`). Its chat and GPU steps can't be tried while the chat is on, so they run for the
-  first time with the run itself; each one stops the run, and turns the chat back on, if it fails.
+  first time with the run itself; each one stops the run, and turns the chat back on, if it fails. Its signal handling
+  was tried on the GEEKOM with a dummy job and a stand-in for the supervisor (which refuses to start anything while the
+  chat runs): with TERM sent to the whole process group, and to the script alone, the job's group was stopped first,
+  the chat restart came after it, and the script exited 143.
+- An outside review (Codex, round 1) found four points: a signal could leave the job running, a failed search ended
+  with exit 0, change H overrode an explicit `max_memory` and several GPUs, and the chat's restart was armed only after
+  the chat stopped. All four are fixed.
