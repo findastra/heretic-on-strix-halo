@@ -392,6 +392,8 @@ OLD_LAYOUT = b"\x80\x02K\x01." + b"\x80\x02cbuiltins\neval\nq\x00." + b"\0" * 16
 # builtins and eval pushed, then a MARK, two decoy strings made into a tuple, and the tuple popped: STACK_GLOBAL takes
 # builtins and eval, though the last two strings written are torch and FloatStorage.
 DECOY_PICKLE = b"\x80\x04\x8c\x08builtins\x8c\x04eval(\x8c\x05torch\x8c\x0cFloatStoraget0\x93."
+# Neon's example (2026-12-15), with builtins.eval for its os.system: the decoys are memoized, then popped one by one.
+POPPED_PICKLE = b"\x80\x04\x8c\x08builtins\x94\x8c\x04eval\x94\x8c\x05torch\x94\x8c\x0cFloatStorage\x9400\x93."
 
 
 class _StandIn:
@@ -488,8 +490,7 @@ def selftest():
         ("eval.pkl", EVAL_PICKLE, "UNEXPECTED IMPORTS: ['builtins.eval']", None),
         ("extension.pkl", b"\x80\x02\x82\x05.", "UNEXPECTED IMPORTS: ['copyreg extension.5']", None),
         ("decoys.pkl", DECOY_PICKLE, "1 imports; UNEXPECTED IMPORTS: ['builtins.eval']", None),
-        ("decoys-popped.pkl", b"\x80\x04\x8c\x08builtins\x94\x8c\x04eval\x94\x8c\x05torch\x94\x8c\x0cFloatStorage\x9400\x93.",
-         "1 imports; UNEXPECTED IMPORTS: ['builtins.eval']", None),
+        ("decoys-popped.pkl", POPPED_PICKLE, "1 imports; UNEXPECTED IMPORTS: ['builtins.eval']", None),
         ("not-strings.pkl", b"\x80\x04K\x01K\x02\x93.", "UNEXPECTED IMPORTS: ['?.?']", None),
         ("old-layout.bin", OLD_LAYOUT, "2 whole pickles, 1 imports; UNEXPECTED IMPORTS: ['builtins.eval']",
          "reading stopped there"),
@@ -520,8 +521,8 @@ def selftest():
     compared, differ = compare_with_python()
     failed += bool(differ)
     print(f"{'FAIL' if differ else 'PASS'}  the imports found match the ones Python's own unpickler asks for, in "
-          f"{compared - len(differ)} of {compared} pickles of ordinary objects (protocols 0 to {pickle.HIGHEST_PROTOCOL})"
-          + (f"; differ: {differ}" if differ else ""))
+          f"{compared - len(differ)} of {compared} pickles of ordinary objects "
+          f"(protocols 0 to {pickle.HIGHEST_PROTOCOL})" + (f"; differ: {differ}" if differ else ""))
     print(f"{len(cases) + 2 - failed} of {len(cases) + 2} self-checks passed")
     return 1 if failed else 0
 
