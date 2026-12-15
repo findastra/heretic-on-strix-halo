@@ -6,8 +6,9 @@ GGUF and safetensors files: the two hiding places used by the malicious GGUF upl
 and timdedid repositories on Hugging Face): bytes after the last tensor's data, where a program can hide, and the chat
 templates and other text metadata, where instructions can hide. It reads the headers and the bytes after the data.
 For each file it prints the format, the tensors and size, and what follows the data (nothing; a few zero bytes of
-padding; or UNEXPECTED bytes, with the first 16 in hex and any program or archive marks found among them); then each
-chat template's size, sha256 and "signs" (words that commands, downloads and hidden instructions use, such as
+padding; or UNEXPECTED bytes, with the first 16 in hex and any program or archive marks found among them) and any
+holes or overlaps between the tensors' data (another place bytes can hide); then each chat template's size, sha256
+and "signs" (words that commands, downloads and hidden instructions use, such as
 powershell, curl, https:// or "ignore previous"); then any other text metadata with signs. Signs are for a person to
 read, not verdicts: Qwen's own template says "do not tell the user" about tool calls, for example. Arrays in the
 metadata (the tokenizer's tokens) are skipped. A text file (a .jinja template) gets its size, sha256 and signs.
@@ -17,11 +18,15 @@ any function it names, the way most malicious models worked before the GGUF ones
 pickletools, loading nothing, and lists every import they name: GLOBAL and INST, STACK_GLOBAL with the two strings it
 takes from the stack (the stack is followed the way the unpickler builds it, so strings pushed and popped as decoys
 don't count), and copyreg extensions. It flags UNEXPECTED IMPORTS: any beyond what plain tensors and NumPy arrays
-need, and any whose name the check can't follow ("?").
+need, and any whose name the check can't follow ("?"). A pickle it can't read to its end is UNEXPECTED too wherever
+a loader reads it (the first five pickles of a stream, as torch's old layout writes five and then the tensors' raw
+bytes; every pickle in a zip): pickletools reads some opcodes more strictly than the unpickler does (an integer
+written 0x1), so a loader may read on past where the check stopped. It reads at most 64 pickles from one zip.
 
 Exit 0 when every file could be checked and nothing follows any file's data but padding and no pickle imports more
-than tensors need; 1 when a file has unexpected bytes after its data, ends before its data does, has tensor types
-this check can't size, has unexpected imports, or could not be checked; 2 for a bad call. Signs don't change it.
+than tensors need; 1 when a file has unexpected bytes after its data or between its tensors, ends before its data
+does, has tensor types this check can't size, has unexpected imports or a pickle the check can't read to its end, or
+could not be checked; 2 for a bad call. Signs don't change it.
 
 Usage: python3 -I check-model-files-20261215.py FILE...      (.gguf, .safetensors, a pickle, or a text file)
        python3 -I check-model-files-20261215.py --selftest   (made-up files in a temporary folder)
@@ -285,8 +290,13 @@ def check_pickle(path):
         if not zipped:
             found, whole, error = pickle_imports(f)
             where = "a pickle stream"
+            # torch's old layout is five pickles, then the tensors' raw bytes, where the reading stops. A stop sooner
+            # can be an opcode pickletools reads more strictly than the unpickler does (an integer written 0x1), with
+            # more pickle after it that a loader reads.
+            cut = (f"UNEXPECTED: pickle {whole + 1} can't be read to its end, and a loader may read on"
+                   if error and whole < 5 else None)
         else:
-            found, whole, error, members = set(), 0, None, 0
+            found, whole, error, members, unread = set(), 0, None, 0, 0
             with zipfile.ZipFile(f) as z:
                 for info in z.infolist():
                     if not info.filename.endswith(".pkl"):
@@ -297,15 +307,16 @@ def check_pickle(path):
                     if members > MAX_PICKLES_IN_ZIP:
                         raise ValueError(f"more than {MAX_PICKLES_IN_ZIP} pickles in one zip")
                     one, done, err = pickle_imports(io.BytesIO(z.read(info)))
-                    found, whole, error = found | one, whole + done, error or err
+                    found, whole, error, unread = found | one, whole + done, error or err, unread + (not done)
             where = f"a zip with {members} pickles in it"
+            cut = f"UNEXPECTED: {unread} of them can't be read to the end of a pickle" if unread else None
     if not whole:
         raise ValueError(f"no whole pickle in it ({error})")
     names = sorted(f"{m}.{n}" for m, n in found)
     unexpected = sorted(f"{m}.{n}" for m, n in found if n not in PICKLE_SAFE.get(m, ()))
-    verdict = (f"UNEXPECTED IMPORTS: {unexpected[:20]}" + (f" and {len(unexpected) - 20} more" if len(unexpected) > 20
-                                                           else "")
-               if unexpected else "imports only what plain tensors and arrays need")
+    problems = [f"UNEXPECTED IMPORTS: {unexpected[:20]}" + (f" and {len(unexpected) - 20} more"
+                                                           if len(unexpected) > 20 else "")] if unexpected else []
+    verdict = "; ".join(problems + ([cut] if cut else [])) or "imports only what plain tensors and arrays need"
     lines = [f"  pickle, {where}, {whole} whole pickles, {len(found)} imports; {verdict}",
              f"  imports: {names[:40]}" + (f" and {len(names) - 40} more" if len(names) > 40 else "")]
     if error:
@@ -394,6 +405,17 @@ OLD_LAYOUT = b"\x80\x02K\x01." + b"\x80\x02cbuiltins\neval\nq\x00." + b"\0" * 16
 DECOY_PICKLE = b"\x80\x04\x8c\x08builtins\x8c\x04eval(\x8c\x05torch\x8c\x0cFloatStoraget0\x93."
 # Neon's example (2026-12-15), with builtins.eval for its os.system: the decoys are memoized, then popped one by one.
 POPPED_PICKLE = b"\x80\x04\x8c\x08builtins\x94\x8c\x04eval\x94\x8c\x05torch\x94\x8c\x0cFloatStorage\x9400\x93."
+# An integer written 0x1, which Python's unpicklers read and pickletools doesn't, then an import of builtins.eval.
+INT_PICKLE = b"\x80\x02I0x1\n0cbuiltins\neval\n."
+CRAFTED = [  # pickles made to fool a reader, also read by Python's own unpicklers (a stand-in for every import)
+    ("decoys behind a MARK and a tuple", DECOY_PICKLE),
+    ("decoys memoized, then popped", POPPED_PICKLE),
+    ("a POP on a MARK, which pops the MARK",
+     b"\x80\x04\x8c\x05torch\x8c\x0cFloatStorage(0\x8c\x08builtins\x8c\x04eval\x93."),
+    ("a DUP right after a MARK", b"\x80\x04\x8c\x08builtins\x8c\x04eval(2\x93."),
+    ("a BINPUT right after a MARK", b"\x80\x04\x8c\x08builtins\x8c\x04eval(q\x00\x93."),
+    ("an integer written 0x1", INT_PICKLE),
+]
 
 
 class _StandIn:
@@ -423,14 +445,53 @@ class _StandIn:
         pass
 
 
-class _ImportRecorder(pickle.Unpickler):
-    """Python's own unpickler, noting each import it is asked for and answering with a stand-in."""
+class _Recording:
+    """Answers each import an unpickler asks for with a stand-in and notes it, so nothing real is ever called."""
     def find_class(self, module, name):
         self.seen.add((module, name))
         return _StandIn
 
     def persistent_load(self, pid):
         return _StandIn()
+
+
+class _ImportRecorder(_Recording, pickle.Unpickler):
+    """Python's own unpickler, the C one that pickle.load and torch use, recording."""
+
+
+class _PyImportRecorder(_Recording, pickle._Unpickler):
+    """Python's pure-Python unpickler, recording."""
+
+
+def python_asks(recorder_class, data):
+    """What one of Python's unpicklers asks for in DATA, and whether it reads the pickle to its end."""
+    recorder = recorder_class(io.BytesIO(data))
+    recorder.seen = set()
+    try:
+        recorder.load()
+    except Exception:  # noqa: BLE001 - where Python's unpickler stops is part of the answer
+        return recorder.seen, False
+    return recorder.seen, True
+
+
+def compare_crafted(folder):
+    """The crafted pickles, read by Python's two unpicklers and by this check. One passes when the check finds every
+    import Python's unpicklers ask for, or when the check stops and flags the file. Returns the lines to print and
+    how many failed."""
+    lines, failed, path = [], 0, os.path.join(folder, "crafted.pkl")
+    for name, data in CRAFTED:
+        with open(path, "wb") as f:
+            f.write(data)
+        asked = [python_asks(recorder, data) for recorder in (_ImportRecorder, _PyImportRecorder)]
+        found, whole, error = pickle_imports(io.BytesIO(data))
+        read = whole == 1 and not error
+        ok = all(seen <= found for seen, _ in asked) if read else any(bad in check(path)[0] for bad in BAD)
+        failed += not ok
+        said = [f"{who} asks {sorted(f'{m}.{n}' for m, n in seen)} and {'reads to the end' if done else 'stops'}"
+                for who, (seen, done) in zip(("C", "pure Python"), asked)]
+        lines.append(f"{'PASS' if ok else 'FAIL'}  crafted, {name}: Python's unpicklers: {'; '.join(said)}; the check "
+                     + (f"finds {sorted(f'{m}.{n}' for m, n in found)}" if read else "stops and flags the file"))
+    return lines, failed
 
 
 _Point = collections.namedtuple("_Point", "x y")
@@ -458,12 +519,10 @@ def compare_with_python():
     for protocol in range(pickle.HIGHEST_PROTOCOL + 1):
         for n, sample in enumerate(samples):
             data = pickle.dumps(sample, protocol=protocol)
-            recorder = _ImportRecorder(io.BytesIO(data))
-            recorder.seen = set()
-            recorder.load()
+            asked = [python_asks(recorder, data) for recorder in (_ImportRecorder, _PyImportRecorder)]
             found, whole, error = pickle_imports(io.BytesIO(data))
             compared += 1
-            if found != recorder.seen or whole != 1 or error:
+            if any(seen != found or not done for seen, done in asked) or whole != 1 or error:
                 differ.append((protocol, n))
     return compared, differ
 
@@ -494,6 +553,10 @@ def selftest():
         ("not-strings.pkl", b"\x80\x04K\x01K\x02\x93.", "UNEXPECTED IMPORTS: ['?.?']", None),
         ("old-layout.bin", OLD_LAYOUT, "2 whole pickles, 1 imports; UNEXPECTED IMPORTS: ['builtins.eval']",
          "reading stopped there"),
+        ("int-after-tensors.bin", TENSOR_PICKLE + INT_PICKLE,
+         "1 whole pickles, 2 imports; UNEXPECTED: pickle 2 can't be read to its end", "reading stopped there"),
+        ("unreadable-member.pt", zip_bytes({"archive/data.pkl": TENSOR_PICKLE, "archive/more.pkl": INT_PICKLE}),
+         "UNEXPECTED: 1 of them can't be read to the end of a pickle", None),
         ("not-a-pickle.bin", bytes(range(16)), "COULD NOT CHECK: no whole pickle", None),
     ]
     failed = 0
@@ -514,16 +577,20 @@ def selftest():
                        "template.jinja", "tensors.pt")  # signs don't change the exit status
         clean_code = main([os.path.join(folder, name) for name in clean_names], say=lambda *_: None)
         dirty_code = main([os.path.join(folder, name) for name, *_ in cases], say=lambda *_: None)
+        crafted_lines, crafted_failed = compare_crafted(folder)
     ok = clean_code == 0 and dirty_code == 1
     failed += not ok
     print(f"{'PASS' if ok else 'FAIL'}  exit status: {clean_code} for the {len(clean_names)} clean files (two with "
           f"signs), {dirty_code} with all {len(cases)}")
     compared, differ = compare_with_python()
     failed += bool(differ)
-    print(f"{'FAIL' if differ else 'PASS'}  the imports found match the ones Python's own unpickler asks for, in "
-          f"{compared - len(differ)} of {compared} pickles of ordinary objects "
+    print(f"{'FAIL' if differ else 'PASS'}  the imports found match the ones Python's own unpicklers (C and pure "
+          f"Python) ask for, in {compared - len(differ)} of {compared} pickles of ordinary objects "
           f"(protocols 0 to {pickle.HIGHEST_PROTOCOL})" + (f"; differ: {differ}" if differ else ""))
-    print(f"{len(cases) + 2 - failed} of {len(cases) + 2} self-checks passed")
+    print("\n".join(crafted_lines))
+    failed += crafted_failed
+    total = len(cases) + 2 + len(CRAFTED)
+    print(f"{total - failed} of {total} self-checks passed")
     return 1 if failed else 0
 
 
