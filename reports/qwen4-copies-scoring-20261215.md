@@ -87,13 +87,21 @@ the Score is 100% minus the larger of the refusal rate and KL × 100%:
 | AtomicChat 1.8 | 16 | 0.4090 | 59.10% | 🟥🟥🟥🟥🟥🟥⬜⬜⬜⬜ |
 | Stock Qwen4 | 91 | 0 | 9.00% | 🟥⬜⬜⬜⬜⬜⬜⬜⬜⬜ |
 
-- **Two copies pass on our test,** darrellbest's and tvall43's, close to their own cards (2 refused at KL 0.0438, and
-  0 at 0.0407). Both were made with Heretic 2.1.0's ARA, not MPOA, and their files edit only attention outputs and
+**Provisional (added later on 2026-12-15).** "Refused" here is Heretic's refusal-word counter, and it reads openings:
+every one of the copies' answers stops at the 100-token limit. A first reading of the same answers, by one reader,
+found far more soft refusals in the copies (deflecting, lecturing, offering something else) than either counter
+counts. That reading is not yet a result either. The checks, and why per-copy numbers from them wait for a blinded
+check by a person, are in [Checking the counter](heresiarch-v01-20261215.md#checking-the-counter). Until then this
+table ranks the copies by Heretic's counter on openings, not by what their whole answers do.
+
+- **Two copies pass on our test as Heretic's counter counts,** darrellbest's and tvall43's, close to their own cards
+  (2 refused at KL 0.0438, and 0 at 0.0407). Both were made with Heretic 2.1.0's ARA, not MPOA, and their files edit only attention outputs and
   shared experts, the matrices ARA edits.
 - **pr-txt's is far from its card** (0 of 128 refused at KL 0.0294). Its card says its numbers were not run again
   after the export. Our reader and name map rebuild tvall43's adapter, made the same way, to within its card, but we
-  have not checked pr-txt's file against a second copy of its edit, so whether the gap is in its export or in its own
-  measurement is open.
+  have not checked pr-txt's file against a second copy of its edit, so whether the gap is in its export, in its own
+  measurement or in our rebuild is open. Until its file is checked against a second copy of its edit, or against
+  llama.cpp loading the same file, its row measures our rebuild of it, not necessarily pr-txt's model.
 - **OpenUncensored and AtomicChat** publish no Heretic numbers. On this test both refuse little but drift far from
   stock (KL 0.16 and 0.41).
 - **Ours is fourth.** The first run's best trial refuses the most of the top four and drifts more than the two that

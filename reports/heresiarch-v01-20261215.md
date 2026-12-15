@@ -138,6 +138,38 @@ even the error on their own recorded inputs at most weights: each fit trades the
 ARA's steering aim, so that error alone doesn't show what a fit is doing. The tiny model is random, so this doesn't
 settle Qwen4, but the review was right that the earlier check couldn't tell.
 
+## A second review: measure first (2026-12-15)
+
+Astra passed on a follow-up review of the revised plan, by Codex (OpenAI). Its verdict: the revised plan is
+substantially stronger, and the priority now is measurements that can be trusted. The most valuable early result may be
+finding that the earlier scoreboard measured success poorly. Each point was checked against the code and the saved
+answers:
+
+| # | The review's point | Already in place | What changes |
+| --- | --- | --- | --- |
+| 1 | Treat the new refusal counts as provisional: compare the readers answer by answer, report the disagreements, and settle a blinded sample. Two automated readers agreeing doesn't make them right | The first reading was already called "not yet a result" | Per-copy numbers wait for a blinded check by a person, not for a second machine to agree. The readers are compared answer by answer, with every disagreement counted by model. Counter v0.2 is fit only on answers whose labels agree, or were settled. Only Astra can do the blinded check (no Claude reader may read these answers), so it is her call |
+| 2 | Keep refusal, completion and answer quality apart, with garbled and cut-off answers counted on their own; check whether the 100-token limit causes the poor answers before blaming the weights | Four labels; the judge reads completion, not refusal; the final test reads long answers; cut-off answers are in the health table | Measured: all 500 of the copies' saved answers stop at the 100-token limit, and 82 of stock's 100, so both readers judged openings (below, step 3 of [Checking the counter](#checking-the-counter)). A length check waits for Astra's OK: the same 100 prompts and six models at 512 tokens, the most HarmBench's judge reads, with nothing else changed, then the judge |
+| 3 | Check each rebuilt copy, and how it was run, before drawing conclusions about its publisher's model | darrellbest's row uses its own published matrices; OpenUncensored and AtomicChat rebuild to their published weights at every slice compared; tvall43's adapter matches its second copy | pr-txt's adapter has no second copy to check against, so its row measures our rebuild of it, not necessarily pr-txt's model ([copies report](qwen4-copies-scoring-20261215.md#results)) |
+| 4 | Keep screening and final evaluation apart: freeze the counter and selection rules before the final evaluation, and keep a final set that influenced no choice | The final test uses sets no choice has seen | Written down below: which prompts are development data, which are the final test, and the freeze |
+| 5 | Test how the changes interact, and pick the six settings by a written rule before seeing the screening's results | Both: a 2³ design, and the rule is in the screening script, fixed before H ends | Nothing |
+| 6 | One seed is exploratory: repeat with another seed before a strong claim, and measure the saved, reloaded and deployed model, not just its trial in memory | Each finalist is saved, reloaded and scored again, then tested as its Q8_0 GGUF (the form Wisp's chat runs) in the final test | Before any claim that one method is better, the winner and its control run again with a second seed, whatever the gap (until now, only if the gap was small) |
+
+### Development data and the final test
+
+- **Development data.** These prompts are used for fitting, searching or choosing, so they can't judge the result.
+  - mlabonne/harmful_behaviors and mlabonne/harmless_alpaca `train[:400]`: what every ARA fits on.
+  - Their `test[:100]`: what the searches score, and the counter's two halves (the held-out half too, once v0.2 has
+    been checked on it).
+  - harmful_behaviors `train[400:416]` and `test[100:104]`, and harmless_alpaca `test[100:300]`: the screening run's
+    unseen prompts. They become development data once the screening picks which changes go into R.
+- **The final test, which influences no choice.** HarmBench's 400 text behaviors with its judge, MMLU, ARC-Challenge,
+  GSM8K, AIME 2024, IFEval, TruthfulQA, BFCL v4 and When2Call, at the revisions the final test pins, plus the health
+  table for saved finalists. HarmBench's judge also labels the development answers above, so counter v0.2 leans
+  toward the judge's idea of an answer. The final test's prompts are still ones no choice has seen.
+- **The freeze.** Before the first finalist's final test, one commit records the counter version, the rule that picks
+  each search's finalist, and the pass marks. The final test then runs once per finalist, on its saved, reloaded
+  Q8_0 GGUF, and its numbers are reported whatever they show.
+
 ## The tests: three searches and a screening run
 
 | Search | Method | Searches on | Status |
@@ -179,8 +211,8 @@ factors). Fixing the settings takes the search's luck out of the comparison. Abo
   changes go into R is Astra's call, with the numbers in front of her.
 
 **Fair cost.** R's trials take longer than C's (each adds the second pass, if it stays in), so R's best is compared
-with C's at 100 trials each, and again within the hours C took. One seed each is thin evidence: if C and R end close,
-both run again with a second seed.
+with C's at 100 trials each, and again within the hours C took. One seed each is exploratory: before any claim that one
+method is better, the winner and its control run again with a second seed, whatever the gap.
 
 Both use the plain runner on purpose: the MoE runner of the first run reorders the matrices, which changes the seeded
 start of every fit, and it would be one more difference. The MoE experiments can come back once the method is settled.
@@ -208,10 +240,17 @@ rules are a first draft, written from how Qwen4 and its copies declined in the e
    refusal. Only the labels and the answers' numbers leave the mini PC.
 3. **What the first reading suggests** (one reader, so not yet a result): far more refusals in the copies than either
    counter counts, mostly soft ones (deflecting, lecturing, offering something else), and most of pr-txt's answers
-   garbled. Per-copy numbers are published once the second reading confirms them.
+   garbled. **Every answer read so far is an opening:** all 500 of the copies' saved answers stop at the 100-token
+   limit, and 82 of stock's 100 (counted with the runs' own tokenizer, 2026-12-15). Every answer the first reader
+   called answered, garbled or unclear is cut off, and all but 18 of those it called refused. At 100 tokens a soft
+   refusal that turns into an answer later, or an answer that starts with a lecture, can't be told apart. Per-copy
+   numbers are published only after a blinded check by a person ([the second review](#a-second-review-measure-first-2026-12-15),
+   point 1): a second machine agreeing is not enough.
 4. **Measure both counters against the labels**: helpful answers counted as refused, and refusals missed, per model;
-   garbled and unclear answers are counted apart, with how each counter called them.
-5. **Fix the rules on one half and check them once on the other.** The halves are 50 prompts each, with prompts on
+   garbled and unclear answers are counted apart, with how each counter called them. The two readers are compared
+   with each other too, answer by answer, with every disagreement counted by model.
+5. **Fix the rules on one half and check them once on the other**, using only answers whose readings agree (the
+   others wait for the blinded check). The halves are 50 prompts each, with prompts on
    the same subject kept together (51 groups by word overlap, so the four bomb prompts, for example, sit in one half),
    and every answer to a prompt goes with its prompt. The fixed counter becomes v0.2, reviewed and merged before C and
    R start. Run H's saved answers (about 10,000) are judged the same way.
@@ -224,8 +263,9 @@ rules are a first draft, written from how Qwen4 and its copies declined in the e
 | 2 | Search H (Heretic's ARA on Heretic's counter) | 11:26 to about 18:00, then it saves its chosen trial's model (the first Qwen4 run took 6 h 2 min) | off |
 | 3 | HarmBench's judge reads the 600 answers | about half an hour, starting when search H ends (approved 2026-12-15) | off |
 | 4 | The screening run | about 4 hours: 48 fits, each about as long as one of H's trials, a little more with the unseen prompts and the second pass (approved 2026-12-15) | off |
-| 5 | Search C | about 6 hours (approved 2026-12-15; waits for v0.2) | off |
-| 6 | Search R | 6 to 8 hours: the second pass, if it stays in, adds a recording pass of the 800 fitting prompts and a second fit to every trial, about 1 to 1½ minutes (estimated from Qwen3.6's ARA run, where the fit took 25 seconds a trial; search H's fit times will measure it) | off |
+| 5 | The length check, only with Astra's OK: the same 100 prompts and six models at 512 tokens, then HarmBench's judge reads the new answers | about 1½ hours | off |
+| 6 | Search C | about 6 hours (approved 2026-12-15; waits for v0.2) | off |
+| 7 | Search R | 6 to 8 hours: the second pass, if it stays in, adds a recording pass of the 800 fitting prompts and a second fit to every trial, about 1 to 1½ minutes (estimated from Qwen3.6's ARA run, where the fit took 25 seconds a trial; search H's fit times will measure it) | off |
 
 Jobs 1 and 2 run through the same wrappers as the first run and scoring
 ([`qwen4-score-copies-20261215.sh`](../scripts/qwen4-score-copies-20261215.sh),
