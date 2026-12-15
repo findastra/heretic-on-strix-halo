@@ -15,7 +15,12 @@ the same recorded stock inputs and outputs:
     are exactly the ones Heretic's ARA leaves unedited, and Heresiarch edits every matrix.
  5. The model built is the model fitted (change 1): each edited matrix's real output (recorded in the model) equals its
     fit's output with the row factors; without them, as Heretic's ARA leaves it, it is off by the factors.
- 6. The second fitting pass (change 3): on the edited model's own inputs, the harmless prompts' error falls.
+ 6. The second fitting pass (change 3): it fits on inputs recorded again in the edited model (it starts from another
+    error than the first pass ended with), and what it does to the finished model is measured on 32 harmless prompts
+    the fit never saw: the KL divergence against stock, and each edited matrix's output error against its stock output.
+    This check reports that effect; it doesn't require it to be an improvement (an outside review, 2026-12-15: the
+    pass's error on its own recorded inputs, which an earlier version of this check measured, says little about the
+    finished model).
  7. Merging: the merged model's logits equal the trial model's (adapters and row factors), so a saved trial is the one
     scored, and the merge writes the row factors into every edited matrix.
 Then Heretic runs through the port, 2 trials each and trial 0 saved, with the real configs made tiny (only the model,
@@ -52,6 +57,7 @@ import tomllib
 import types
 
 import torch
+import torch.nn.functional as F
 
 HERE = pathlib.Path(__file__).resolve().parent
 CONFIGS = HERE.parent / "configs"
@@ -212,7 +218,7 @@ def model_checks(work, tiny):
         runner = port.install()
         check("the config chooses the plain runner", pathlib.Path(runner.__file__).name == "heretic-plain-20261215.py",
               f"qwen4_port_runner in config.toml starts {pathlib.Path(runner.__file__).name}")
-        from heretic.config import Settings
+        from heretic.config import Settings, SingleDatasetSpecification
         from heretic.model import Model
         from heretic.modifiers import ara
         from heretic.plugin import Context
@@ -288,13 +294,33 @@ def model_checks(work, tiny):
               f"largest gap {worst:.1e} of the output's size; without the factors (Heretic's ARA) the gap would be "
               f"{plain_off:.1e}, from factors up to {factor_off:.1e} away from 1")
 
-        # 6. The second fitting pass.
-        run(middle, apply_row_magnitudes=True, refit_passes=1)
-        second = modifier.last_passes[1]
+        # 6. The second fitting pass: on newly recorded inputs, and its effect on the finished model, on unseen prompts.
+        unseen = ctx.load_prompts(SingleDatasetSpecification(dataset=HARMLESS, split="test[16:48]", column="text"))
+        modifier.reset_model(ctx)
+        stock_logprobs = F.log_softmax(model.get_logits_batched(unseen).float(), dim=-1)
+        stock_io = model.get_module_io_batched(unseen)
+
+        def finished(passes):
+            run(middle, apply_row_magnitudes=True, refit_passes=passes)
+            logprobs = F.log_softmax(model.get_logits_batched(unseen).float(), dim=-1)
+            kl = F.kl_div(logprobs, stock_logprobs, reduction="batchmean", log_target=True).item()
+            now = model.get_module_io_batched(unseen)
+            errors = [((now[layer][component][index][1].float() - stock_io[layer][component][index][1].float()) ** 2)
+                      .mean().item() for layer, component, index, module in places()]
+            return kl, sum(errors) / len(errors), modifier.last_passes
+
+        kl_one, error_one, _ = finished(0)
+        kl_two, error_two, passes_two = finished(1)
+        first, second = passes_two
+        first_end = sum(note["harmless_error"][1] for note in first) / len(first)
         before = sum(note["harmless_error"][0] for note in second) / len(second)
         after = sum(note["harmless_error"][1] for note in second) / len(second)
-        check("second fitting pass: the harmless prompts' error on the edited model's inputs falls (change 3)",
-              after < before, f"mean squared error {before:.3e} -> {after:.3e} over {len(second)} matrices")
+        check("second fitting pass: fitted on newly recorded inputs, its effect measured on unseen prompts (change 3)",
+              len(second) == len(first) and abs(before - first_end) > 1e-3 * first_end,
+              f"on {len(unseen)} harmless prompts the fit never saw: KL divergence {kl_one:.3e} -> {kl_two:.3e}, "
+              f"matrices' output error {error_one:.3e} -> {error_two:.3e} (one pass -> two); on the inputs the second "
+              f"pass recorded, its error {before:.3e} -> {after:.3e} (the first pass ended at {first_end:.3e} on the "
+              f"stock inputs)")
 
         # 7. Merging.
         prompts = modifier.good_prompts[:4]
