@@ -1,0 +1,24 @@
+{
+ "recipes": [
+  {"name": "pr-txt trial 29", "kind": "lora-gguf",
+   "path": "../../downloads/qwen4-copies-20261215/pr-txt/Qwen4-35B-A3B-heretic-trial29-LoRA-F32.gguf",
+   "sha256": "5086d183d2e37dab1797770b5676839f4ac502c2537d7a20e90fee8a262d4d40",
+   "note": "pr-txt/Qwen4-35B-A3B-heretic-trial29-LoRA-gguf at 5e861a0: rank 50, alpha 50, 80 places in layers 2-39; its card: 0/128 refused, KL 0.0294"},
+  {"name": "tvall43 heretic-1", "kind": "lora-gguf",
+   "path": "../../downloads/qwen4-copies-20261215/tvall43/Qwen4-35B-A3B-heretic-1-F32-LoRA.gguf",
+   "sha256": "e4faae0696b8869a9185936770d5b7de1b87c5f309c8d06448905593047164e0",
+   "note": "tvall43/Qwen4-35B-A3B-heretic-1 at 7b22772: rank 50, alpha 50, 80 places, searched on a 4-bit copy of Qwen4 849378c; its card: 0/100, KL 0.0407"},
+  {"name": "darrellbest", "kind": "replace",
+   "path": "../../downloads/qwen4-copies-20261215/darrellbest/darrellbest-34-matrices-20261215.safetensors",
+   "sha256": "518e8d78aac9bfd2114ec8595cd917597914aa617b6e215cc23c1fac070b33bd",
+   "note": "darrellbest/Qwen4-35B-A3B-Heretic at 5de37c5: the 34 matrices it replaced (layers 19-35), fetched by fetch-qwen4-claimant-edits-20261215.py; its card: 2/100, KL 0.0438"},
+  {"name": "OpenUncensored", "kind": "projection",
+   "path": "../../downloads/qwen4-copies-20261215/openuncensored/edit.safetensors",
+   "sha256": "e21d8173df3f732ae308ce8fbcee6bdf97f51701817b956d5c45ad21a009ce91",
+   "note": "OpenUncensored/Qwen4-35B-A3B-Uncensored at 0b86787: W' = W - 1.5 B B^T W at 78 matrices in layers 8-33; publishes no Heretic numbers"},
+  {"name": "AtomicChat 1.8", "kind": "lora-gguf", "strength": 1.8,
+   "path": "../../downloads/qwen4-copies-20261215/atomicchat/Qwen4-35B-A3B-Uncensored-LoRA.gguf",
+   "sha256": "d9f44af775ba702c6f4ca89febedff25b2823865fab25c85a33622df9ffc9042",
+   "note": "AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF at 4facfd4: rank 1 at 122 places, at the strength its card uses; publishes no Heretic numbers"}
+ ]
+}
