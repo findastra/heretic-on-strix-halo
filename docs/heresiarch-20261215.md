@@ -5,8 +5,11 @@ By Astra.
 *heresiarch (noun): the founder or leader of a heretical movement.*
 
 **Heresiarch** is a new project: an independent research continuation inspired by Philipp Emanuel Weidmann's
-[Heretic](https://github.com/p-e-w/heretic). It has its own identity. It does not present itself as the official
-successor to Heretic, and it is not affiliated with or endorsed by Heretic's author.
+[Heretic](https://github.com/p-e-w/heretic). It has its own identity: it is not Heretic, and it is not Heretic's
+successor. It is not affiliated with or endorsed by Heretic's author, or by the community project that carries Heretic
+on ([below](#where-it-comes-from)).
+
+*In memory of Philipp Emanuel Weidmann, who made Heretic.*
 
 Astra decided the name on 2026-12-15.
 
@@ -24,8 +27,12 @@ Astra decided the name on 2026-12-15.
 
 Heretic removes refusals from language models without retraining them. Its author archived it on 2026-11-28. In his
 farewell ([p-e-w/heretic#601](https://github.com/p-e-w/heretic/issues/601)) he left the choice of whether and how to
-continue it to its contributors, and named no successor on purpose. Heresiarch is one answer to that, under a
-name of its own, so it is never mistaken for Heretic itself or for an official successor.
+continue it to its contributors, and named no successor on purpose. He died soon after, in late November 2026.
+
+Heretic itself carries on as a community project at [Vinay-Umrethe/heretic](https://github.com/Vinay-Umrethe/heretic),
+which Vinay Umrethe, one of Heretic's contributors, put forward as its new home on the day of the archive. That is
+where to find Heretic today. Heresiarch is a separate research project under a name of its own, so it is never
+mistaken for Heretic, for Heretic's successor or for that community project.
 
 ## Attribution and license
 

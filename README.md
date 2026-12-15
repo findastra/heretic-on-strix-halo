@@ -21,7 +21,9 @@ The model we're making is called **Wisp**: `Qwen/Qwen3.6-35B-A3B` with its refus
 
 ## Heresiarch
 
-**Heresiarch** (*the founder or leader of a heretical movement*) is our new project: an independent research continuation inspired by Philipp Emanuel Weidmann's [Heretic](https://github.com/p-e-w/heretic), with its own identity. It does not present itself as the official successor to Heretic, and Heretic's author has not endorsed it. Its research target is Qwen4, pending architecture compatibility verification (phase H). Its proposed repository is `findastra/heresiarch` (not made yet). [Abliteration in 3D](https://findastra.github.io/abliteration-in-3d/) stays its scientific documentation and visualization platform, and Heretic's attribution and license (AGPL-3.0) are kept. More in [docs/heresiarch-20261215.md](docs/heresiarch-20261215.md).
+**Heresiarch** (*the founder or leader of a heretical movement*) is our new project: an independent research continuation inspired by Philipp Emanuel Weidmann's [Heretic](https://github.com/p-e-w/heretic), with its own identity: it is not Heretic or Heretic's successor, and it is not affiliated with or endorsed by Heretic's author or by the community project that now carries Heretic on, [Vinay-Umrethe/heretic](https://github.com/Vinay-Umrethe/heretic). Its research target is Qwen4, pending architecture compatibility verification (phase H). Its proposed repository is `findastra/heresiarch` (not made yet). [Abliteration in 3D](https://findastra.github.io/abliteration-in-3d/) stays its scientific documentation and visualization platform, and Heretic's attribution and license (AGPL-3.0) are kept. More in [docs/heresiarch-20261215.md](docs/heresiarch-20261215.md).
+
+*In memory of Philipp Emanuel Weidmann, who made Heretic.*
 
 ## The machine
 
