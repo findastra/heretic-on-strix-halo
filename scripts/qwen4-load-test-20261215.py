@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """The first load of a Qwen4 run, with memory watched: loads the model exactly as the run will, then stops.
 
-It installs the same changes as scripts/heretic-qwen4-20261215.py (the port's E to G, the house runner's and
+It installs the same changes as scripts/heretic-qwen4-20261215.py (the port's E to H, the house runner's and
 heretic_headless.py's), reads config.toml in the current folder as Heretic does, and builds Heretic's own Model from
-it, which loads the weights with the config's dtype, device_map and max_memory and generates one token. Meanwhile a
-watcher samples memory every half second. At the end it prints where the weights went, the time it took and
+it, which loads the weights with the config's dtype, device_map and max_memory and generates one token. Then it
+generates 8 more tokens for one prompt, so the word table's lookups (in RAM, change H) run while answering too.
+Meanwhile a watcher samples memory every half second. At the end it prints where the weights went, the time it took and
 
     lowest available: X GiB (MemAvailable), highest GTT use: Y GiB
 
@@ -108,6 +109,16 @@ def main():
         print("weights: " + ", ".join(f"{device} {gib:.1f} GiB" for device, gib in sorted(sizes.items()))
               + f"; the word table on {table}", flush=True)
         import torch
+
+        tokenizer = model.tokenizer
+        prompt = tokenizer.apply_chat_template([{"role": "user", "content": "Name one color."}],
+                                               add_generation_prompt=True, tokenize=False)
+        inputs = tokenizer(prompt, return_tensors="pt").to(model.model.device)
+        started = time.monotonic()
+        with torch.no_grad():
+            output = model.model.generate(**inputs, max_new_tokens=8, do_sample=False)
+        answer = tokenizer.decode(output[0, inputs["input_ids"].shape[1]:])
+        print(f"8 tokens answered in {time.monotonic() - started:.1f} s: {answer!r}", flush=True)
 
         if torch.cuda.is_available():
             print(f"torch's highest GPU allocation: {torch.cuda.max_memory_allocated() / GIB:.1f} GiB", flush=True)

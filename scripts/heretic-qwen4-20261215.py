@@ -29,6 +29,19 @@ G. Qwen4's processor. Its processor configs name Qwen's own Python processor (pr
    saved folder gets the weights (vision tower included) and the tokenizer, but no processor configs. Copy those from
    the source folder before making the vision part (mmproj) of a GGUF.
 
+H. Qwen4's word table (the n-gram embedding of layer 1's PLE, 38 GiB in BF16) stays in RAM, and is joined part by part.
+   Its checkpoint holds it in 128 parts, and transformers joins them on the CPU with torch.cat, which holds every part
+   and the whole table at once (twice 38 GiB). Here the table is made empty first, and each part is copied into it and
+   let go, so the join needs the table plus one part: Linux gives a new table its memory only as it is written, and a
+   part's memory back as soon as it is let go. Other joins run as transformers wrote them.
+   Heretic's "auto" device map can't place the model: transformers' planner keeps room for the biggest layer, layer 1
+   holds the table, and what doesn't fit is offloaded, which Heretic refuses. So the device map lists every module,
+   buffer and weight on one device except the word table: transformers leaves an unlisted weight in RAM, and with one
+   device in the map nothing is offloaded. Qwen4's code looks words up on the table's own device and moves the result
+   to the GPU (modeling_qwen4_moe.py says the table "may be skipped from device_map completely"). The device is the
+   one Heretic's map names (one device, or the first GPU for "auto", "balanced" and "sequential"); a map naming
+   several devices, or a quantized model, is left to transformers. QWEN4_PORT_TABLE=auto turns change H off.
+
 What carries over unchanged:
   - Qwen4's four residual streams. Its hidden states hold the four streams side by side (4 x 2048 features), and
     Heretic 2.1.0 already averages such flattened streams (model.py, _collapse_flattened_residual_streams, written
@@ -49,6 +62,7 @@ By Astra.
 """
 import functools
 import importlib.util
+import itertools
 import json
 import os
 import pathlib
@@ -56,6 +70,10 @@ import sys
 
 RUNNERS = {"moe": "heretic-moe-experiments-20261210.py", "thinking": "heretic-thinking-block-20261210.py"}
 COMPAT_FOLDER = "tokenizer-compat"
+TABLE_SUFFIX = "ple_embedding.ngram_embedding.weight"  # Qwen4's word table (change H)
+TABLE_PARTS = "split_ngram_parts"  # the config field naming its parts, as transformers' join reads it
+PLANNED_MAPS = ("auto", "balanced", "balanced_low_0", "sequential")
+PROBE = "qwen4-port-probe"  # a stand-in device for checking a device map
 
 _HERE = pathlib.Path(__file__).resolve().parent
 _INSTALLED = False
@@ -157,17 +175,153 @@ def use_compat_tokenizer_and_skip_custom_processor(headless):
     heretic_model.AutoProcessor = NoCustomProcessor
 
 
+def join_word_table_part_by_part(headless):
+    """Change H, the join: Qwen4's word table is made empty, then each part is copied in and let go. Other joins run
+    as transformers wrote them. Returns True if applied."""
+    import torch
+    from transformers import core_model_loading
+
+    original = core_model_loading.Concatenate.convert
+    if getattr(original, "qwen4_port", False):
+        return False
+
+    @functools.wraps(original)
+    def convert(self, input_dict, source_patterns, target_patterns, **kwargs):
+        if self.num_shards_attribute != TABLE_PARTS:
+            return original(self, input_dict, source_patterns, target_patterns, **kwargs)
+        target = self.get_target_pattern(target_patterns)
+        parts = []
+        for source_pattern in source_patterns:  # in transformers' own order
+            tensors = input_dict.pop(source_pattern, None)
+            if isinstance(tensors, list):
+                parts.extend(tensors)
+                tensors.clear()  # so the parts list holds the only reference to each part
+            elif tensors is not None:
+                parts.append(tensors)
+            del tensors
+        first = parts[0] if parts else None
+        dim = self.dim % first.dim() if first is not None and first.dim() else 0
+        if first is None or first.dim() == 0 or not all(
+            part.dtype == first.dtype and part.device == first.device and part.dim() == first.dim()
+            and part.shape[:dim] == first.shape[:dim] and part.shape[dim + 1:] == first.shape[dim + 1:]
+            for part in parts
+        ):
+            return {target: torch.cat(parts, dim=self.dim)}  # as transformers does it, errors included
+        shape = list(first.shape)
+        shape[dim] = sum(part.shape[dim] for part in parts)
+        dtype, device, count = first.dtype, first.device, len(parts)
+        del first
+        with torch.no_grad():
+            table = torch.empty(shape, dtype=dtype, device=device)
+            parts.reverse()
+            offset = 0
+            while parts:
+                part = parts.pop()
+                table.narrow(dim, offset, part.shape[dim]).copy_(part)
+                offset += part.shape[dim]
+                del part
+        headless._note_once(f"Qwen4's word table joined part by part ({count} parts, "
+                            f"{table.numel() * table.element_size() / 2**30:.1f} GiB, change H)")
+        return {target: table}
+
+    convert.qwen4_port = True
+    core_model_loading.Concatenate.convert = convert
+    return True
+
+
+def word_table_device_map(model, device):
+    """Change H, the device map: every module, buffer and weight of model on device, except Qwen4's word tables, which
+    are left out. Returns (device map, the tables' names), or None if model has no word table."""
+    tables = sorted(name for name, _ in model.named_parameters() if name.endswith(TABLE_SUFFIX))
+    if not tables:
+        return None
+    on_path = {""}  # the modules from the model down to each table
+    for name in tables:
+        modules = name.split(".")[:-1]
+        on_path.update(".".join(modules[:depth]) for depth in range(1, len(modules) + 1))
+    device_map = {}
+    for prefix in sorted(on_path):
+        module = model.get_submodule(prefix)
+        dot = f"{prefix}." if prefix else ""
+        for name, _ in itertools.chain(module.named_parameters(recurse=False), module.named_buffers(recurse=False)):
+            if dot + name not in tables:
+                device_map[dot + name] = device
+        for name, _ in module.named_children():
+            if dot + name not in on_path:
+                device_map[dot + name] = device
+    return device_map, tables
+
+
+def check_word_table_map(model, device_map, tables):
+    """Raises unless transformers' own reading of device_map puts every weight and buffer of model on its device,
+    except the tables, which it leaves in RAM."""
+    from transformers.integrations.accelerate import expand_device_map
+
+    names = sorted(set(model.state_dict()) | {name for name, _ in model.named_buffers()}
+                   | {name for name, _ in model.named_parameters()})
+    placed = expand_device_map(dict.fromkeys(device_map, PROBE), names)
+    in_ram = sorted(name for name in names if placed[name] != PROBE)
+    if in_ram != sorted(tables):
+        raise RuntimeError(f"Qwen4 port: the device map leaves {in_ram[:5]} ({len(in_ram)}) in RAM, not just {tables}")
+
+
+def single_device(device_map):
+    """The one device a device map names: the first GPU (or the CPU) for a planned map such as "auto", the device of a
+    map with one device; None for a map naming several devices or the disk."""
+    import torch
+
+    if isinstance(device_map, str) and device_map in PLANNED_MAPS:
+        return 0 if torch.cuda.is_available() else "cpu"
+    if isinstance(device_map, dict) and device_map:
+        devices = set(device_map.values())
+        if len(devices) == 1 and "disk" not in devices:
+            return devices.pop()
+    return None
+
+
+def keep_word_table_in_ram(headless):
+    """Change H, the placement: for a model with Qwen4's word table, transformers gets word_table_device_map instead of
+    the device map it would work out. Returns True if applied."""
+    import transformers.modeling_utils as modeling_utils
+
+    original = modeling_utils._get_device_map
+    if getattr(original, "qwen4_port", False):
+        return False
+
+    @functools.wraps(original)
+    def _get_device_map(model, device_map, max_memory, hf_quantizer):
+        device = single_device(device_map)
+        made = word_table_device_map(model, device) if device is not None and hf_quantizer is None else None
+        if made is None:
+            return original(model, device_map, max_memory, hf_quantizer)
+        table_map, tables = made
+        check_word_table_map(model, table_map, tables)
+        headless._note_once(f"Qwen4's word table stays in RAM ({', '.join(tables)}), everything else on {device} "
+                            f"({len(table_map)} device map entries, change H)")
+        return table_map
+
+    _get_device_map.qwen4_port = True
+    modeling_utils._get_device_map = _get_device_map
+    return True
+
+
 def install():
-    """Changes E to G, then the chosen house runner's own changes. Safe to call more than once. Returns the runner."""
+    """Changes E to H, then the chosen house runner's own changes. Safe to call more than once. Returns the runner."""
     global _INSTALLED, _RUNNER
     if _INSTALLED:
         return _RUNNER
+    table = os.environ.get("QWEN4_PORT_TABLE", "ram")
+    if table not in ("ram", "auto"):
+        raise SystemExit(f"QWEN4_PORT_TABLE must be ram or auto, not {table!r}")
     choice, runner = load_runner()
     headless = runner.headless
     keep_grouped_mm_on_gfx1151(headless)  # before the runner's install calls fix 3
     use_compat_tokenizer_and_skip_custom_processor(headless)
+    if table == "ram":
+        join_word_table_part_by_part(headless)
+        keep_word_table_in_ram(headless)
     runner.install()
-    headless._note_once(f"Qwen4 port on (runner: {RUNNERS[choice]})")
+    headless._note_once(f"Qwen4 port on (runner: {RUNNERS[choice]}, word table: {table})")
     _INSTALLED, _RUNNER = True, runner
     return runner
 

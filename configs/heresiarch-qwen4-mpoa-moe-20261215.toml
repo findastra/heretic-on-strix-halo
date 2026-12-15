@@ -1,9 +1,11 @@
-# Heresiarch's first Qwen4 run (planned after 2026-12-20): MPOA with the two MoE changes of
+# Heresiarch's first Qwen4 run (2026-12-15): MPOA with the two MoE changes of
 # scripts/heretic-moe-experiments-20261210.py, through the Qwen4 port (scripts/heretic-qwen4-20261215.py), on stock
 # Qwen4-35B-A3B (Hugging Face commit c93e56b88723044caa5fb44d752795e41f7a0cc8). Every setting is
 # configs/wisp-mpoa-moe-20261210.toml's (the same prompts, which are Heretic's defaults, seed, answer length, batch size
 # and modifier settings), so it compares directly with Wisp's MoE run on Qwen3.6. Only the model and the save folder
 # differ.
+# No device_map or max_memory, so Heretic asks for "auto", which the port's change H turns into one device (the GPU)
+# with Qwen4's word table in RAM (reports/qwen4-run-plan-20261215.md, "Load memory").
 # Run it only through scripts/qwen4-run-20261215.sh, which turns Wisp's chat off first and on again after. Every
 # question Heretic would ask is answered here except which trial to keep, so the run stops at that menu on purpose.
 # By Astra.
