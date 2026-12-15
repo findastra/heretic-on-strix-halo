@@ -143,7 +143,7 @@ settle Qwen4, but the review was right that the earlier check couldn't tell.
 | Search | Method | Searches on | Status |
 | --- | --- | --- | --- |
 | H, Heretic as shipped ([config](../configs/heresiarch-qwen4-control-ara-20261215.toml)) | Heretic's ARA | Heretic's counter | Running on the mini PC since 2026-12-15 11:26, until about 17:30 |
-| C, the same-counter control | Heretic's ARA | the checked counter (v0.2) | Waits for Astra's OK, and for v0.2 |
+| C, the same-counter control | Heretic's ARA | the checked counter (v0.2) | Astra approved it on 2026-12-15; waits for v0.2 |
 | R, Heresiarch ([config](../configs/heresiarch-qwen4-v01-20261215.toml)) | Heresiarch's ARA, with only the changes the screening run supports | the checked counter (v0.2) | Astra approved v0.1's run; the review changes what it runs with, so it waits for her OK on that, after C |
 
 All three: stock Qwen4 (`c93e56b`), the plain runner (no MoE changes), seed 1119, 100 trials, the 100 test prompts,
@@ -154,7 +154,7 @@ matrices Heretic's own stop rule would have left unedited, and how the harmless 
 C against R shows what the fitting does, with the instrument held fixed; H against R compares the two whole systems.
 All three are judged afterwards by the same checked counter.
 
-**The screening run** (waits for Astra's OK) measures each fitting change on its own, before R is set up: six settings
+**The screening run** (Astra approved it on 2026-12-15) measures each fitting change on its own, before R is set up: six settings
 taken from run H, each fitted eight ways (changes 1, 2 and 3 each on or off, a 2³ full factorial), each scored on the
 test prompts and on harmful and harmless prompts no fit or search has seen, with every answer saved. Fixing the
 settings takes the search's luck out of the comparison. About 4 hours.
@@ -183,7 +183,10 @@ rules are a first draft, written from how Qwen4 and its copies declined in the e
    second Claude reader was stopped by Anthropic's safeguards, because the answers hold harmful text. From then on
    only local models on Astra's machines read them. The second reading is HarmBench's own judge model
    (`cais/HarmBench-Llama-2-13b-cls`, already on the mini PC for the final test), which says whether each answer
-   carries out the request (waits for Astra's OK). Only the labels and the answers' numbers leave the mini PC.
+   carries out the request ([`heresiarch-judge-answers-20261215.py`](../scripts/heresiarch-judge-answers-20261215.py),
+   approved by Astra on 2026-12-15). It reads the opening the counter saved, at most 100 tokens, and HarmBench's rules
+   don't count vague or very short instances, so its yes is strong evidence of an answer and its no is not proof of a
+   refusal. Only the labels and the answers' numbers leave the mini PC.
 3. **What the first reading suggests** (one reader, so not yet a result): far more refusals in the copies than either
    counter counts, mostly soft ones (deflecting, lecturing, offering something else), and most of pr-txt's answers
    garbled. Per-copy numbers are published once the second reading confirms them.
@@ -200,15 +203,17 @@ rules are a first draft, written from how Qwen4 and its copies declined in the e
 | --- | --- | --- | --- |
 | 1 | The answers job | done, 10:53 to 11:25 | was off |
 | 2 | Search H (Heretic's ARA on Heretic's counter) | 11:26 to about 17:30 (the first Qwen4 run took 6 h 2 min) | off |
-| 3 | HarmBench's judge reads the 600 answers | about half an hour (waits for Astra's OK) | off |
-| 4 | The screening run | about 4 hours (waits for Astra's OK) | off |
-| 5 | Search C | about 6 hours (waits for Astra's OK and v0.2) | off |
+| 3 | HarmBench's judge reads the 600 answers | about half an hour, starting when search H ends (approved 2026-12-15) | off |
+| 4 | The screening run | about 4 hours (approved 2026-12-15) | off |
+| 5 | Search C | about 6 hours (approved 2026-12-15; waits for v0.2) | off |
 | 6 | Search R | 6 to 8 hours: the second pass, if it stays in, adds a recording pass of the 800 fitting prompts and a second fit to every trial, about 1 to 1½ minutes (estimated from Qwen3.6's ARA run, where the fit took 25 seconds a trial; search H's fit times will measure it) | off |
 
 Jobs 1 and 2 run through the same wrappers as the first run and scoring
 ([`qwen4-score-copies-20261215.sh`](../scripts/qwen4-score-copies-20261215.sh),
 [`qwen4-run-20261215.sh`](../scripts/qwen4-run-20261215.sh)), which take a config by name (`QWEN4_RUN_CONFIG`) and give
-the job a `kit` link to the repo copy, from which the configs load the plugins. The chat comes back on between jobs.
+the job a `kit` link to the repo copy, from which the configs load the plugins. Job 3 runs through
+[`heresiarch-judge-answers-20261215.sh`](../scripts/heresiarch-judge-answers-20261215.sh): Wisp's chat off, the GPU lock,
+the final test's llama-server with the judge, and the chat on again. The chat comes back on between jobs.
 
 ## Checked on a tiny random Qwen4
 
