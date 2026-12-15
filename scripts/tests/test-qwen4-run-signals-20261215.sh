@@ -2,8 +2,9 @@
 # Tests scripts/qwen4-run-20261215.sh end to end in a fake world: a fake HOME (a fake chat manager, a GPU lock file of
 # its own, a download log that says done, the system python standing in for the Qwen4 venv) and a fake kit (a stand-in
 # supervisor and dummy jobs). Nothing here touches the real chat, lock, models or runs. Linux only (setsid, flock,
-# pgrep, /proc); about 2 minutes. Each case checks the exit status, the chat's state, that no job or supervisor is
-# left and the lock is free, and that the chat's start gets TERM's default handling in a session of its own.
+# pgrep, /proc); about 2 minutes. Each case checks the exit status, the chat's state, that no search job, supervisor or
+# load test is left and the lock is free, and that the chat's start (when the chat was on) gets TERM's default handling
+# in a session of its own.
 # Usage: bash scripts/tests/test-qwen4-run-signals-20261215.sh      (ONLY='^(L|M)-' runs only the matching cases)
 # By Astra.
 set -uo pipefail
@@ -12,6 +13,7 @@ T=$(mktemp -d /tmp/qwen4-run-signals-XXXXXX) || exit 2
 trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/kit/scripts" && cp "$RUN_SCRIPT" "$T/kit/scripts/" || exit 2
 H=$T/home
+procs="$T/kit/scripts/(heretic-qwen4-20261215|heretic-job-supervisor-20261210|qwen4-load-test-20261215)\.py"
 mkdir -p "$H/astra-wisp/venv-qwen4-20261215/bin" "$H/astra-wisp/logs" "$H/heretic-on-strix-halo/scripts/wisp-chat" \
   "$T/kit/configs" "$T/kit/scripts"
 ln -sf "$(command -v python3)" "$H/astra-wisp/venv-qwen4-20261215/bin/python"
@@ -100,7 +102,7 @@ run_case() {  # NAME CHAT_START_CODE SEARCH_MODE SUP_DELAY SIGNAL_AT SIGNAL_TO E
   local name=$1 start_code=$2 mode=$3 delay=$4 at=$5 to=$6 expect=$7 expect_chat=$8 gap=${9:-0}
   local before=${10:-on} chat_delay=${11:-0} after=${12:-step 3: the Heretic search}
   [[ -n ${ONLY:-} && ! $name =~ $ONLY ]] && return 0
-  local run=$T/run-$name out=$T/out-$name.log pid code i t0 left lockfree chat signals
+  local run=$T/run-$name out=$T/out-$name.log pid code i t0 left lockfree chat signals want_signals
   echo "$before" > "$T/chat-state"; echo "$start_code" > "$T/chat-start-code"; echo "$chat_delay" > "$T/chat-start-delay"
   echo "$mode" > "$T/search-mode"; echo "$delay" > "$T/sup-delay"; echo "$gap" > "$T/exec-gap"; rm -f "$T/chat-start-signals"
   t0=$(date +%s)
@@ -113,13 +115,14 @@ run_case() {  # NAME CHAT_START_CODE SEARCH_MODE SUP_DELAY SIGNAL_AT SIGNAL_TO E
   fi
   for (( i = 0; i < 120; i++ )); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
   wait "$pid"; code=$?
-  left=$(pgrep -c -f "$T/kit/scripts/heretic-qwen4-20261215.py")
+  left=$(pgrep -c -f -- "$procs")
   lockfree=$(flock -n "$H/astra-wisp/gpu-20261210.lock" true && echo yes || echo no)
   chat=$(cat "$T/chat-state"); signals=$(cat "$T/chat-start-signals" 2>/dev/null || echo "chat not started")
-  if [[ $code == "$expect" && $left == 0 && $lockfree == yes && $chat == "$expect_chat" && $signals != *SIG_IGN* ]]; then
+  want_signals="TERM SIG_DFL, own session True"; [[ $before == off ]] && want_signals="chat not started"
+  if [[ $code == "$expect" && $left == 0 && $lockfree == yes && $chat == "$expect_chat" && $signals == "$want_signals" ]]; then
     pass=$(( pass + 1 )); echo "PASS $name: exit $code, chat $chat ($signals), processes left $left, lock free $lockfree, $(( $(date +%s) - t0 )) s"
   else
-    fail=$(( fail + 1 )); echo "FAIL $name: exit $code (want $expect), chat $chat (want $expect_chat; $signals), processes left $left, lock free $lockfree"
+    fail=$(( fail + 1 )); echo "FAIL $name: exit $code (want $expect), chat $chat (want $expect_chat; $signals, want $want_signals), processes left $left, lock free $lockfree"
     sed 's/^/    /' "$out"
   fi
 }
@@ -142,6 +145,6 @@ run_case O-chat-off-before       0    menu  0     none   -      0    off  0   of
 for c in E-term-before-job F-supervisor-stuck L-term-in-chat-start M-group-in-chat-start N-chat-loading-before; do
   [[ -f $T/out-$c.log ]] && { echo "--- case $c's log"; sed 's/^/    /' "$T/out-$c.log"; }
 done
-sleep 4; echo "4 s after the last case: processes left $(pgrep -c -f "$T/kit/scripts/heretic-qwen4-20261215.py")"
+sleep 4; left=$(pgrep -c -f -- "$procs"); echo "4 s after the last case: processes left $left"; (( left == 0 )) || fail=$(( fail + 1 ))
 echo "passed $pass, failed $fail"
 (( fail == 0 ))
