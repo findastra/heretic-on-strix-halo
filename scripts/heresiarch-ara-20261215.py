@@ -23,12 +23,18 @@ the six numbers and their ranges, and changes three things:
    optimizer's path changes a little too: its first trial step is sized from the divided gradient, and its absolute
    threshold for keeping curvature information (1e-10) applies to the divided loss. Each trial notes how many matrices
    Heretic's own rule would have left unedited.
-3. A second fitting pass on what the edited model really sees. ARA fits every matrix on the inputs it gets in the
-   stock model, recorded once before the search. Once the earlier layers are edited, a later matrix gets other inputs,
-   so its fit no longer holds, and the errors add up downstream (more KL divergence). Here, after the first pass, the
-   inputs to every edited matrix are recorded again in the edited model (one more pass of the same prompts), and every
-   matrix is fitted again from where it is, on those inputs, against the same targets (the stock model's outputs).
-   refit_passes sets how many such passes run (1 by default); each trial notes how the harmless prompts' error moved.
+3. A second fitting pass on the edited model's inputs (experimental). ARA fits every matrix on the inputs it gets in
+   the stock model, recorded once before the search. Once the earlier layers are edited, a later matrix gets other
+   inputs, so its fit no longer holds exactly. Here, after the first pass, the inputs to every edited matrix are
+   recorded again in the edited model (one more pass of the same prompts), and every matrix is fitted again from where
+   it is, on those inputs, against the same targets (the stock model's outputs). This is one correction step, not a
+   converged fit: the inputs are recorded once, at the start of the pass, so as the earlier matrices change during it
+   the later matrices' inputs go stale again (each pass is one sweep of a Jacobi iteration). Whether it helps is
+   measured on the finished model, on prompts the fit never saw, not on the inputs it was fitted on: on the tiny test
+   model one pass lowered the KL divergence on such prompts at the smallest steer weight tried and raised it at the two
+   larger ones, and further passes raised it at all three (reports/heresiarch-v01-20261215.md). refit_passes sets how
+   many passes run (1 by default); each trial notes how the harmless prompts' error moved on the inputs each pass
+   recorded.
 Everything else is ARA's: the prompts (400 harmless, 400 harmful), rank 50, 5 L-BFGS steps of up to 20 iterations,
 the seeded start of A, and the objective (ara.ara_loss).
 
