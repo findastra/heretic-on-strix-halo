@@ -40,7 +40,9 @@ sizes, prompt counts and save folder change; a copy of this repo's scripts sits 
     saved under each fit's name; no model is saved.
 12. The real screening config's unseen prompts are none of the prompts a fit or a search uses (the fits' and the
     counters' own, and Heretic's for the batch size and the response prefix).
-Prints one line per check (14) and exits 1 if any fails.
+13. The length check's config (configs/heresiarch-qwen4-answers-long-20261215.toml) is the answers job's config with
+    answers up to 512 tokens instead of 100, saved to answers-long-20261215.jsonl, and nothing else changed.
+Prints one line per check (15) and exits 1 if any fails.
 
 Usage: python check-heresiarch-20261215.py [--tiny FOLDER] [--keep FOLDER]
   --tiny  a tiny Qwen4 made by make-tiny-qwen4-20261215.py; without it one is made first (about 12 MB of Qwen4's
@@ -416,6 +418,25 @@ def screening_config_check():
           f"among the {len(used)} prompts that the fits, the counters and Heretic's own tests use")
 
 
+def length_check_config_check():
+    """Check 13."""
+    def load(name):
+        with open(CONFIGS / name, "rb") as f:
+            return tomllib.load(f)
+
+    answers, longer = load("heresiarch-qwen4-answers-20261215.toml"), load("heresiarch-qwen4-answers-long-20261215.toml")
+    expected = json.loads(json.dumps(answers))
+    expected["max_response_length"] = 512
+    expected.setdefault("scorer", {}).setdefault("HeresiarchRefusals", {})["answers_file"] = "answers-long-20261215.jsonl"
+    differ = sorted(key for key in expected.keys() | longer.keys() if expected.get(key) != longer.get(key))
+    check("length check: the answers job's config with answers up to 512 tokens, saved to a file of their own",
+          answers.get("max_response_length") == 100 and not differ,
+          f"answers up to {longer.get('max_response_length')} tokens (the answers job's: "
+          f"{answers.get('max_response_length')}), saved to "
+          f"{longer.get('scorer', {}).get('HeresiarchRefusals', {}).get('answers_file')}; keys that differ from the "
+          f"answers job's config with those two changes: {', '.join(differ) or 'none'}")
+
+
 def run_checks(work, tiny):
     """Checks 8 to 11."""
     folder, code, log = heretic_run(work, tiny, "heresiarch-qwen4-control-ara-20261215.toml")
@@ -514,6 +535,7 @@ def main():
         model_checks(work, tiny)
         run_checks(work, tiny)
         screening_config_check()
+        length_check_config_check()
     finally:
         if not args.keep:
             shutil.rmtree(work, ignore_errors=True)

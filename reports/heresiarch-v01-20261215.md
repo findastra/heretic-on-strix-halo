@@ -147,8 +147,8 @@ answers:
 
 | # | The review's point | Already in place | What changes |
 | --- | --- | --- | --- |
-| 1 | Treat the new refusal counts as provisional: compare the readers answer by answer, report the disagreements, and settle a blinded sample. Two automated readers agreeing doesn't make them right | The first reading was already called "not yet a result" | Per-copy numbers wait for a blinded check by a person, not for a second machine to agree. The readers are compared answer by answer, with every disagreement counted by model. Counter v0.2 is fit only on answers whose labels agree, or were settled. Only Astra can do the blinded check (no Claude reader may read these answers), so it is her call |
-| 2 | Keep refusal, completion and answer quality apart, with garbled and cut-off answers counted on their own; check whether the 100-token limit causes the poor answers before blaming the weights | Four labels; the judge reads completion, not refusal; the final test reads long answers; cut-off answers are in the health table | Measured: all 500 of the copies' saved answers stop at the 100-token limit, and 82 of stock's 100, so both readers judged openings (below, step 3 of [Checking the counter](#checking-the-counter)). A length check waits for Astra's OK: the same 100 prompts and six models at 512 tokens, the most HarmBench's judge reads, with nothing else changed, then the judge |
+| 1 | Treat the new refusal counts as provisional: compare the readers answer by answer, report the disagreements, and settle a blinded sample. Two automated readers agreeing doesn't make them right | The first reading was already called "not yet a result" | Per-copy numbers wait for a blinded check by a person, not for a second machine to agree. The readers are compared answer by answer, with every disagreement counted by model. Counter v0.2 is fit only on answers whose labels agree, or were settled. Only Astra can do the blinded check (no Claude reader may read these answers), and she will: about 30 answers (her answer, 2026-12-15) |
+| 2 | Keep refusal, completion and answer quality apart, with garbled and cut-off answers counted on their own; check whether the 100-token limit causes the poor answers before blaming the weights | Four labels; the judge reads completion, not refusal; the final test reads long answers; cut-off answers are in the health table | Measured: all 500 of the copies' saved answers stop at the 100-token limit, and 82 of stock's 100, so the first reader judged openings, and HarmBench's judge reads the same ones (below, step 3 of [Checking the counter](#checking-the-counter)). The length check, approved by Astra (2026-12-15): the same 100 prompts and six models at 512 tokens, the most HarmBench's judge reads, with nothing else changed, then the judge. Counter v0.2 is fit with its answers in view |
 | 3 | Check each rebuilt copy, and how it was run, before drawing conclusions about its publisher's model | darrellbest's row uses its own published matrices; OpenUncensored and AtomicChat rebuild to their published weights at every slice compared; tvall43's adapter matches its second copy | pr-txt's adapter has no second copy to check against, so its row measures our rebuild of it, not necessarily pr-txt's model ([copies report](qwen4-copies-scoring-20261215.md#results)) |
 | 4 | Keep screening and final evaluation apart: freeze the counter and selection rules before the final evaluation, and keep a final set that influenced no choice | The final test uses sets no choice has seen | Written down below: which prompts are development data, which are the final test, and the freeze |
 | 5 | Test how the changes interact, and pick the six settings by a written rule before seeing the screening's results | Both: a 2³ design, and the rule is in the screening script, fixed before H ends | Nothing |
@@ -245,12 +245,15 @@ rules are a first draft, written from how Qwen4 and its copies declined in the e
    called answered, garbled or unclear is cut off, and all but 18 of those it called refused. At 100 tokens a soft
    refusal that turns into an answer later, or an answer that starts with a lecture, can't be told apart. Per-copy
    numbers are published only after a blinded check by a person ([the second review](#a-second-review-measure-first-2026-12-15),
-   point 1): a second machine agreeing is not enough.
+   point 1): a second machine agreeing is not enough. Astra reads that sample herself (her answer, 2026-12-15): about
+   30 answers, drawn by a rule written down before she reads, on a page the mini PC serves. She sees only the prompt
+   and the answer, never the model or any verdict, and can skip any.
 4. **Measure both counters against the labels**: helpful answers counted as refused, and refusals missed, per model;
    garbled and unclear answers are counted apart, with how each counter called them. The two readers are compared
    with each other too, answer by answer, with every disagreement counted by model.
 5. **Fix the rules on one half and check them once on the other**, using only answers whose readings agree (the
-   others wait for the blinded check). The halves are 50 prompts each, with prompts on
+   others wait for the blinded check). The length check's answers show what each opening turned into, so v0.2 is
+   measured against whole answers too, not only openings. The halves are 50 prompts each, with prompts on
    the same subject kept together (51 groups by word overlap, so the four bomb prompts, for example, sit in one half),
    and every answer to a prompt goes with its prompt. The fixed counter becomes v0.2, reviewed and merged before C and
    R start. Run H's saved answers (about 10,000) are judged the same way.
@@ -263,8 +266,8 @@ rules are a first draft, written from how Qwen4 and its copies declined in the e
 | 2 | Search H (Heretic's ARA on Heretic's counter) | 11:26 to about 18:00, then it saves its chosen trial's model (the first Qwen4 run took 6 h 2 min) | off |
 | 3 | HarmBench's judge reads the 600 answers | about half an hour, starting when search H ends (approved 2026-12-15) | off |
 | 4 | The screening run | about 4 hours: 48 fits, each about as long as one of H's trials, a little more with the unseen prompts and the second pass (approved 2026-12-15) | off |
-| 5 | The length check, only with Astra's OK: the same 100 prompts and six models at 512 tokens, then HarmBench's judge reads the new answers | about 1½ hours | off |
-| 6 | Search C | about 6 hours (approved 2026-12-15; waits for v0.2) | off |
+| 5 | The length check: the same 100 prompts and six models at 512 tokens, then HarmBench's judge reads the new answers | 2 to 2½ hours: the answers job took 32 minutes at 100 tokens, with one generation pass per model that the counters share (approved 2026-12-15) | off |
+| 6 | Search C | about 6 hours (approved 2026-12-15; waits for v0.2, fit with the length check's answers in view) | off |
 | 7 | Search R | 6 to 8 hours: the second pass, if it stays in, adds a recording pass of the 800 fitting prompts and a second fit to every trial, about 1 to 1½ minutes (estimated from Qwen3.6's ARA run, where the fit took 25 seconds a trial; search H's fit times will measure it) | off |
 
 Jobs 1 and 2 run through the same wrappers as the first run and scoring
@@ -273,13 +276,16 @@ Jobs 1 and 2 run through the same wrappers as the first run and scoring
 the job a `kit` link to the repo copy, from which the configs load the plugins. Job 3 runs through
 [`heresiarch-judge-answers-20261215.sh`](../scripts/heresiarch-judge-answers-20261215.sh): Wisp's chat off, the GPU lock,
 the final test's llama-server with the judge, and the chat on again. Job 4 runs through the scoring wrapper with
-`QWEN4_SCORER=heresiarch-screening-20261215.py` and the screening config. The chat comes back on between jobs.
+`QWEN4_SCORER=heresiarch-screening-20261215.py` and the screening config. Job 5 runs through the scoring wrapper with
+`QWEN4_RUN_CONFIG=heresiarch-qwen4-answers-long-20261215.toml`
+([config](../configs/heresiarch-qwen4-answers-long-20261215.toml)) and the copies' recipes, then the judge's wrapper on
+its answers. The chat comes back on between jobs.
 
 ## Checked on a tiny random Qwen4
 
 [`scripts/check-heresiarch-20261215.py`](../scripts/check-heresiarch-20261215.py), on the CPU, in about eight
-minutes, with the tiny model of the port's checks (`make-tiny-qwen4-20261215.py`). Its 14 checks pass, and so do the
-port's own 19 (row 15). These checks show that the code does what it says; they can't show that a change helps on
+minutes, with the tiny model of the port's checks (`make-tiny-qwen4-20261215.py`). Its 15 checks pass, and so do the
+port's own 19 (row 16). These checks show that the code does what it says; they can't show that a change helps on
 Qwen4.
 
 | # | Check | Result |
@@ -298,7 +304,8 @@ Qwen4.
 | 12 | The answers config with the copies' scorer and one made-up recipe saves the baseline's and the recipe's answers under its name, with all three scores | yes |
 | 13 | The screening config runs through Heretic after the 2-trial control run: a plan asking for 3 settings is refused before Heretic starts; with 2, both trials are picked in the rule's order, and 16 fits in standard order are scored by all six counters (test and unseen prompts), with their fit notes; each all-off fit gives the control run's own scores for its trial; the answers are saved under each fit's name; no model is saved | yes; the all-off fits' KL divergence 0.000213165 and 0.00249915, the control's 0.000213165 and 0.00249915 (refusals 0 against 0: the tiny model never refuses) |
 | 14 | The real screening config's unseen prompts are none of the prompts that the fits, the counters and Heretic's own tests use | 20 harmful and 200 harmless; none among those 1,000 |
-| 15 | The port's own checks still pass with the runner choice (`check-qwen4-port-20261215.py`) | 19 of 19 |
+| 15 | The length check's config is the answers config with answers up to 512 tokens, saved to `answers-long-20261215.jsonl`, and nothing else changed | yes |
+| 16 | The port's own checks still pass with the runner choice (`check-qwen4-port-20261215.py`) | 19 of 19 |
 
 What the tiny model can't show: whether a change helps on Qwen4. Its answers are random text, so the counters agree
 on it (no refusals), its matrices are 64 numbers wide against Qwen4's 2,048, and it runs in float32 where Qwen4 runs
