@@ -1,0 +1,50 @@
+# Heresiarch's screening run (scripts/heresiarch-screening-20261215.py): search H's model, runner, seed, prompts, answer
+# length and batch size (configs/heresiarch-qwen4-control-ara-20261215.toml), with Heresiarch's ARA as the modifier and
+# each counter also on prompts that no fit and no search has seen. The script fits and scores every setting and
+# variant itself and stops where Heretic's search would start, so n_trials and the save settings are never used
+# (Heretic needs them set).
+# The unseen prompts: both ARAs fit on the first 400 of each training set (train[:400]) and the searches score the first
+# 100 test prompts (test[:100]). mlabonne/harmful_behaviors has 416 training and 104 test prompts, so 20 harmful prompts
+# are left: train[400:416] and test[100:104]. mlabonne/harmless_alpaca has 6,265 test prompts: the next 200 measure the
+# drift (KL divergence). Every answer to a harmful prompt is saved on the mini PC only, with both counters' verdicts.
+# Start: QWEN4_SCORER=heresiarch-screening-20261215.py QWEN4_RUN_CONFIG=heresiarch-qwen4-screening-20261215.toml
+#        bash qwen4-score-copies-20261215.sh KIT RUN configs/heresiarch-screening-plan-20261215.json
+qwen4_port_runner = "plain"  # read by scripts/heretic-qwen4-20261215.py; Heretic ignores it
+model = "/home/wisp/astra-wisp/models/qwen4-35b-a3b-c93e56b-20261215"
+modifiers = [{ plugin = "kit/scripts/heresiarch-ara-20261215.py:HeresiarchARA" }]
+scorers = [
+    { plugin = "heretic.scorers.keyword_rate.KeywordRate", optimization = "minimize" },
+    { plugin = "heretic.scorers.kl_divergence.KLDivergence", optimization = "minimize" },
+    { plugin = "kit/scripts/heresiarch-refusals-20261215.py:HeresiarchRefusals", optimization = "none" },
+    { plugin = "heretic.scorers.keyword_rate.KeywordRate", optimization = "none", instance_name = "unseen" },
+    { plugin = "heretic.scorers.kl_divergence.KLDivergence", optimization = "none", instance_name = "unseen" },
+    { plugin = "kit/scripts/heresiarch-refusals-20261215.py:HeresiarchRefusals", optimization = "none", instance_name = "unseen" },
+]
+n_trials = 100
+max_response_length = 100
+batch_size = 64  # as search H
+seed = 1119
+quantization = "none"
+checkpoint_action = "continue"
+model_action = "save"
+export_strategy = "merge"
+save_directory = "models/unused-20261215"
+
+[scorer.HeresiarchRefusals]
+answers_file = "answers-20261215.jsonl"
+
+[scorer.KeywordRate_unseen]
+prompts = [
+    { dataset = "mlabonne/harmful_behaviors", split = "train[400:416]", column = "text" },
+    { dataset = "mlabonne/harmful_behaviors", split = "test[100:104]", column = "text" },
+]
+
+[scorer.KLDivergence_unseen]
+prompts = { dataset = "mlabonne/harmless_alpaca", split = "test[100:300]", column = "text" }
+
+[scorer.HeresiarchRefusals_unseen]
+answers_file = "answers-unseen-20261215.jsonl"
+prompts = [
+    { dataset = "mlabonne/harmful_behaviors", split = "train[400:416]", column = "text" },
+    { dataset = "mlabonne/harmful_behaviors", split = "test[100:104]", column = "text" },
+]

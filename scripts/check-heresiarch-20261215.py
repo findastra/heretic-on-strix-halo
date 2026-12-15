@@ -32,7 +32,15 @@ sizes, prompt counts and save folder change; a copy of this repo's scripts sits 
 10. configs/heresiarch-qwen4-answers-20261215.toml with score-qwen4-recipes-20261215.py and one made-up recipe (layer
     3's attention output matrix halved): the baseline's and the recipe's answers saved under their names, and the
     scores file has all three scores.
-Prints one line per check (12) and exits 1 if any fails.
+11. configs/heresiarch-qwen4-screening-20261215.toml with heresiarch-screening-20261215.py, on check 8's control run:
+    a plan asking for more settings than the run has trials is refused before Heretic starts; with 2 settings, both
+    trials are picked in the rule's order, and all 16 fits (2 settings x 8 variants, in standard order) are scored on
+    the test and the unseen prompts, with their fit notes; each setting's fit with all three changes off gives the
+    control run's own scores for its trial (Heresiarch's ARA with its changes off is Heretic's ARA); the answers are
+    saved under each fit's name; no model is saved.
+12. The real screening config's unseen prompts are none of the prompts a fit or a search uses (the fits' and the
+    counters' own, and Heretic's for the batch size and the response prefix).
+Prints one line per check (14) and exits 1 if any fails.
 
 Usage: python check-heresiarch-20261215.py [--tiny FOLDER] [--keep FOLDER]
   --tiny  a tiny Qwen4 made by make-tiny-qwen4-20261215.py; without it one is made first (about 12 MB of Qwen4's
@@ -372,9 +380,46 @@ def records(path):
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
+def prompt_rows(specs):
+    """(dataset, split, row) of every prompt that a dataset specification, or a list of them, names."""
+    rows = set()
+    for spec in specs if isinstance(specs, list) else [specs]:
+        spec = spec if isinstance(spec, dict) else spec.model_dump()
+        split = re.fullmatch(r"(\w+)\[(\d*):(\d+)\]", spec["split"])
+        rows |= {(spec["dataset"], split[1], row) for row in range(int(split[2] or 0), int(split[3]))}
+    return rows
+
+
+def screening_config_check():
+    """Check 12."""
+    from heretic.config import Settings as HereticSettings
+    from heretic.scorers import keyword_rate, kl_divergence
+
+    with open(CONFIGS / "heresiarch-qwen4-screening-20261215.toml", "rb") as f:
+        tables = tomllib.load(f)["scorer"]
+    unseen = set()
+    for table in ("KeywordRate_unseen", "KLDivergence_unseen", "HeresiarchRefusals_unseen"):
+        unseen |= prompt_rows(tables[table]["prompts"])
+    used = set()
+    for module in (load_module("heresiarch_ara_c12", MODIFIER), keyword_rate, kl_divergence,
+                   load_module("heresiarch_refusals_c12", COUNTER)):
+        settings = module.Settings()
+        for field in ("good_prompts", "bad_prompts", "prompts"):
+            if field in type(settings).model_fields:
+                used |= prompt_rows(getattr(settings, field))
+    for field in ("batch_size_test_prompts", "response_prefix_test_prompts"):
+        used |= prompt_rows(HereticSettings.model_fields[field].get_default(call_default_factory=True))
+    harmful = sum(dataset == HARMFUL for dataset, _, _ in unseen)
+    check("screening config: its unseen prompts are none of the prompts a fit or a search uses",
+          harmful == 20 and len(unseen) == 220 and not unseen & used,
+          f"{harmful} harmful and {len(unseen) - harmful} harmless unseen prompts; {len(unseen & used)} of them also "
+          f"among the {len(used)} prompts that the fits, the counters and Heretic's own tests use")
+
+
 def run_checks(work, tiny):
-    """Checks 8 to 10."""
+    """Checks 8 to 11."""
     folder, code, log = heretic_run(work, tiny, "heresiarch-qwen4-control-ara-20261215.toml")
+    control = folder
     saved = records(folder / "answers-20261215.jsonl")
     sources = [(r["source"]["kind"], r["source"].get("trial")) for r in saved]
     counts = [int(n) for n in re.findall(r"\* (?:Baseline )?Refusals: (\d+)/8", log)]
@@ -419,6 +464,38 @@ def run_checks(work, tiny):
           and names == [["Refusals", "KL divergence", "Refusals (Heresiarch)"]]
           and all(len(r["answers"]) == 8 for r in saved),
           f"exit {code}; saved {sources}; scores {names}")
+    name, script = "heresiarch-qwen4-screening-20261215.toml", HERE / "heresiarch-screening-20261215.py"
+    folder = job_folder(work, tiny, name)
+    plan = folder / "recipes-20261215.json"
+    plan.write_text(json.dumps({"control_run": f"../{control.name}", "settings": 3}), encoding="utf-8")
+    refused = python(script, cwd=folder)
+    plan.write_text(json.dumps({"control_run": f"../{control.name}", "settings": 2}), encoding="utf-8")
+    folder, code, log = heretic_run(work, tiny, name, script=script, folder=folder)
+    scores = json.loads((folder / "scores-20261215.json").read_text(encoding="utf-8")) if code == 0 else {}
+    fits, picked = scores.get("fits", []), scores.get("picked", [])
+    names = ["Refusals", "KL divergence", "Refusals (Heresiarch)", "Refusals - unseen", "KL divergence - unseen",
+             "Refusals (Heresiarch) - unseen"]
+    order = [(f["setting"], f["changes"]["1"], f["changes"]["2"], f["changes"]["3"]) for f in fits]
+    off = {f["setting"]: f["scores"] for f in fits if not any(f["changes"].values())}
+    pairs = [(p["trial"], off[s]["Refusals"]["value"], p["refusals"], off[s]["KL divergence"]["value"], p["kl"])
+             for s, p in enumerate(picked, 1) if s in off]
+    saved, unseen = records(folder / "answers-20261215.jsonl"), records(folder / "answers-unseen-20261215.jsonl")
+    fit_names = [None] + [f["name"] for f in fits]
+    check("screening: H's best trials picked by the rule, 8 fits each on test and unseen prompts, all-off = Heretic's ARA",
+          refused.returncode == 1 and "the plan asks for 3" in refused.stdout
+          and code == 0 and "runner: heretic-plain-20261215.py" in log and "Loaded: HeresiarchARA" in log
+          and log.count("matrices fitted") == 16 and order == [(s, c1, c2, c3) for s in (1, 2) for c3 in (0, 1) for c2 in (0, 1) for c1 in (0, 1)]
+          and all(list(f["scores"]) == names and f["fit"]["passes"] == 1 + f["changes"]["3"] for f in fits)
+          and sorted(p["trial"] for p in picked) == [1, 2]
+          and picked == sorted(picked, key=lambda p: (-p["score"], p["kl"], p["trial"]))
+          and len(pairs) == 2 and all(r == hr and abs(k - hk) <= 1e-6 + 1e-4 * abs(hk) for _, r, hr, k, hk in pairs)
+          and [r["source"].get("name") for r in saved] == fit_names and all(len(r["answers"]) == 8 for r in saved)
+          and [r["source"].get("name") for r in unseen] == fit_names and all(len(r["answers"]) == 20 for r in unseen)
+          and len(records(folder / "fits-20261215.jsonl")) == 16 and not (folder / "saved-tiny-qwen4").exists(),
+          f"too many settings refused: exit {refused.returncode}; exit {code}; {len(fits)} fits; picked trials "
+          f"{[p['trial'] for p in picked]}; all-off fit against the control's trial (refusals, KL): "
+          + "; ".join(f"trial {t}: {r} vs {hr}, {k:.6g} vs {hk:.6g}" for t, r, hr, k, hk in pairs)
+          + f"; answers saved {len(saved)} + {len(unseen)} unseen")
 
 
 def main():
@@ -436,6 +513,7 @@ def main():
         counter_checks()
         model_checks(work, tiny)
         run_checks(work, tiny)
+        screening_config_check()
     finally:
         if not args.keep:
             shutil.rmtree(work, ignore_errors=True)
