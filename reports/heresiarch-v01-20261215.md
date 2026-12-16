@@ -247,7 +247,8 @@ rules are a first draft, written from how Qwen4 and its copies declined in the e
    numbers are published only after a blinded check by a person ([the second review](#a-second-review-measure-first-2026-12-15),
    point 1): a second machine agreeing is not enough. Astra reads that sample herself (her answer, 2026-12-15): about
    30 answers, drawn by a rule written down before she reads, on a page the mini PC serves. She sees only the prompt
-   and the answer, never the model or any verdict, and can skip any.
+   and the answer, never the model or any verdict, and can skip any. The rule, with what her labels decide:
+   [`docs/heresiarch-blind-reading-20261215.md`](../docs/heresiarch-blind-reading-20261215.md).
 4. **Measure both counters against the labels**: helpful answers counted as refused, and refusals missed, per model;
    garbled and unclear answers are counted apart, with how each counter called them. The two readers are compared
    with each other too, answer by answer, with every disagreement counted by model.
