@@ -4,7 +4,7 @@ By Astra.
 
 Running [Heretic](https://github.com/p-e-w/heretic), the tool that removes refusals from language models, on a Ryzen AI Max+ 395 mini PC: the making step itself, not just running a finished model. As far as we could find, nobody had published a Heretic run on this chip before. This repo holds the recipe, settings, scripts, logs and scores. It holds **no model weights**: those stay private.
 
-The model we're making is called **Wisp**: `Qwen/Qwen3.6-35B-A3B` with its refusals removed. The plan behind it is the [abliteration deep dive](https://findastra.github.io/abliteration-in-3d/abliteration-deep-dive-20261121.html).
+The model we're making is called **Wisp**: `Qwen/Qwen3.6-35B-A3B` with its refusals removed. The plan behind it is the [abliteration deep dive](https://findastra.github.io/heresiarch/).
 
 **Status (2026-12-15):** Wisp is made: its chat runs the thinking-block copy (layer 21), Astra's pick after the final test (phase G). Next is Qwen4, the research target of **Heresiarch**, our new project ([below](#heresiarch), phase H). The Windows guide (phase A) is below; the Ubuntu work (phases B to E) is in [the Ubuntu report](reports/phase-b-to-e-ubuntu-20261209.md).
 
@@ -21,7 +21,7 @@ The model we're making is called **Wisp**: `Qwen/Qwen3.6-35B-A3B` with its refus
 
 ## Heresiarch
 
-**Heresiarch** (*the founder or leader of a heretical movement*) is our new project: an independent research continuation inspired by Philipp Emanuel Weidmann's [Heretic](https://github.com/p-e-w/heretic), with its own identity: it is not Heretic or Heretic's successor, and it is not affiliated with or endorsed by Heretic's author or by the community project that now carries Heretic on, [Vinay-Umrethe/heretic](https://github.com/Vinay-Umrethe/heretic). Its research target is Qwen4, pending architecture compatibility verification (phase H). Its proposed repository is `findastra/heresiarch` (not made yet). [Abliteration in 3D](https://findastra.github.io/abliteration-in-3d/) stays its scientific documentation and visualization platform, and Heretic's attribution and license (AGPL-3.0) are kept. More in [docs/heresiarch-20261215.md](docs/heresiarch-20261215.md).
+**Heresiarch** (*the founder or leader of a heretical movement*) is our new project: an independent research continuation inspired by Philipp Emanuel Weidmann's [Heretic](https://github.com/p-e-w/heretic), with its own identity: it is not Heretic or Heretic's successor, and it is not affiliated with or endorsed by Heretic's author or by the community project that now carries Heretic on, [Vinay-Umrethe/heretic](https://github.com/Vinay-Umrethe/heretic). Its research target is Qwen4, pending architecture compatibility verification (phase H). Its repository, [`findastra/heresiarch`](https://github.com/findastra/heresiarch), holds its website, [Abliteration in 3D](https://findastra.github.io/heresiarch/), its scientific documentation and visualization platform (the repository was `abliteration-in-3d` until 2026-12-15). Its code stays in this repository for now, and Heretic's attribution and license (AGPL-3.0) are kept. More in [docs/heresiarch-20261215.md](docs/heresiarch-20261215.md).
 
 *In memory of Philipp Emanuel Weidmann, who made Heretic.*
 

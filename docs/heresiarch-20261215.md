@@ -16,11 +16,11 @@ Astra decided the name on 2026-12-15.
 | | |
 | --- | --- |
 | Project name | Heresiarch |
-| Proposed repository | `findastra/heresiarch` (not made yet) |
+| Repository | [`findastra/heresiarch`](https://github.com/findastra/heresiarch), Heresiarch's website since 2026-12-15 (renamed from `abliteration-in-3d`); the code stays in this repository for now |
 | Meaning | The founder or leader of a heretical movement |
 | Lineage | An independent research continuation inspired by Philipp Emanuel Weidmann's Heretic |
 | Research target | Qwen4 (`Qwen/Qwen4-35B-A3B`), pending architecture compatibility verification |
-| Documentation and visualization | [Abliteration in 3D](https://findastra.github.io/abliteration-in-3d/), our scientific documentation and visualization platform |
+| Documentation and visualization | [Abliteration in 3D](https://findastra.github.io/heresiarch/), our scientific documentation and visualization platform |
 | Attribution and license | Heretic's credit and its license, the AGPL-3.0, are kept ([below](#attribution-and-license)) |
 
 ## Where it comes from
@@ -80,12 +80,14 @@ they are rebuilt recipes ([report](../reports/qwen4-references-reverse-engineere
 
 ## Documentation and visualization
 
-[Abliteration in 3D](https://github.com/findastra/abliteration-in-3d) stays our scientific documentation and
-visualization platform: Heresiarch's methods, results and charts are written up and drawn there. The code, settings,
-logs and scores stay in this repository until Heresiarch has its own.
+[Abliteration in 3D](https://findastra.github.io/heresiarch/) stays our scientific documentation and visualization
+platform: Heresiarch's methods, results and charts are written up and drawn there. On 2026-12-15 Astra had its
+repository renamed from `abliteration-in-3d` to [`findastra/heresiarch`](https://github.com/findastra/heresiarch), so
+the website's address is now findastra.github.io/heresiarch. The code, settings, logs and scores stay in this
+repository until Heresiarch's code has a home of its own.
 
 ## Not decided yet
 
-- When `findastra/heresiarch` is made, and whether it starts from Heretic's full history (a fork) or as a new
-  repository that brings Heretic's code along with its notices.
+- Where Heresiarch's code will live (in `findastra/heresiarch` next to the website, or in a repository of its own),
+  and whether it starts from Heretic's full history (a fork) or brings Heretic's code along with its notices.
 - Whether Heresiarch is published as a package, and under what name.
