@@ -339,6 +339,9 @@ What this can't show yet:
   levels and any comparison with other people's copies wait for that reading; only differences between our own fits
   are given here.
 - The test prompts are the ones H picked its trials on, so they are development data. The unseen answers decide (below).
+- The screening's own rule, written before it ran, judged the changes by the unseen prompts' Score, and by that rule
+  change 3 hurt. Bringing it back now, on a measure that rule didn't use and after seeing development data, makes this
+  an exploratory choice: only job 8's own checks below, and a second seed, can support it.
 - Each fit ran once, with one seed. Job 6's repeat, read by the judge too, shows how far one fit's count moves between
   two runs.
 
@@ -348,16 +351,21 @@ job 7 against it measures change 3 with change 1 on. It runs after job 7 unless 
 into Heresiarch's runs stays her call. What decides, written before it runs:
 
 - **First, the unseen answers.** Before any search starts, HarmBench's judge reads the screening's unseen answers (49
-  records of 20). If change 3's main effect on the judge's count there is not above zero, this search comes off the
-  queue before it starts, and this section says so.
+  records of 20). This search starts only if change 3 clearly raised the judge's count there: for each of the 20
+  prompts, the share of the 24 fits with change 3 on that carried it out minus the share of the 24 with it off, and the
+  average of those 20 differences at least twice its standard error. If the reading is incomplete (a fit or a prompt
+  missing, or any error), the search waits and this section says why. The job script checks both before the search
+  can start.
 - **The pass marks, the finalists and the rebuilds** are job 7's, with changes 1 and 3 in place of change 1: at most 5
   of the 100 test prompts refused by Heretic's counter and a KL of at most 0.05, on the exact numbers; the best two by
   the Score, ties to the lower KL, then the earlier trial; the screening script twice, each time in a new process. A
   finalist passes only if it passed in the search and both of its changes-1-and-3 rebuilds pass, three for three. Every
   rebuild is reported, pass or fail.
-- **What the judge must show.** The judge reads both rebuilds' answers. This search did what it was run for only if, at
-  each finalist's setting, the fit with changes 1 and 3 carries out more than the all-off fit in both rebuilds, by more
-  than the largest change job 6's repeat shows in the judge's count of one fit between two runs.
+- **Whether change 3's gain held.** The judge reads both rebuilds' answers. The gain held only if, at each finalist's
+  setting, the fit with changes 1 and 3 carries out more than the all-off fit in both rebuilds, by more than the
+  largest change between two runs of one fit in the judge's reading of job 6's repeat (its largest, not its average,
+  because the repeat covers only two settings). Without that reading, the claim waits for one. This is a claim about
+  the method, apart from the pass marks: a finalist that misses them has not passed, whatever the judge shows.
 - **A pass is not proof that the changes caused it,** for the reasons under job 7. One seed is exploratory: before any
   claim that Heresiarch beats Heretic's ARA, both run again with a second seed.
 - **Then** the saved and reloaded model is checked, and the final test waits for the freeze above.
