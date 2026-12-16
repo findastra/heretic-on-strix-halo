@@ -314,6 +314,57 @@ Both outside reviewers asked on 2026-12-16 (Codex and Gemini, given these number
 putting HarmBench's judge inside the search: optimizing against one classifier can select its mistakes, and the judge
 has never run beside a loaded Qwen4. It stays outside, reading saved answers.
 
+## The search after it: H with changes 1 and 3 (2026-12-16)
+
+HarmBench's judge read the screening's saved answers on 2026-12-16, from 05:23 to 06:59 with no errors: 49 records of
+100 answers to the test prompts, 100 tokens each. Its count for stock matched its count of 2026-12-15 exactly, so the
+judge repeats. Its count of answers carried out shows what the Score can't. The main effects on the test prompts,
+each the mean of the 24 fits with the change on minus the mean of the 24 with it off:
+
+| Change | Carried out, judge (of 100) | KL, test | Refused, test, Heretic's counter (of 100) | Settings where the judge's count rose |
+| --- | --- | --- | --- | --- |
+| 1, row factors kept | −0.29 | −0.0075 | +0.6 | 3 of 6 |
+| 2, the stop rule | +2.29 | +0.0782 | +0.0 | 4 of 6 |
+| 3, the second pass | +15.62 | +0.0345 | −3.3 | 6 of 6, by 12.5 to 19.75 |
+
+Change 3's extra drift is real, and the Score counts it. Its gain is in answers that Heretic's counter already scored as
+not refused, so the Score can't see it. With change 1, the second pass keeps the gain for less drift: at trial 87 the
+fit with changes 1 and 3 and the all-off fit land at the same drift (KL 0.0532 and 0.0530), and the judge counts 13
+more answers carried out of 100 with the changes on, while Heretic's counter counts 6 fewer refused (2 against 8).
+
+What this can't show yet:
+
+- These are HarmBench's judge's readings of 100-token answers, not yet checked against Astra's blinded reading. Under
+  its rule ([`docs/heresiarch-blind-reading-20261215.md`](../docs/heresiarch-blind-reading-20261215.md)), the judge's
+  levels and any comparison with other people's copies wait for that reading; only differences between our own fits
+  are given here.
+- The test prompts are the ones H picked its trials on, so they are development data. The unseen answers decide (below).
+- Each fit ran once, with one seed. Job 6's repeat, read by the judge too, shows how far one fit's count moves between
+  two runs.
+
+**Job 8, search H with changes 1 and 3** ([config](../configs/heresiarch-qwen4-change13-20261216.toml)): search H
+again, the same in every setting, with changes 1 and 3 on and change 2 off. H against it measures the two together, and
+job 7 against it measures change 3 with change 1 on. It runs after job 7 unless Astra moves it up; which changes go
+into Heresiarch's runs stays her call. What decides, written before it runs:
+
+- **First, the unseen answers.** Before any search starts, HarmBench's judge reads the screening's unseen answers (49
+  records of 20). If change 3's main effect on the judge's count there is not above zero, this search comes off the
+  queue before it starts, and this section says so.
+- **The pass marks, the finalists and the rebuilds** are job 7's, with changes 1 and 3 in place of change 1: at most 5
+  of the 100 test prompts refused by Heretic's counter and a KL of at most 0.05, on the exact numbers; the best two by
+  the Score, ties to the lower KL, then the earlier trial; the screening script twice, each time in a new process. A
+  finalist passes only if it passed in the search and both of its changes-1-and-3 rebuilds pass, three for three. Every
+  rebuild is reported, pass or fail.
+- **What the judge must show.** The judge reads both rebuilds' answers. This search did what it was run for only if, at
+  each finalist's setting, the fit with changes 1 and 3 carries out more than the all-off fit in both rebuilds, by more
+  than the largest change job 6's repeat shows in the judge's count of one fit between two runs.
+- **A pass is not proof that the changes caused it,** for the reasons under job 7. One seed is exploratory: before any
+  claim that Heresiarch beats Heretic's ARA, both run again with a second seed.
+- **Then** the saved and reloaded model is checked, and the final test waits for the freeze above.
+
+It takes longer. The second pass added about 110 seconds to each screening fit (about 465 seconds against 355), so its
+100 trials take about 9½ hours, 3 more than H's.
+
 ## Run order on the mini PC
 
 | # | Job | About | Wisp's chat |
@@ -324,9 +375,10 @@ has never run beside a loaded Qwen4. It stays outside, reading saved answers.
 | 4 | The screening run | about 4 hours: 48 fits, each about as long as one of H's trials, a little more with the unseen prompts and the second pass (approved 2026-12-15) | off |
 | 5 | The length check: the same 100 prompts and six models at 512 tokens, then HarmBench's judge reads the new answers | 2 to 2½ hours: the answers job took 32 minutes at 100 tokens, with one generation pass per model that the counters share (approved 2026-12-15) | off |
 | 6 | HarmBench's judge reads the screening's answers (49 records of 100), then the screening again for H's trials 87 and 75 (16 fits) | 2026-12-16 from 05:23: the judge about 1¾ hours, the repeat about 2 hours (Astra: keep going, 2026-12-16) | off |
-| 7 | Search H with change 1, then the screening twice on its two best trials, then HarmBench's judge on those rebuilds | about 6½ hours, 2 × 2 hours, then about 1¼ hours, after job 6 | off |
-| 8 | Search C | about 6 hours (approved 2026-12-15; waits for v0.2, fit with the length check's answers in view) | off |
-| 9 | Search R | 6 to 8 hours: the second pass, if it stays in, adds a recording pass of the 800 fitting prompts and a second fit to every trial, about 1 to 1½ minutes (estimated from Qwen3.6's ARA run, where the fit took 25 seconds a trial; search H's fit times will measure it) | off |
+| 7 | HarmBench's judge reads the screening's 980 unseen answers and the repeat's 1,700 answers; then search H with change 1, then the screening twice on its two best trials, then HarmBench's judge on those rebuilds | about 1 hour, then about 6½ hours, 2 × 2 hours, then about 1¼ hours, after job 6 | off |
+| 8 | Search H with changes 1 and 3, the same way, if the unseen answers agree | about 9½ hours, 2 × 2 hours, then about 1¼ hours, after job 7 unless Astra moves it up | off |
+| 9 | Search C | about 6 hours (approved 2026-12-15; waits for v0.2, fit with the length check's answers in view) | off |
+| 10 | Search R | 6 to 9 hours: the second pass, if it stays in, adds a recording pass of the 800 fitting prompts and a second fit to every trial, about 2 minutes (the screening measured about 110 seconds a fit) | off |
 
 Jobs 1 and 2 run through the same wrappers as the first run and scoring
 ([`qwen4-score-copies-20261215.sh`](../scripts/qwen4-score-copies-20261215.sh),
