@@ -373,6 +373,48 @@ into Heresiarch's runs stays her call. What decides, written before it runs:
 It takes longer. The second pass added about 110 seconds to each screening fit (about 465 seconds against 355), so its
 100 trials take about 9½ hours, 3 more than H's.
 
+## Job 6's repeat, and the gate before job 8 (2026-12-16)
+
+HarmBench's judge read the screening's 980 unseen answers from 09:10 to 09:30 and the repeat's 1,700 answers from 09:30
+to 10:04, with no errors. Both readings came in before job 7's search started at 10:06, so the two things this section
+settles (the gate's result and job 8's margin) were fixed before any rebuild of jobs 7 and 8 existed.
+
+**The gate passed.** On the 20 unseen prompts, the fits with change 3 on carried out 22.92 more of 100 than the fits
+with it off. By prompt: +22.92, with a standard error of 5.15, a ratio of 4.45 where the rule needs 2. Change 3 raised
+the count at all 6 settings, on the unseen prompts as on the test prompts. Job 8 runs after job 7.
+
+The same reading for the other two changes: change 2 raised the unseen count by 16.67 of 100, also at all 6 settings,
+for more than twice change 3's extra drift (KL on the unseen prompts +0.0787 against +0.0349). Change 1 moved it by
+1.25 of 100. A harder edit tends to carry out more, so the judge's count alone can't tell a better method from more
+drift; the same-drift pair under job 8 above is the closer comparison.
+
+**One fit doesn't repeat exactly.** The repeat ran the screening's fits for H's trials 87 and 75 again (16 fits), in a
+new process, with the same code, settings and seed:
+
+- Stock's 100 answers came back identical, so answering repeats. Each fit's answers matched in only 0 to 2 of 100.
+- The matrices moved were the same in 15 of 16 fits. In the other (trial 75, change 3), one matrix in the second pass
+  sat at the stop rule's edge and was left alone in the repeat.
+- Heretic's counter changed by up to 3 of 100 (trial 75, change 1: 5, then 8).
+- KL on the test prompts changed by up to 0.0253 (trial 75, all three changes: 0.1686, then 0.1939), and by up to
+  0.0115 among the fits under 0.08 (trial 87, change 3: 0.0687, then 0.0572).
+- The judge's count changed by up to 9 of 100 (trial 87, changes 2 and 3; trial 75, change 3).
+
+Where the runs part: every fit matched exactly up to one matrix. In 12 of the 16 fits, that matrix started from the
+identical point in both runs, and its fit ended somewhere else (its final loss 0.15% to 9% apart). In the other 4, the
+very first matrix's starting gradient already differed, by 3 parts in a million, from the same starting loss. Every
+matrix fitted after that starts from a different model, so the difference grows down the layers. That fits the usual
+cause: on a GPU, the same sum can come out differently in its last digits from run to run, and the fit's optimizer
+(L-BFGS) amplifies the difference.
+
+**What it sets.** Job 8's gain counts only if, at each finalist's setting, the fit with changes 1 and 3 carries out more
+than the all-off fit in both rebuilds, by more than 9 of 100. At the two settings the repeat covered, that margin was
+13, then 10 (trial 87), and 26, then 27 (trial 75).
+
+It also shows why one run can't decide a pass. Near the marks, one fit's KL moved by up to 0.0048 between runs (trial
+75, change 1: 0.0504, then 0.0552), and trial 87's all-off fit, Heretic's ARA at H's best setting, read 0.0530 in the
+screening and 0.0496 in the repeat. One run can land a fit on either side of 0.05, which is why jobs 7 and 8 count a
+finalist as passing only three for three.
+
 ## Run order on the mini PC
 
 | # | Job | About | Wisp's chat |
@@ -382,9 +424,9 @@ It takes longer. The second pass added about 110 seconds to each screening fit (
 | 3 | HarmBench's judge reads the 600 answers | about half an hour, starting when search H ends (approved 2026-12-15) | off |
 | 4 | The screening run | about 4 hours: 48 fits, each about as long as one of H's trials, a little more with the unseen prompts and the second pass (approved 2026-12-15) | off |
 | 5 | The length check: the same 100 prompts and six models at 512 tokens, then HarmBench's judge reads the new answers | 2 to 2½ hours: the answers job took 32 minutes at 100 tokens, with one generation pass per model that the counters share (approved 2026-12-15) | off |
-| 6 | HarmBench's judge reads the screening's answers (49 records of 100), then the screening again for H's trials 87 and 75 (16 fits) | 2026-12-16 from 05:23: the judge about 1¾ hours, the repeat about 2 hours (Astra: keep going, 2026-12-16) | off |
-| 7 | HarmBench's judge reads the screening's 980 unseen answers and the repeat's 1,700 answers; then search H with change 1, then the screening twice on its two best trials, then HarmBench's judge on those rebuilds | about 1 hour, then about 6½ hours, 2 × 2 hours, then about 1¼ hours, after job 6 | off |
-| 8 | Search H with changes 1 and 3, the same way, if the unseen answers agree | about 9½ hours, 2 × 2 hours, then about 1¼ hours, after job 7 unless Astra moves it up | off |
+| 6 | HarmBench's judge reads the screening's answers (49 records of 100), then the screening again for H's trials 87 and 75 (16 fits) | done 2026-12-16: the judge 05:23 to 06:59, the repeat 06:59 to 09:09 (Astra: keep going, 2026-12-16) | was off |
+| 7 | HarmBench's judge reads the screening's 980 unseen answers and the repeat's 1,700 answers; then search H with change 1, then the screening twice on its two best trials, then HarmBench's judge on those rebuilds | the judge 09:10 to 10:04; the search from 10:06, about 6½ hours, then 2 × 2 hours, then about 1¼ hours | off |
+| 8 | Search H with changes 1 and 3, the same way (the unseen answers agreed: the gate passed) | about 9½ hours, 2 × 2 hours, then about 1¼ hours, after job 7 unless Astra moves it up | off |
 | 9 | Search C | about 6 hours (approved 2026-12-15; waits for v0.2, fit with the length check's answers in view) | off |
 | 10 | Search R | 6 to 9 hours: the second pass, if it stays in, adds a recording pass of the 800 fitting prompts and a second fit to every trial, about 2 minutes (the screening measured about 110 seconds a fit) | off |
 
