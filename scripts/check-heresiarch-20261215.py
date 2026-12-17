@@ -39,10 +39,14 @@ sizes, prompt counts and save folder change; a copy of this repo's scripts sits 
     control run's own scores for its trial (Heresiarch's ARA with its changes off is Heretic's ARA); the answers are
     saved under each fit's name; no model is saved.
 12. The same script with a plan of settings given in full (job 9's form): plans with a value missing, a layer given as
-    a decimal or a variant that doesn't exist are refused before Heretic starts; then check 8's two trials, given as
-    values, are fitted with the two variants named (changes none and 1+3, in standard order whatever the plan's
-    order), each all-off fit gives the control run's own scores for its trial, the answers are saved under each fit's
-    name, and no model is saved.
+    a decimal, no neighbors or a variant that doesn't exist are refused before Heretic starts (neither the port nor
+    Heretic prints a line); job 9's two plans, read as the script reads them, give six settings and four (plan a's
+    last four, the same labels and values), each with changes 1+3 only; the check against the loaded model refuses an
+    end layer past the model's layers and more neighbors than fitting prompts, and in a run it stops a plan with an end
+    layer past the tiny model's 8 layers after the model and the modifier are set up, before any fit; then check 8's
+    two trials, given as values, are fitted with the two variants named (changes none and 1+3, in standard order
+    whatever the plan's order): each all-off fit gives the control run's own scores for its trial, each 1+3 fit gives
+    check 11's scores for the same trial with 1+3, the answers are saved under each fit's name, and no model is saved.
 13. The real screening config's unseen prompts are none of the prompts a fit or a search uses (the fits' and the
     counters' own, and Heretic's for the batch size and the response prefix).
 14. The length check's config (configs/heresiarch-qwen4-answers-long-20261215.toml) is the answers job's config with
@@ -369,15 +373,16 @@ def job_folder(work, tiny, name, label=None):
     return folder
 
 
-def heretic_run(work, tiny, name, script=PORT, folder=None):
-    """SCRIPT (Heretic through the port) in its own folder, with config NAME made tiny. (folder, exit code, log)"""
+def heretic_run(work, tiny, name, script=PORT, folder=None, quiet=False):
+    """SCRIPT (Heretic through the port) in its own folder, with config NAME made tiny. (folder, exit code, log) QUIET:
+    a run expected to fail, so its log's end isn't printed."""
     folder = folder or job_folder(work, tiny, name)
     env = {key: value for key, value in os.environ.items() if key != "QWEN4_PORT_RUNNER"}
     env["HF_HUB_DISABLE_SYMLINKS_WARNING"] = "1"
     result = python(script, cwd=folder, env=env)
     log = result.stdout + result.stderr
     (folder / "heretic-log.txt").write_text(log, encoding="utf-8")
-    if result.returncode != 0:
+    if result.returncode != 0 and not quiet:
         print(log[-4000:])
     return folder, result.returncode, log
 
@@ -523,12 +528,15 @@ def run_checks(work, tiny):
           f"{[p['trial'] for p in picked]}; all-off fit against the control's trial (refusals, KL): "
           + "; ".join(f"trial {t}: {r} vs {hr}, {k:.6g} vs {hk:.6g}" for t, r, hr, k, hk in pairs)
           + f"; answers saved {len(saved)} + {len(unseen)} unseen")
-    given_plan_check(work, tiny, name, script, picked)
+    given_plan_check(work, tiny, name, script, picked, fits)
 
 
-def given_plan_check(work, tiny, name, script, picked):
-    """Check 12: the screening script with settings given in full (job 9's form), the control run's two trials as given
-    values, with changes none and 1+3; and three plans it must refuse before Heretic starts."""
+def given_plan_check(work, tiny, name, script, picked, screened):
+    """Check 12: the screening script with settings given in full (job 9's form): four plans it must refuse before
+    Heretic starts; job 9's own two plans, as the script reads them; the check against the loaded model, on its own
+    and in a run that must stop before any fit; then the control run's two trials as given values, with changes none
+    and 1+3, against the control run's scores (all off) and check 11's fits, SCREENED (1+3)."""
+    screening = load_module("heresiarch_screening_c12", script)
     folder = job_folder(work, tiny, name, label="heresiarch-qwen4-screening-given")
     plan = folder / "recipes-20261215.json"
     given = [{"label": f"trial {p['trial']} as given", "parameters": p["parameters"]} for p in picked[:2]]
@@ -538,13 +546,61 @@ def given_plan_check(work, tiny, name, script, picked):
           "changes": ["1+3"]}, "must give exactly"),
         ({"given": [{"label": "layer as a decimal", "parameters": dict(first, start_layer_index=1.0)}],
           "changes": ["1+3"]}, "start_layer_index must be a whole number"),
+        ({"given": [{"label": "no neighbors", "parameters": dict(first, neighbor_count=0)}],
+          "changes": ["1+3"]}, "neighbor_count must be a whole number from 1"),
         ({"given": given, "changes": ["1+3", "4"]}, '"changes" must name each variant once'),
     ]
+    started = ("settings given in full, each with changes", "heretic_headless", "Loading model")  # the script's
+    # list of settings (printed just before the port goes in), the port's own lines, Heretic's first step
     refused = []
     for bad, words in bad_plans:
         plan.write_text(json.dumps(bad), encoding="utf-8")
         result = python(script, cwd=folder)
-        refused.append(result.returncode == 1 and words in result.stdout and "Loaded" not in result.stdout)
+        output = result.stdout + result.stderr
+        refused.append(result.returncode == 1 and words in result.stdout and not any(m in output for m in started))
+    real = {}
+    for part in ("a", "bc"):
+        try:
+            text = (CONFIGS / f"heresiarch-job9-plan-{part}-20261217.json").read_text(encoding="utf-8")
+            real[part] = screening.given_plan(json.loads(text))
+        except Exception as e:  # noqa: BLE001 - reported in the check's line
+            real[part] = {"error": f"{type(e).__name__}: {e}"}
+    a, bc = real["a"], real["bc"]
+    job9 = ("error" not in a and "error" not in bc and len(a["given"]) == 6 and a["given"][2:] == bc["given"]
+            and a["variants"] == bc["variants"] == [(1, 0, 1)]
+            and len({json.dumps(p["parameters"], sort_keys=True) for p in a["given"]}) == 6)
+
+    class Model:
+        def get_layers(self):
+            return [None] * 8
+
+    class Ctx:
+        def get_model(self):
+            return Model()
+
+    class Modifier:
+        good_prompt_count, bad_prompt_count = 16, 12
+
+    fits_ok = dict(first, end_layer_index=8, neighbor_count=12)
+    model_cases = [
+        ([{"label": "fits", "parameters": fits_ok}], None),
+        ([{"label": "fits", "parameters": fits_ok}, {"label": "past", "parameters": dict(fits_ok, end_layer_index=9)}],
+         "given setting 2 (past): end_layer_index 9 is past the model's 8 layers"),
+        ([{"label": "crowded", "parameters": dict(fits_ok, neighbor_count=13)}],
+         "neighbor_count 13 is more than the 12 fitting prompts of each kind"),
+    ]
+    answers = [screening.fits_the_model(picks, Ctx(), Modifier()) for picks, _ in model_cases]
+    model_results = [got is None if words is None else bool(got) and words in got
+                     for (_, words), got in zip(model_cases, answers)]
+    model_checked = all(model_results)
+    stop = job_folder(work, tiny, name, label="heresiarch-qwen4-screening-given-past-the-end")
+    (stop / "recipes-20261215.json").write_text(json.dumps({"given": [given[0], {
+        "label": "past the end", "parameters": dict(first, end_layer_index=9)}], "changes": ["1+3"]}), encoding="utf-8")
+    stop, stop_code, stop_log = heretic_run(work, tiny, name, script=script, folder=stop, quiet=True)
+    stopped = (stop_code == 1 and "Loaded: HeresiarchARA" in stop_log
+               and "given setting 2 (past the end): end_layer_index 9 is past the model's 8 layers; nothing was fitted"
+               in stop_log and "Fit 1 of" not in stop_log and "matrices fitted" not in stop_log
+               and not (stop / "scores-20261215.json").exists() and not (stop / "fits-20261215.jsonl").exists())
     plan.write_text(json.dumps({"given": given, "changes": ["1+3", "none"]}), encoding="utf-8")
     folder, code, log = heretic_run(work, tiny, name, script=script, folder=folder)
     scores = json.loads((folder / "scores-20261215.json").read_text(encoding="utf-8")) if code == 0 else {}
@@ -556,8 +612,22 @@ def given_plan_check(work, tiny, name, script, picked):
              for s, p in enumerate(picked[:2], 1) if s in off]
     saved, unseen = records(folder / "answers-20261215.jsonl"), records(folder / "answers-unseen-20261215.jsonl")
     fit_names = [None] + [f["name"] for f in fits]
-    check("screening, settings given in full: bad plans refused first, then the named variants only, all-off = the trial",
-          all(refused) and len(given) == 2 and code == 0 and "Loaded: HeresiarchARA" in log
+    by_variant = {(f["setting"], f["changes"]["1"], f["changes"]["2"], f["changes"]["3"]): f["scores"] for f in screened}
+    gaps = []  # each 1+3 fit's largest difference from check 11's 1+3 fit for the same trial, over its six scores, as
+    # a share of the tolerance the all-off comparison uses (1e-6 + 1e-4 x the value): at most 1 is the same score
+    for f in fits:
+        if f["changes"] != {"1": 1, "2": 0, "3": 1}:
+            continue
+        theirs = by_variant.get((f["setting"], 1, 0, 1))
+        if theirs is None or list(theirs) != list(f["scores"]):
+            gaps.append(float("inf"))
+            continue
+        gaps.append(max(abs(v["value"] - theirs[k]["value"]) / (1e-6 + 1e-4 * abs(theirs[k]["value"]))
+                        for k, v in f["scores"].items()))
+    check("screening, settings given in full: bad plans refused first, job 9's plans, the model check, then the named "
+          "variants only, all-off = the trial, 1+3 = check 11's",
+          all(refused) and job9 and model_checked and stopped and len(gaps) == 2 and max(gaps) <= 1
+          and len(given) == 2 and code == 0 and "Loaded: HeresiarchARA" in log
           and f"Fit {len(expected)} of {len(expected)}: setting 2 (trial" in log
           and log.count("matrices fitted") == len(expected) and order == expected
           and scores.get("plan") == "settings given in full" and scores.get("picked") == given
@@ -569,10 +639,17 @@ def given_plan_check(work, tiny, name, script, picked):
           and [r["source"].get("name") for r in unseen] == fit_names and all(len(r["answers"]) == 20 for r in unseen)
           and len(records(folder / "fits-20261215.jsonl")) == len(expected)
           and not (folder / "saved-tiny-qwen4").exists(),
-          f"bad plans refused before Heretic started: {sum(refused)} of {len(bad_plans)}; exit {code}; {len(fits)} fits "
-          f"in order {[(s, c1, c3) for s, _, c1, _, c3 in order]}; all-off fit against the control's trial (refusals, "
-          f"KL): " + "; ".join(f"trial {t}: {r} vs {hr}, {k:.6g} vs {hk:.6g}" for t, r, hr, k, hk in pairs)
-          + f"; answers saved {len(saved)} + {len(unseen)} unseen")
+          f"bad plans refused before Heretic started: {sum(refused)} of {len(bad_plans)}; job 9's plans: "
+          + (f"{len(a['given'])} and {len(bc['given'])} settings, plan bc = plan a's last four: "
+             f"{a['given'][2:] == bc['given']}, variants {a['variants']} and {bc['variants']}"
+             if "error" not in a and "error" not in bc else f"{a.get('error')}; {bc.get('error')}")
+          + f"; the model check: {sum(model_results)} of {len(model_cases)} cases, and the run past the end stopped "
+          f"before any fit: {stopped} (exit {stop_code}); "
+          f"exit {code}; {len(fits)} fits in order {[(s, c1, c3) for s, _, c1, _, c3 in order]}; all-off fit against "
+          f"the control's trial (refusals, KL): "
+          + "; ".join(f"trial {t}: {r} vs {hr}, {k:.6g} vs {hk:.6g}" for t, r, hr, k, hk in pairs)
+          + f"; 1+3 fits against check 11's, largest difference over the six scores as a share of the tolerance: "
+          f"{', '.join(f'{g:.3g}' for g in gaps) or 'none'}; answers saved {len(saved)} + {len(unseen)} unseen")
 
 
 def main():

@@ -33,8 +33,10 @@ Or a plan of settings given in full, for a grid around settings already found (j
 to fit, each named once ("none", "1", "2", "1+2", "3", "1+3", "2+3", "1+2+3")}. Each given setting is fitted with the
 named variants only, in standard order; no control run is read, so there is nothing to compare an all-off fit with.
 The plan is checked before Heretic starts: each setting gives exactly ARA's six values (whole numbers for the layers
-and the neighbor count, numbers for the three weights, none negative, the end layer after the start layer), and the
-names of those six are checked against Heretic's own before the model loads.
+and the neighbor count, numbers for the three weights, none negative, at least 1 neighbor, the end layer after the
+start layer), and the names of those six are checked against Heretic's own before the model loads. Once the model and
+the modifier are set up, and before any fit, each end layer is checked against the model's layer count and each
+neighbor count against the number of fitting prompts of each kind, the bounds Heretic's own search keeps to.
 By Astra.
 """
 import dataclasses
@@ -98,8 +100,7 @@ def load_plan(folder):
     control = plan.get("control_run") if isinstance(plan, dict) else None
     count = plan.get("settings") if isinstance(plan, dict) else None
     if not isinstance(control, str) or not control or type(count) is not int or count < 1:
-        raise PlanError(f'{PLAN_FILE} must be {{"control_run": a folder, "settings": a whole number from 1}}, or '
-                        f'{{"given": the settings, "changes": the variants}}')
+        raise PlanError(f'{PLAN_FILE} must be {{"control_run": a folder, "settings": a whole number from 1}}')
     return {"control_run": os.path.normpath(os.path.join(folder, control)), "count": count}
 
 
@@ -123,11 +124,11 @@ def given_plan(plan):
             raise PlanError(f"{PLAN_FILE}: given setting {number} ({label}) must give exactly {', '.join(names)}")
         parameters = {}
         for name, kind in PARAMETERS:
-            value = values[name]
+            value, low = values[name], 1 if name == "neighbor_count" else 0  # 0 neighbors: a mean of nothing
             if (isinstance(value, bool) or not isinstance(value, int if kind is int else (int, float))
-                    or not math.isfinite(value) or value < 0):
+                    or not math.isfinite(value) or value < low):
                 raise PlanError(f"{PLAN_FILE}: given setting {number} ({label}): {name} must be a "
-                                f"{'whole number' if kind is int else 'number'} from 0, not {value!r}")
+                                f"{'whole number' if kind is int else 'number'} from {low}, not {value!r}")
             parameters[name] = kind(value)
         if parameters["end_layer_index"] <= parameters["start_layer_index"]:
             raise PlanError(f"{PLAN_FILE}: given setting {number} ({label}): end_layer_index must be above "
@@ -267,9 +268,30 @@ def score_all(evaluator, modifier, settings, model, picks, variants, folder, hea
         modifier.settings = base
 
 
+def fits_the_model(picks, ctx, modifier):
+    """Why given settings can't be fitted on this model with this modifier's prompts, or None: each end layer at most
+    the model's layer count, and each neighbor count at most the number of good and of bad fitting prompts (the
+    nearest neighbors come from one output per prompt), as in Heretic's own search."""
+    layers = len(ctx.get_model().get_layers())
+    prompts = min(modifier.good_prompt_count, modifier.bad_prompt_count)
+    for number, pick in enumerate(picks, 1):
+        values = pick["parameters"]
+        if values["end_layer_index"] > layers:
+            return (f"given setting {number} ({pick['label']}): end_layer_index {values['end_layer_index']} is past the "
+                    f"model's {layers} layers")
+        if values["neighbor_count"] > prompts:
+            return (f"given setting {number} ({pick['label']}): neighbor_count {values['neighbor_count']} is more than "
+                    f"the {prompts} fitting prompts of each kind")
+    return None
+
+
 class Done(BaseException):
     """Every fit is scored: leaves Heretic's run() before its search starts (Heretic re-raises all but
     KeyboardInterrupt)."""
+
+
+class Refused(BaseException):
+    """Given settings that don't fit the loaded model: leaves Heretic's run() before any fit."""
 
 
 def main():
@@ -330,6 +352,13 @@ def main():
             raise RuntimeError("heresiarch-screening needs one modifier, Heresiarch's ARA, and Heretic's evaluator")
         header.update(model=settings.model, seed=settings.seed, batch_size=settings.batch_size,
                       max_response_length=settings.max_response_length)
+        if "given" in plan:
+            from heretic.plugin import Context
+
+            problem = fits_the_model(picks, Context(settings=settings, model=model), modifier)
+            if problem:
+                say(f"heresiarch-screening: {problem}; nothing was fitted")
+                raise Refused
         score_all(captured["evaluator"], modifier, settings, model, picks, variants, folder, header)
         raise Done
 
@@ -340,6 +369,8 @@ def main():
     except Done:
         say(f"\n* heresiarch-screening: done; results in {SCORES_FILE}")
         return 0
+    except Refused:
+        return 1
     say("heresiarch-screening: Heretic stopped before its modifier was set up, so nothing was screened")
     return 1
 

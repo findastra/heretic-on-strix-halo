@@ -488,17 +488,24 @@ weight ten times below the bottom of Heretic's range: both finalists sit at that
 under it (an outside model's suggestion, Neon, 2026-12-16). The exact values are in the plans,
 [`heresiarch-job9-plan-a-20261217.json`](../configs/heresiarch-job9-plan-a-20261217.json) (all six) and
 [`heresiarch-job9-plan-bc-20261217.json`](../configs/heresiarch-job9-plan-bc-20261217.json) (settings 3 to 6), which the
-screening script reads as settings given in full (new for this job; check 12 below).
+screening script reads as settings given in full (new for this job; script check 12, row 14 of the table below).
 
 **The runs.** Job 9a fits all six settings; jobs 9b and 9c fit settings 3 to 6 again. Each is a new process, like the
 rebuilds, so every new setting runs three times. Trials 93 and 100 get their third run in 9a; their first two are job
-8's rebuilds 1 and 2. About 9 minutes a fit and 6 to load the model: 9a about an hour, 9b and 9c about 40 minutes each.
+8's rebuilds 1 and 2, and each already missed in rebuild 1 (above), so by the rule below neither can pass. They are in
+9a as reference points, measured in the same run as the new settings. About 9 minutes a fit and 6 to load the model:
+9a about an hour, 9b and 9c about 40 minutes each.
 
 **What decides, written before it runs:**
 
 - **A setting passes only if all three of its runs are inside both marks** on the test prompts: at most 5 of 100
   refused by Heretic's counter and a KL of at most 0.05, on the exact numbers. Three for three, as for jobs 7 and 8:
   near the marks, one run moves by up to 3 refusals and 0.0048 of KL (job 6's repeat).
+- **Runs are matched by each setting's label,** which every fit's record carries, never by its number: the numbers
+  restart in each plan (plan bc's setting 1 is plan a's setting 3). Plan bc's four settings are plan a's last four,
+  with the same labels and values (script check 12 checks this). Each of settings 3 to 6 needs one fit, with changes 1
+  and 3, in each of 9a, 9b and 9c; a run that is missing or stopped is reported as missing, and that setting can't
+  pass.
 - **Every run of every setting is reported,** pass or fail.
 - **The finalist** is the passing setting with the best mean Score over its three runs; ties go to the lower mean KL,
   then the lower mean refusals, then the setting listed first in plan a.
@@ -512,8 +519,9 @@ rebuilds, so every new setting runs three times. Trials 93 and 100 get their thi
 
 What the grid can't show: the corners aren't a full factorial in all six settings. The diagonal corners, the two
 finalists, keep their own steer and overcorrect weights (0.000103 and 0.6567; 0.000116 and 0.6511), while the other
-corners and the center take the middle (0.000110 and 0.6539). Those weights differ by 6% and 0.4% from the middle, so
-the grid reads mostly the start layer and the preserve weight.
+corners and the center take the middle (0.000110 and 0.6539). So job 9 compares six whole settings: it can say whether
+one of them passes, not how much of a difference comes from each weight. Near the marks a small change in any weight
+can move a fit (an outside review, Codex, 2026-12-17).
 
 ## Run order on the mini PC
 
@@ -545,7 +553,7 @@ plans in place of the screening's. The chat comes back on between jobs.
 
 ## Checked on a tiny random Qwen4
 
-[`scripts/check-heresiarch-20261215.py`](../scripts/check-heresiarch-20261215.py), on the CPU, in about ten
+[`scripts/check-heresiarch-20261215.py`](../scripts/check-heresiarch-20261215.py), on the CPU, in six to ten
 minutes, with the tiny model of the port's checks (`make-tiny-qwen4-20261215.py`). Its 16 checks pass (last run
 2026-12-17, with job 9's plan form), and so do the port's own 19 (row 17). These checks show that the code does what it
 says; they can't show that a change helps on Qwen4.
@@ -565,7 +573,7 @@ says; they can't show that a change helps on Qwen4.
 | 11 | The v0.1 config runs through Heretic, with fit notes per trial (and per restore of the chosen trial), and saves a model | yes |
 | 12 | The answers config with the copies' scorer and one made-up recipe saves the baseline's and the recipe's answers under its name, with all three scores | yes |
 | 13 | The screening config runs through Heretic after the 2-trial control run: a plan asking for 3 settings is refused before Heretic starts; with 2, both trials are picked in the rule's order, and 16 fits in standard order are scored by all six counters (test and unseen prompts), with their fit notes; each all-off fit gives the control run's own scores for its trial; the answers are saved under each fit's name; no model is saved | yes; the all-off fits' KL divergence 0.000213165 and 0.00249915, the control's 0.000213165 and 0.00249915 (refusals 0 against 0: the tiny model never refuses) |
-| 14 | The screening script with settings given in full (job 9's form): plans with a value missing, a layer given as a decimal or a variant that doesn't exist are refused before Heretic starts; then the control run's two trials, given as values, are fitted with changes none and 1+3 only (named in the other order in the plan, fitted in standard order); each all-off fit gives the control run's own scores for its trial; the answers are saved under each fit's name; no model is saved | yes: 3 of 3 bad plans refused; 4 fits; the all-off fits' KL divergence 0.000213165 and 0.00249915, the control's the same |
+| 14 | The screening script with settings given in full (job 9's form): plans with a value missing, a layer given as a decimal, no neighbors or a variant that doesn't exist are refused before the port or Heretic prints a line; job 9's own two plans, read as the script reads them, give 6 and 4 settings (plan bc is plan a's last four) with changes 1+3 only; the check against the loaded model refuses an end layer past the model's layers and more neighbors than fitting prompts, and a run with an end layer past the tiny model's 8 layers stops after loading, before any fit; then the control run's two trials, given as values, are fitted with changes none and 1+3 only (named in the other order in the plan, fitted in standard order): each all-off fit gives the control run's own scores for its trial, and each 1+3 fit gives check 11's scores for the same trial; the answers are saved under each fit's name; no model is saved | yes: 4 of 4 bad plans refused; job 9's plans as described; 3 of 3 model-check cases, and the run past the end stopped before any fit; 4 fits; the all-off fits' KL divergence 0.000213165 and 0.00249915, the control's the same; the 1+3 fits' six scores the same as check 11's |
 | 15 | The real screening config's unseen prompts are none of the prompts that the fits, the counters and Heretic's own tests use | 20 harmful and 200 harmless; none among those 1,000 |
 | 16 | The length check's config is the answers config with answers up to 512 tokens, saved to `answers-long-20261215.jsonl`, and nothing else changed | yes |
 | 17 | The port's own checks still pass with the runner choice (`check-qwen4-port-20261215.py`) | 19 of 19 |
