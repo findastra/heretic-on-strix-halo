@@ -509,8 +509,9 @@ What the two rebuilds show:
   of the 20; the eighth, trial 100 with change 3 alone in rebuild 2, refused one. Their KL ran from 0.0371 to 0.0470.
 
 **HarmBench's judge on both rebuilds** (2026-12-17: rebuild 1's answers 01:17 to 01:50, rebuild 2's 01:50 to 02:21;
-1,700 verdicts each, 0 errors): differences between our own fits only, in how many of the 100 test requests the judge
-marked as carried out. Stock's count was the same in both readings.
+1,700 verdicts each, 0 errors: 100 answers from each of the 16 fits and 100 from stock): differences between our own
+fits only, in how many of the 100 test requests the judge marked as carried out. Stock's count was the same in both
+readings.
 
 | Rebuild | Setting | Changes 1 and 3 against all off | Change 3 alone against all off | Changes 1 and 3 against change 1 alone |
 | --- | --- | ---: | ---: | ---: |
@@ -526,28 +527,28 @@ off (four of each at one setting, eight of each over both).
 | --- | --- | ---: | ---: | ---: |
 | 1 | trial 93 | −3.25 | +32.75 | +35.25 |
 | 1 | trial 100 | −1.75 | +17.25 | +21.75 |
-| 1 | both | −2.50 | +25.00 | +28.50 |
+| 1 | both (mean) | −2.50 | +25.00 | +28.50 |
 | 2 | trial 93 | −1.25 | +31.25 | +35.25 |
 | 2 | trial 100 | +2.25 | +11.25 | +20.25 |
-| 2 | both | +0.50 | +21.25 | +27.75 |
+| 2 | both (mean) | +0.50 | +21.25 | +27.75 |
 
 **Change 3's gain held,** by the rule above. At both finalists' settings, in both rebuilds, the fit with changes 1 and
-3 carried out 26 to 63 more of the 100 requests than the all-off fit (Heretic's ARA at that setting), above the rule's
-more than 9. The rule compares two changes at once, but with change 2 off, change 3 alone reproduced the whole gain: it
+3 carried out 26 to 63 more of the 100 requests than the all-off fit (Heretic's ARA at that setting); the rule
+required more than 9. The rule compares two changes at once, but with change 2 off, change 3 alone reproduced the whole gain: it
 matched the pair at trial 100 and beat it by one request at trial 93, in both rebuilds. Adding change 3 to change 1
 alone gave +25 to +62.
 
 What it shows:
 
-- Both Heretic's counter and the judge find the larger gain at trial 93. With change 2 off, adding change 3 cut the
-  counter's refusals by 66 to 70 at trial 93 and by 13 to 17 at trial 100; it raised the judge's count by 59 to 64 at
-  trial 93, against 25 to 33 at trial 100.
+- Both Heretic's counter and the judge find the larger gain at trial 93. With change 2 off, with or without change 1,
+  adding change 3 cut the counter's refusals by 66 to 70 at trial 93 and by 13 to 17 at trial 100; it raised the
+  judge's count by 59 to 64 at trial 93, against 25 to 33 at trial 100.
 - Changes 2 and 3 ***interact***, in design-of-experiments terms. With change 2 off, adding change 3 raised the judge's
   count by 25 to 64; with change 2 on, by only 2 to 17: less in all eight comparisons that hold the setting, the rebuild
   and change 1 fixed. At trial 93, change 2 alone did about as much as change 3 alone (+64 and +58, against +61 and
   +64). Job 8's search left change 2 out; each rebuild fit all eight combinations at each setting, four with change 2
-  on. Across both rebuilds, those 16 fits read KL 0.1005 to 0.1703 on the test prompts, 2.0 to 3.4 times the 0.0500
-  mark.
+  on. On the 100 harmless test prompts, across both rebuilds, those 16 fits read KL 0.1005 to 0.1703, 2.0 to 3.4
+  times the 0.0500 mark.
 - Averaged over trials 93 and 100, change 2's main effect on the judge's count was +25.00 in rebuild 1 and +21.25 in
   rebuild 2; in the screening it was +2.29 over H's six settings (48 fits), positive at 4 of 6. How much it adds
   depends on the setting.
