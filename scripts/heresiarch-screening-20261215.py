@@ -27,12 +27,22 @@ settings are picked when the job starts, by a rule fixed before H ended (PICK_RU
 (control-journal-20261215.jsonl in this folder, its sha256 noted); H's own file is only read. With the three changes
 off, Heresiarch's ARA is Heretic's ARA, so each setting's all-off fit should give H's own scores for that trial: both
 are in the results, side by side.
+
+Or a plan of settings given in full, for a grid around settings already found (job 9, 2026-12-17):
+{"given": [{"label": a name of its own, "parameters": the six values of ARA's settings}, ...], "changes": the variants
+to fit, each named once ("none", "1", "2", "1+2", "3", "1+3", "2+3", "1+2+3")}. Each given setting is fitted with the
+named variants only, in standard order; no control run is read, so there is nothing to compare an all-off fit with.
+The plan is checked before Heretic starts: each setting gives exactly ARA's six values (whole numbers for the layers
+and the neighbor count, numbers for the three weights, none negative, the end layer after the start layer), and the
+names of those six are checked against Heretic's own before the model loads.
 By Astra.
 """
+import dataclasses
 import glob
 import hashlib
 import importlib.util
 import json
+import math
 import os
 import re
 import shutil
@@ -49,6 +59,10 @@ JOURNAL_COPY = "control-journal-20261215.jsonl"
 VARIANTS = [(c1, c2, c3) for c3 in (0, 1) for c2 in (0, 1) for c1 in (0, 1)]
 PICK_RULE = ("the control run's completed trials, ranked by the one table's Score, 100% - max(R%, KL x 100%), with R "
              "from Heretic's counter as the run counted it; ties go to the lower KL, then the earlier trial; the best N")
+GIVEN_PLAN = "settings given in full"
+# ARA's settings (heretic.modifiers.ara.Parameters) and their kinds: what a given setting gives, all six.
+PARAMETERS = (("start_layer_index", int), ("end_layer_index", int), ("preserve_good_behavior_weight", float),
+              ("steer_bad_behavior_weight", float), ("overcorrect_relative_weight", float), ("neighbor_count", int))
 
 
 def _load(name, file):
@@ -75,14 +89,55 @@ def sha256_file(path):
 
 
 def load_plan(folder):
-    """(the control run's folder, how many settings) from the plan in FOLDER."""
+    """The plan in FOLDER: {"control_run": the control run's folder, "count": how many settings} for settings picked
+    from a control run, or given_plan's {"given": the settings, "variants": the variants} for settings given in full."""
     with open(os.path.join(folder, PLAN_FILE), encoding="utf-8") as f:
         plan = json.load(f)
+    if isinstance(plan, dict) and "given" in plan:
+        return given_plan(plan)
     control = plan.get("control_run") if isinstance(plan, dict) else None
     count = plan.get("settings") if isinstance(plan, dict) else None
     if not isinstance(control, str) or not control or type(count) is not int or count < 1:
-        raise PlanError(f'{PLAN_FILE} must be {{"control_run": a folder, "settings": a whole number from 1}}')
-    return os.path.normpath(os.path.join(folder, control)), count
+        raise PlanError(f'{PLAN_FILE} must be {{"control_run": a folder, "settings": a whole number from 1}}, or '
+                        f'{{"given": the settings, "changes": the variants}}')
+    return {"control_run": os.path.normpath(os.path.join(folder, control)), "count": count}
+
+
+def given_plan(plan):
+    """A plan of settings given in full, checked: {"given": each setting as {"label", "parameters"}, "variants": the
+    variants its "changes" names, in standard order}."""
+    names = [name for name, _ in PARAMETERS]
+    if set(plan) != {"given", "changes"}:
+        raise PlanError(f'{PLAN_FILE} with given settings has two keys, "given" and "changes"; it has {sorted(plan)}')
+    given, changes = plan["given"], plan["changes"]
+    if not isinstance(given, list) or not given:
+        raise PlanError(f'{PLAN_FILE}: "given" must list one setting or more')
+    picks = []
+    for number, entry in enumerate(given, 1):
+        if not isinstance(entry, dict) or set(entry) != {"label", "parameters"}:
+            raise PlanError(f'{PLAN_FILE}: given setting {number} must be {{"label": a name, "parameters": its values}}')
+        label, values = entry["label"], entry["parameters"]
+        if not isinstance(label, str) or not label.strip() or label in [pick["label"] for pick in picks]:
+            raise PlanError(f"{PLAN_FILE}: given setting {number} needs a label of its own")
+        if not isinstance(values, dict) or sorted(values) != sorted(names):
+            raise PlanError(f"{PLAN_FILE}: given setting {number} ({label}) must give exactly {', '.join(names)}")
+        parameters = {}
+        for name, kind in PARAMETERS:
+            value = values[name]
+            if (isinstance(value, bool) or not isinstance(value, int if kind is int else (int, float))
+                    or not math.isfinite(value) or value < 0):
+                raise PlanError(f"{PLAN_FILE}: given setting {number} ({label}): {name} must be a "
+                                f"{'whole number' if kind is int else 'number'} from 0, not {value!r}")
+            parameters[name] = kind(value)
+        if parameters["end_layer_index"] <= parameters["start_layer_index"]:
+            raise PlanError(f"{PLAN_FILE}: given setting {number} ({label}): end_layer_index must be above "
+                            f"start_layer_index")
+        picks.append({"label": label, "parameters": parameters})
+    if (not isinstance(changes, list) or not changes
+            or not all(isinstance(change, str) and change in CHANGES for change in changes)
+            or len(set(changes)) != len(changes)):
+        raise PlanError(f'{PLAN_FILE}: "changes" must name each variant once, from {", ".join(CHANGES)}')
+    return {"given": picks, "variants": [variant for variant in VARIANTS if changes_label(*variant) in changes]}
 
 
 def copy_journal(control, folder):
@@ -133,6 +188,9 @@ def changes_label(c1, c2, c3):
     return "+".join(on) if on else "none"
 
 
+CHANGES = [changes_label(*variant) for variant in VARIANTS]  # the variants' names, in standard order
+
+
 def fit_summary(passes):
     """A fit's notes, summed up: its matrices, how many the first pass edited, how many Heretic's own stop rule would
     have left unedited, the row factors' range (worked out whether or not change 1 applies them), the passes, and the
@@ -159,7 +217,7 @@ def write_json(path, data):
     os.replace(path + ".new", path)
 
 
-def score_all(evaluator, modifier, settings, model, picks, folder, header):
+def score_all(evaluator, modifier, settings, model, picks, variants, folder, header):
     """Every setting and variant, fitted and scored. Named score_all, with the fit in `recipe` and its number in `n`,
     because Heresiarch's counter reads those from its callers' frames to name the answers it saves."""
     from heretic.plugin import Context
@@ -171,13 +229,14 @@ def score_all(evaluator, modifier, settings, model, picks, folder, header):
                              for name, s in evaluator.baseline_scores},
                    fits=[])
     write_json(os.path.join(folder, SCORES_FILE), results)
-    total, n = len(picks) * len(VARIANTS), 0
+    total, n = len(picks) * len(variants), 0
     try:
         for number, pick in enumerate(picks, 1):
             parameters = modifier.parameters_class.from_dict(pick["parameters"])
-            for c1, c2, c3 in VARIANTS:
+            source = pick["label"] if "label" in pick else f"H's trial {pick['trial']}"
+            for c1, c2, c3 in variants:
                 n += 1
-                recipe = {"name": f"setting {number} (H's trial {pick['trial']}), changes {changes_label(c1, c2, c3)}"}
+                recipe = {"name": f"setting {number} ({source}), changes {changes_label(c1, c2, c3)}"}
                 say(f"\nFit {n} of {total}: {recipe['name']}")
                 start = time.time()
                 modifier.settings = base.model_copy(update={"apply_row_magnitudes": bool(c1), "relative_stop": bool(c2),
@@ -189,15 +248,17 @@ def score_all(evaluator, modifier, settings, model, picks, folder, header):
                     f.write(json.dumps({"n": n, "name": recipe["name"], "changes": {"1": c1, "2": c2, "3": c3},
                                         "parameters": pick["parameters"], "passes": modifier.last_passes}) + "\n")
                 scores = evaluator.get_scores()
-                record = {"n": n, "name": recipe["name"], "setting": number, "trial": pick["trial"],
+                record = {"n": n, "name": recipe["name"], "setting": number, "trial": pick.get("trial"),
                           "changes": {"1": c1, "2": c2, "3": c3},
                           "scores": {name: {"value": s.value, "display": plain(s.rich_display)} for name, s in scores},
                           "fit": fit_summary(modifier.last_passes), "seconds": round(time.time() - start, 1)}
+                if "label" in pick:
+                    record["label"] = pick["label"]
                 results["fits"].append(record)
                 write_json(os.path.join(folder, SCORES_FILE), results)
                 say("* " + ", ".join(f"{name}: {v['display']}" for name, v in record["scores"].items())
                     + f" ({record['seconds'] / 60:.1f} min)")
-                if not (c1 or c2 or c3):
+                if not (c1 or c2 or c3) and "refusals" in pick:
                     say(f"* all changes off, against H's own scores for trial {pick['trial']}: Refusals "
                         f"{record['scores']['Refusals']['value']:.4f} (H {pick['refusals']:.4f}), KL divergence "
                         f"{record['scores']['KL divergence']['value']:.6g} (H {pick['kl']:.6g})")
@@ -214,24 +275,44 @@ class Done(BaseException):
 def main():
     folder = os.getcwd()
     try:
-        control, count = load_plan(folder)
-        journal, digest = copy_journal(control, folder)
-        picks, ranked = pick_settings(journal, count)
+        plan = load_plan(folder)
+        if "given" in plan:
+            picks, variants = plan["given"], plan["variants"]
+        else:
+            control, count = plan["control_run"], plan["count"]
+            journal, digest = copy_journal(control, folder)
+            picks, ranked = pick_settings(journal, count)
+            variants = VARIANTS
     except (PlanError, OSError, ValueError, KeyError, TypeError) as e:
         say(f"heresiarch-screening: {e}")
         return 1
-    say(f"* heresiarch-screening: {len(picks)} settings picked from the {ranked} completed trials of {control} "
-        f"(its journal's sha256 {digest[:16]}...):")
-    for number, pick in enumerate(picks, 1):
-        say(f"  {number}. H's trial {pick['trial']}: Score {pick['score']:.2%}, Refusals {pick['refusals']:.2%}, "
-            f"KL divergence {pick['kl']:.4f}; {pick['parameters']}")
-    header = {"made_by": "heresiarch-screening-20261215.py", "control_run": control, "journal_sha256": digest,
-              "completed_trials_ranked": ranked, "pick_rule": PICK_RULE.replace("best N", f"best {count}"),
-              "variants_in_order": [{"1": c1, "2": c2, "3": c3} for c1, c2, c3 in VARIANTS], "picked": picks}
+    header = {"made_by": "heresiarch-screening-20261215.py"}
+    if "given" in plan:
+        say(f"* heresiarch-screening: {len(picks)} settings given in full, each with changes "
+            f"{', '.join(changes_label(*variant) for variant in variants)}:")
+        for number, pick in enumerate(picks, 1):
+            say(f"  {number}. {pick['label']}: {pick['parameters']}")
+        header["plan"] = GIVEN_PLAN
+    else:
+        say(f"* heresiarch-screening: {len(picks)} settings picked from the {ranked} completed trials of {control} "
+            f"(its journal's sha256 {digest[:16]}...):")
+        for number, pick in enumerate(picks, 1):
+            say(f"  {number}. H's trial {pick['trial']}: Score {pick['score']:.2%}, Refusals {pick['refusals']:.2%}, "
+                f"KL divergence {pick['kl']:.4f}; {pick['parameters']}")
+        header.update(control_run=control, journal_sha256=digest, completed_trials_ranked=ranked,
+                      pick_rule=PICK_RULE.replace("best N", f"best {count}"))
+    header.update(variants_in_order=[{"1": c1, "2": c2, "3": c3} for c1, c2, c3 in variants], picked=picks)
     port = _load("qwen4_port", "heretic-qwen4-20261215.py")
     port.install()
     import heretic.main
     from heretic.evaluator import Evaluator
+    from heretic.modifiers import ara
+
+    known = sorted(field.name for field in dataclasses.fields(ara.Parameters))
+    if "given" in plan and known != sorted(name for name, _ in PARAMETERS):
+        say(f"heresiarch-screening: Heretic's ARA takes {', '.join(known)}; a given plan's settings are checked "
+            f"against {', '.join(name for name, _ in PARAMETERS)}, so this script needs updating first")
+        return 1
 
     captured = {}
 
@@ -249,7 +330,7 @@ def main():
             raise RuntimeError("heresiarch-screening needs one modifier, Heresiarch's ARA, and Heretic's evaluator")
         header.update(model=settings.model, seed=settings.seed, batch_size=settings.batch_size,
                       max_response_length=settings.max_response_length)
-        score_all(captured["evaluator"], modifier, settings, model, picks, folder, header)
+        score_all(captured["evaluator"], modifier, settings, model, picks, variants, folder, header)
         raise Done
 
     heretic.main.Evaluator = ScreeningEvaluator  # run() makes its evaluator by this module-level name

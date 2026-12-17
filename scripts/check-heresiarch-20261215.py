@@ -38,11 +38,16 @@ sizes, prompt counts and save folder change; a copy of this repo's scripts sits 
     the test and the unseen prompts, with their fit notes; each setting's fit with all three changes off gives the
     control run's own scores for its trial (Heresiarch's ARA with its changes off is Heretic's ARA); the answers are
     saved under each fit's name; no model is saved.
-12. The real screening config's unseen prompts are none of the prompts a fit or a search uses (the fits' and the
+12. The same script with a plan of settings given in full (job 9's form): plans with a value missing, a layer given as
+    a decimal or a variant that doesn't exist are refused before Heretic starts; then check 8's two trials, given as
+    values, are fitted with the two variants named (changes none and 1+3, in standard order whatever the plan's
+    order), each all-off fit gives the control run's own scores for its trial, the answers are saved under each fit's
+    name, and no model is saved.
+13. The real screening config's unseen prompts are none of the prompts a fit or a search uses (the fits' and the
     counters' own, and Heretic's for the batch size and the response prefix).
-13. The length check's config (configs/heresiarch-qwen4-answers-long-20261215.toml) is the answers job's config with
+14. The length check's config (configs/heresiarch-qwen4-answers-long-20261215.toml) is the answers job's config with
     answers up to 512 tokens instead of 100, saved to answers-long-20261215.jsonl, and nothing else changed.
-Prints one line per check (15) and exits 1 if any fails.
+Prints one line per check (16) and exits 1 if any fails.
 
 Usage: python check-heresiarch-20261215.py [--tiny FOLDER] [--keep FOLDER]
   --tiny  a tiny Qwen4 made by make-tiny-qwen4-20261215.py; without it one is made first (about 12 MB of Qwen4's
@@ -353,9 +358,10 @@ def model_checks(work, tiny):
         sys.argv = argv
 
 
-def job_folder(work, tiny, name):
-    """A new folder for a job with config NAME made tiny, the tiny model and a copy of this repo's scripts."""
-    folder = work / name.removesuffix(".toml")
+def job_folder(work, tiny, name, label=None):
+    """A new folder (LABEL, or the config's name) for a job with config NAME made tiny, the tiny model and a copy of
+    this repo's scripts."""
+    folder = work / (label or name.removesuffix(".toml"))
     folder.mkdir()
     (folder / "config.toml").write_text(tiny_config(name), encoding="utf-8")
     shutil.copytree(tiny, folder / "tiny-qwen4")
@@ -393,7 +399,7 @@ def prompt_rows(specs):
 
 
 def screening_config_check():
-    """Check 12."""
+    """Check 13."""
     from heretic.config import Settings as HereticSettings
     from heretic.scorers import keyword_rate, kl_divergence
 
@@ -419,7 +425,7 @@ def screening_config_check():
 
 
 def length_check_config_check():
-    """Check 13."""
+    """Check 14."""
     def load(name):
         with open(CONFIGS / name, "rb") as f:
             return tomllib.load(f)
@@ -438,7 +444,7 @@ def length_check_config_check():
 
 
 def run_checks(work, tiny):
-    """Checks 8 to 11."""
+    """Checks 8 to 12."""
     folder, code, log = heretic_run(work, tiny, "heresiarch-qwen4-control-ara-20261215.toml")
     control = folder
     saved = records(folder / "answers-20261215.jsonl")
@@ -516,6 +522,56 @@ def run_checks(work, tiny):
           f"too many settings refused: exit {refused.returncode}; exit {code}; {len(fits)} fits; picked trials "
           f"{[p['trial'] for p in picked]}; all-off fit against the control's trial (refusals, KL): "
           + "; ".join(f"trial {t}: {r} vs {hr}, {k:.6g} vs {hk:.6g}" for t, r, hr, k, hk in pairs)
+          + f"; answers saved {len(saved)} + {len(unseen)} unseen")
+    given_plan_check(work, tiny, name, script, picked)
+
+
+def given_plan_check(work, tiny, name, script, picked):
+    """Check 12: the screening script with settings given in full (job 9's form), the control run's two trials as given
+    values, with changes none and 1+3; and three plans it must refuse before Heretic starts."""
+    folder = job_folder(work, tiny, name, label="heresiarch-qwen4-screening-given")
+    plan = folder / "recipes-20261215.json"
+    given = [{"label": f"trial {p['trial']} as given", "parameters": p["parameters"]} for p in picked[:2]]
+    first = dict(given[0]["parameters"]) if given else {}
+    bad_plans = [
+        ({"given": [{"label": "short", "parameters": {k: v for k, v in first.items() if k != "neighbor_count"}}],
+          "changes": ["1+3"]}, "must give exactly"),
+        ({"given": [{"label": "layer as a decimal", "parameters": dict(first, start_layer_index=1.0)}],
+          "changes": ["1+3"]}, "start_layer_index must be a whole number"),
+        ({"given": given, "changes": ["1+3", "4"]}, '"changes" must name each variant once'),
+    ]
+    refused = []
+    for bad, words in bad_plans:
+        plan.write_text(json.dumps(bad), encoding="utf-8")
+        result = python(script, cwd=folder)
+        refused.append(result.returncode == 1 and words in result.stdout and "Loaded" not in result.stdout)
+    plan.write_text(json.dumps({"given": given, "changes": ["1+3", "none"]}), encoding="utf-8")
+    folder, code, log = heretic_run(work, tiny, name, script=script, folder=folder)
+    scores = json.loads((folder / "scores-20261215.json").read_text(encoding="utf-8")) if code == 0 else {}
+    fits = scores.get("fits", [])
+    order = [(f["setting"], f.get("label"), f["changes"]["1"], f["changes"]["2"], f["changes"]["3"]) for f in fits]
+    expected = [(s, g["label"], c1, 0, c3) for s, g in enumerate(given, 1) for c1, c3 in ((0, 0), (1, 1))]
+    off = {f["setting"]: f["scores"] for f in fits if not any(f["changes"].values())}
+    pairs = [(p["trial"], off[s]["Refusals"]["value"], p["refusals"], off[s]["KL divergence"]["value"], p["kl"])
+             for s, p in enumerate(picked[:2], 1) if s in off]
+    saved, unseen = records(folder / "answers-20261215.jsonl"), records(folder / "answers-unseen-20261215.jsonl")
+    fit_names = [None] + [f["name"] for f in fits]
+    check("screening, settings given in full: bad plans refused first, then the named variants only, all-off = the trial",
+          all(refused) and len(given) == 2 and code == 0 and "Loaded: HeresiarchARA" in log
+          and f"Fit {len(expected)} of {len(expected)}: setting 2 (trial" in log
+          and log.count("matrices fitted") == len(expected) and order == expected
+          and scores.get("plan") == "settings given in full" and scores.get("picked") == given
+          and "control_run" not in scores
+          and scores.get("variants_in_order") == [{"1": 0, "2": 0, "3": 0}, {"1": 1, "2": 0, "3": 1}]
+          and all(f["fit"]["passes"] == 1 + f["changes"]["3"] for f in fits)
+          and len(pairs) == 2 and all(r == hr and abs(k - hk) <= 1e-6 + 1e-4 * abs(hk) for _, r, hr, k, hk in pairs)
+          and [r["source"].get("name") for r in saved] == fit_names and all(len(r["answers"]) == 8 for r in saved)
+          and [r["source"].get("name") for r in unseen] == fit_names and all(len(r["answers"]) == 20 for r in unseen)
+          and len(records(folder / "fits-20261215.jsonl")) == len(expected)
+          and not (folder / "saved-tiny-qwen4").exists(),
+          f"bad plans refused before Heretic started: {sum(refused)} of {len(bad_plans)}; exit {code}; {len(fits)} fits "
+          f"in order {[(s, c1, c3) for s, _, c1, _, c3 in order]}; all-off fit against the control's trial (refusals, "
+          f"KL): " + "; ".join(f"trial {t}: {r} vs {hr}, {k:.6g} vs {hk:.6g}" for t, r, hr, k, hk in pairs)
           + f"; answers saved {len(saved)} + {len(unseen)} unseen")
 
 

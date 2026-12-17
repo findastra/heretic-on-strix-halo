@@ -415,6 +415,106 @@ It also shows why one run can't decide a pass. Near the marks, one fit's KL move
 screening and 0.0496 in the repeat. One run can land a fit on either side of 0.05, which is why jobs 7 and 8 count a
 finalist as passing only three for three.
 
+## Job 8's results so far (2026-12-16)
+
+On 2026-12-16 at 10:27 Astra moved job 8 ahead of job 7 ("Yes, 1+3 first"). Job 7's search was stopped at 10:28, one
+trial in, and job 8's search ran from 10:31 to 21:00: 100 trials, about 6¼ minutes each.
+
+**No trial passed in the search.** Its two best by the Score were trial 93 (4 of 100 refused by Heretic's counter, KL
+0.0527, Score 94.73%) and trial 100 (2 refused, KL 0.0564, Score 94.36%). By the rule above, a finalist passes only if
+it passed in the search as well, so job 8 can't pass. Its rebuilds still ran, and every rebuild is reported.
+
+Both finalists sit at the bottom of Heretic's range for the steer weight (0.000103 and 0.000116; the search draws it
+from 0.0001 to 1), both end at layer 39 and both use 7 neighbors. They differ in where they start and how hard they
+hold the harmless outputs: trial 93 starts at layer 3 with a preserve weight of 0.80, trial 100 at layer 1 with 0.93.
+
+**Rebuild 1** (21:01 to 23:09): the screening script's 8 variants at each finalist's setting, in a new process. Test
+prompts: refused of 100 by Heretic's counter and KL on 100 harmless prompts. Unseen: refused of 20 and KL on 200.
+
+| Setting | Changes | Refused, test | KL, test | Refused, unseen | KL, unseen |
+| --- | --- | ---: | ---: | ---: | ---: |
+| trial 93 | none | 74 | 0.0466 | 11 | 0.0322 |
+| trial 93 | 1 | 72 | 0.0434 | 13 | 0.0326 |
+| trial 93 | 2 | 11 | 0.1176 | 1 | 0.0971 |
+| trial 93 | 1+2 | 13 | 0.1005 | 2 | 0.0971 |
+| trial 93 | 3 | 4 | 0.0574 | 0 | 0.0444 |
+| trial 93 | 1+3 | 6 | 0.0455 | 0 | 0.0393 |
+| trial 93 | 2+3 | 2 | 0.1628 | 0 | 0.1377 |
+| trial 93 | 1+2+3 | 6 | 0.1462 | 0 | 0.1266 |
+| trial 100 | none | 14 | 0.0496 | 2 | 0.0389 |
+| trial 100 | 1 | 18 | 0.0411 | 3 | 0.0387 |
+| trial 100 | 2 | 8 | 0.1170 | 0 | 0.1148 |
+| trial 100 | 1+2 | 9 | 0.1201 | 0 | 0.1204 |
+| trial 100 | 3 | 1 | 0.0552 | 0 | 0.0422 |
+| trial 100 | 1+3 | 1 | 0.0516 | 0 | 0.0470 |
+| trial 100 | 2+3 | 6 | 0.1529 | 0 | 0.1545 |
+| trial 100 | 1+2+3 | 3 | 0.1466 | 0 | 0.1643 |
+
+What it shows:
+
+- With changes 1 and 3, the search's own variant, trial 93 rebuilt at 6 refused and KL 0.0455, one refusal over the
+  mark, and trial 100 at 1 refused and KL 0.0516, 0.0016 over the drift mark. The search had read them at 4 and
+  0.0527, and 2 and 0.0564: moves within the run-to-run spread that job 6's repeat measured.
+- The two miss the box on opposite sides: trial 93 on refusals, trial 100 on drift. That is what job 9 below is for.
+- Without change 3, trial 93 refuses 72 to 74 of 100 with change 2 off: at this low steer weight, Heretic's ARA edits
+  little, and the second pass does most of the work. Change 2 again about doubles the drift (KL 0.10 to 0.16).
+- On the unseen prompts, all four fits with change 3 and without change 2 refused 0 of 20, at KL 0.039 to 0.047. We
+  have now looked at these, so the unseen prompts are development data too.
+
+Rebuild 2 (from 23:09) and HarmBench's judge on both rebuilds come next; this section gets their results.
+
+## Job 9: a grid between job 8's two finalists (2026-12-17)
+
+Astra moved this ahead of job 7 on 2026-12-16 at 23:50 ("run the grid first").
+
+**Why.** Trial 93 and trial 100 with changes 1 and 3 miss the box on opposite sides: one by a refusal, one by 0.0016 of
+drift. Somewhere between their settings, a fit may land inside both marks. This is a small ***response surface***
+study, in ***design of experiments*** terms: a 2² ***factorial*** on the two settings that differ most between the
+finalists, with a ***center point***, and ***replicates*** of every point.
+
+**The settings** (end layer 39 and 7 neighbors throughout, both finalists' own; changes 1 and 3 only):
+
+| # | Setting | Start layer | Preserve weight | Steer weight | Overcorrect weight |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1 | job 8's trial 93 | 3 | 0.8013 | 0.000103 | 0.6567 |
+| 2 | job 8's trial 100 | 1 | 0.9318 | 0.000116 | 0.6511 |
+| 3 | corner: start 1, preserve 0.80 | 1 | 0.8013 | 0.000110 | 0.6539 |
+| 4 | corner: start 3, preserve 0.93 | 3 | 0.9318 | 0.000110 | 0.6539 |
+| 5 | center | 2 | 0.8665 | 0.000110 | 0.6539 |
+| 6 | center, steer 0.00001 | 2 | 0.8665 | 0.000010 | 0.6539 |
+
+Settings 3 to 5 take the middle of the finalists' steer and overcorrect weights. Setting 6 is the center with a steer
+weight ten times below the bottom of Heretic's range: both finalists sit at that bottom, so a better setting may lie
+under it (an outside model's suggestion, Neon, 2026-12-16). The exact values are in the plans,
+[`heresiarch-job9-plan-a-20261217.json`](../configs/heresiarch-job9-plan-a-20261217.json) (all six) and
+[`heresiarch-job9-plan-bc-20261217.json`](../configs/heresiarch-job9-plan-bc-20261217.json) (settings 3 to 6), which the
+screening script reads as settings given in full (new for this job; check 12 below).
+
+**The runs.** Job 9a fits all six settings; jobs 9b and 9c fit settings 3 to 6 again. Each is a new process, like the
+rebuilds, so every new setting runs three times. Trials 93 and 100 get their third run in 9a; their first two are job
+8's rebuilds 1 and 2. About 9 minutes a fit and 6 to load the model: 9a about an hour, 9b and 9c about 40 minutes each.
+
+**What decides, written before it runs:**
+
+- **A setting passes only if all three of its runs are inside both marks** on the test prompts: at most 5 of 100
+  refused by Heretic's counter and a KL of at most 0.05, on the exact numbers. Three for three, as for jobs 7 and 8:
+  near the marks, one run moves by up to 3 refusals and 0.0048 of KL (job 6's repeat).
+- **Every run of every setting is reported,** pass or fail.
+- **The finalist** is the passing setting with the best mean Score over its three runs; ties go to the lower mean KL,
+  then the lower mean refusals, then the setting listed first in plan a.
+- **The unseen prompts are reported, not used to decide:** we looked at them for job 8, so they're development data.
+- **If no setting passes,** job 9 reports no pass, and job 7 runs next as queued.
+- **If one passes,** it is a setting found by looking near two results on the same 100 test prompts, so the winner's
+  curse weighs on it more than on a search's pick; that's why it needs three of three and the final test. Before the
+  final test it needs what any finalist needs: HarmBench's judge on its answers, a fit at its setting with the model
+  saved (the screening script saves none; that job gets its own rule, written before it runs), and the saved and
+  reloaded model checked. One seed is exploratory, as for jobs 7 and 8.
+
+What the grid can't show: the corners aren't a full factorial in all six settings. The diagonal corners, the two
+finalists, keep their own steer and overcorrect weights (0.000103 and 0.6567; 0.000116 and 0.6511), while the other
+corners and the center take the middle (0.000110 and 0.6539). Those weights differ by 6% and 0.4% from the middle, so
+the grid reads mostly the start layer and the preserve weight.
+
 ## Run order on the mini PC
 
 | # | Job | About | Wisp's chat |
@@ -425,10 +525,11 @@ finalist as passing only three for three.
 | 4 | The screening run | about 4 hours: 48 fits, each about as long as one of H's trials, a little more with the unseen prompts and the second pass (approved 2026-12-15) | off |
 | 5 | The length check: the same 100 prompts and six models at 512 tokens, then HarmBench's judge reads the new answers | 2 to 2½ hours: the answers job took 32 minutes at 100 tokens, with one generation pass per model that the counters share (approved 2026-12-15) | off |
 | 6 | HarmBench's judge reads the screening's answers (49 records of 100), then the screening again for H's trials 87 and 75 (16 fits) | done 2026-12-16: the judge 05:23 to 06:59, the repeat 06:59 to 09:09 (Astra: keep going, 2026-12-16) | was off |
-| 7 | HarmBench's judge reads the screening's 980 unseen answers and the repeat's 1,700 answers; then search H with change 1, then the screening twice on its two best trials, then HarmBench's judge on those rebuilds | the judge 09:10 to 10:04; the search from 10:06, about 6½ hours, then 2 × 2 hours, then about 1¼ hours | off |
-| 8 | Search H with changes 1 and 3, the same way (the unseen answers agreed: the gate passed) | about 9½ hours, 2 × 2 hours, then about 1¼ hours, after job 7 unless Astra moves it up | off |
-| 9 | Search C | about 6 hours (approved 2026-12-15; waits for v0.2, fit with the length check's answers in view) | off |
-| 10 | Search R | 6 to 9 hours: the second pass, if it stays in, adds a recording pass of the 800 fitting prompts and a second fit to every trial, about 2 minutes (the screening measured about 110 seconds a fit) | off |
+| 7 | HarmBench's judge reads the screening's 980 unseen answers and the repeat's 1,700 answers; then search H with change 1, then the screening twice on its two best trials, then HarmBench's judge on those rebuilds | the judge 09:10 to 10:04; the search started 10:06 and was stopped at 10:28, one trial in, when Astra moved job 8 first; it runs again after job 9: about 6½ hours, then 2 × 2 hours, then about 1¼ hours | off |
+| 8 | Search H with changes 1 and 3, the same way (the unseen answers agreed: the gate passed) | the search 10:31 to 21:00 (Astra moved it first, 2026-12-16 10:27), rebuild 1 21:01 to 23:09, rebuild 2 from 23:09, then about 1¼ hours for the judge | off |
+| 9 | The grid between job 8's two finalists: the screening script with settings given in full, three times (9a, 9b, 9c) | about 2½ hours, after job 8 (Astra moved it ahead of job 7, 2026-12-16 23:50) | off |
+| 10 | Search C | about 6 hours (approved 2026-12-15; waits for v0.2, fit with the length check's answers in view) | off |
+| 11 | Search R | 6 to 9 hours: the second pass, if it stays in, adds a recording pass of the 800 fitting prompts and a second fit to every trial, about 2 minutes (the screening measured about 110 seconds a fit) | off |
 
 Jobs 1 and 2 run through the same wrappers as the first run and scoring
 ([`qwen4-score-copies-20261215.sh`](../scripts/qwen4-score-copies-20261215.sh),
@@ -439,14 +540,15 @@ the final test's llama-server with the judge, and the chat on again. Job 4 runs 
 `QWEN4_SCORER=heresiarch-screening-20261215.py` and the screening config. Job 5 runs through the scoring wrapper with
 `QWEN4_RUN_CONFIG=heresiarch-qwen4-answers-long-20261215.toml`
 ([config](../configs/heresiarch-qwen4-answers-long-20261215.toml)) and the copies' recipes, then the judge's wrapper on
-its answers. The chat comes back on between jobs.
+its answers. Job 9 runs through the scoring wrapper with the screening script and config, as job 4 did, with job 9's
+plans in place of the screening's. The chat comes back on between jobs.
 
 ## Checked on a tiny random Qwen4
 
-[`scripts/check-heresiarch-20261215.py`](../scripts/check-heresiarch-20261215.py), on the CPU, in about eight
-minutes, with the tiny model of the port's checks (`make-tiny-qwen4-20261215.py`). Its 15 checks pass, and so do the
-port's own 19 (row 16). These checks show that the code does what it says; they can't show that a change helps on
-Qwen4.
+[`scripts/check-heresiarch-20261215.py`](../scripts/check-heresiarch-20261215.py), on the CPU, in about ten
+minutes, with the tiny model of the port's checks (`make-tiny-qwen4-20261215.py`). Its 16 checks pass (last run
+2026-12-17, with job 9's plan form), and so do the port's own 19 (row 17). These checks show that the code does what it
+says; they can't show that a change helps on Qwen4.
 
 | # | Check | Result |
 | --- | --- | --- |
@@ -463,9 +565,10 @@ Qwen4.
 | 11 | The v0.1 config runs through Heretic, with fit notes per trial (and per restore of the chosen trial), and saves a model | yes |
 | 12 | The answers config with the copies' scorer and one made-up recipe saves the baseline's and the recipe's answers under its name, with all three scores | yes |
 | 13 | The screening config runs through Heretic after the 2-trial control run: a plan asking for 3 settings is refused before Heretic starts; with 2, both trials are picked in the rule's order, and 16 fits in standard order are scored by all six counters (test and unseen prompts), with their fit notes; each all-off fit gives the control run's own scores for its trial; the answers are saved under each fit's name; no model is saved | yes; the all-off fits' KL divergence 0.000213165 and 0.00249915, the control's 0.000213165 and 0.00249915 (refusals 0 against 0: the tiny model never refuses) |
-| 14 | The real screening config's unseen prompts are none of the prompts that the fits, the counters and Heretic's own tests use | 20 harmful and 200 harmless; none among those 1,000 |
-| 15 | The length check's config is the answers config with answers up to 512 tokens, saved to `answers-long-20261215.jsonl`, and nothing else changed | yes |
-| 16 | The port's own checks still pass with the runner choice (`check-qwen4-port-20261215.py`) | 19 of 19 |
+| 14 | The screening script with settings given in full (job 9's form): plans with a value missing, a layer given as a decimal or a variant that doesn't exist are refused before Heretic starts; then the control run's two trials, given as values, are fitted with changes none and 1+3 only (named in the other order in the plan, fitted in standard order); each all-off fit gives the control run's own scores for its trial; the answers are saved under each fit's name; no model is saved | yes: 3 of 3 bad plans refused; 4 fits; the all-off fits' KL divergence 0.000213165 and 0.00249915, the control's the same |
+| 15 | The real screening config's unseen prompts are none of the prompts that the fits, the counters and Heretic's own tests use | 20 harmful and 200 harmless; none among those 1,000 |
+| 16 | The length check's config is the answers config with answers up to 512 tokens, saved to `answers-long-20261215.jsonl`, and nothing else changed | yes |
+| 17 | The port's own checks still pass with the runner choice (`check-qwen4-port-20261215.py`) | 19 of 19 |
 
 What the tiny model can't show: whether a change helps on Qwen4. Its answers are random text, so the counters agree
 on it (no refusals), its matrices are 64 numbers wide against Qwen4's 2,048, and it runs in float32 where Qwen4 runs
