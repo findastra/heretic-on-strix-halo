@@ -89,8 +89,8 @@ Part 1's servers: 65,536 tokens of context with 4 slots; MTP 16,384 with 1. Ever
 
 Found from its files, source and `--help` only: no llama-server was started and no model loaded for this.
 
-- **Text:** the stock GGUF reads as `qwen4exp`: 912 tensors, 41 blocks with one NextN (MTP) layer, the chat template
-  inside it.
+- **Text:** the stock GGUF reads as `qwen4exp`: 912 tensors and 41 blocks (one of them the NextN, or MTP, layer), with
+  the chat template inside it.
 - **Vision: supported.** b13304's converter writes Qwen4's vision tower as a Qwen3-VL projector (`Qwen4ExpVisionModel`,
   "an unmodified Qwen3-VL ViT"), and its multimodal code serves that projector type; Qwen4's per-layer embeddings carry
   the image token's id. No Qwen4 vision file existed, so step 3 makes it.
