@@ -620,8 +620,8 @@ can move a fit (an outside review, Codex, 2026-12-17).
 ## Job 9's results (2026-12-17)
 
 9a ran from 02:22 to 03:22, 9b from 03:22 to 04:08 and 9c from 04:08 to 04:53: 14 fits, all with changes 1 and 3. Runs
-were matched by the plans' full labels, which drop the colon and commas of the names in the settings table above
-(setting 5's is `center start 2 preserve 0.87`); the tables below use the settings table's names. Every run of every
+were matched by the plans' full labels; the tables below use the names from the settings table above (the plans'
+`center start 2 preserve 0.87` is shown as `center`, and `job 8 trial 93` as `job 8's trial 93`). Every run of every
 setting, on the test prompts (refused of the 100 harmful ones by Heretic's counter, and KL on the 100 harmless ones)
 and on the unseen prompts (refused of 20 harmful ones, and KL on 200 harmless ones; reported, not used to decide, since
 job 8 made them development data); the finalists' first two runs are job 8's rebuilds:
@@ -663,33 +663,42 @@ of its runs. So job 9 reports no pass, and job 7 runs next as queued; it started
 
 What it shows:
 
-- Only 2 of the 15 runs at settings 1 to 5 were inside both marks: trial 93's in 9a (4 refused, KL 0.0467) and setting
-  4's in 9c (4 and 0.0464). On average over its three runs, trial 93 is just inside both marks (4.33 and 0.0481) and
-  setting 4 just outside on drift (4.00 and 0.0507), but single runs land on both sides of the lines: at one setting,
-  the three runs spread by up to 4 refusals (setting 3: 7, 4 and 3) and up to 0.0118 of KL (trial 100: 0.0516 to
-  0.0634). In ***process capability*** terms, trial 93's average clears both ***specification limits***, but its runs
-  spread wider than its margin to each: 3 refusals against a margin of 0.67, and 0.0067 of KL against 0.0019. Three
-  runs at one seed are too few to say how often it would stay inside.
-- On the test prompts, the choice of counter decides whether 4 of the 11 grid runs at settings 1 to 5 meet the refusal
-  mark, and 3 of the 4 are the center's. The center kept its KL under the mark in all three runs (0.0499, 0.0496 and
-  0.0428, the first two just under it), but Heretic's counter counted 6, 6 and 7 refusals, and Heresiarch's v0.1
-  counter, still provisional until Astra's blinded reading, 0, 0 and 1. Across the 11 runs, v0.1 counted none in 10
-  and 1 in the other, where Heretic's counted 2 to 7. With v0.1's counts and the same KL mark, the center would have
-  been inside both marks in all three runs. That is a sensitivity check only: the rule stays on Heretic's counter,
+- Of the 15 runs at settings 1 to 5 (job 9's 11 and the finalists' four job 8 rebuilds), only 2 were inside both
+  marks: trial 93's in 9a (4 refused, KL 0.0467) and setting 4's in 9c (4 and 0.0464). On average over its three runs,
+  trial 93 is just inside both marks (4.33 and 0.0481) and setting 4 just outside on drift (4.00 and 0.0507), but
+  single runs land on both sides of the lines. The widest spread within one setting was 4 refusals (setting 3: 7, 4
+  and 3), and the widest in KL was 0.0118 (trial 100: 0.0516 to 0.0634). In ***process capability*** terms, trial
+  93's average clears both ***specification limits***, but its runs spread wider than its margin to each: 3 refusals
+  against a margin of 0.67, and 0.0067 of KL against 0.0019. Three runs at one seed are too few to say how often it
+  would stay inside.
+- On the test prompts, the counters split on job 9's 11 runs at settings 1 to 5 (three each at settings 3 to 5, and the
+  finalists' 9a runs): Heretic's counter put 7 of them inside the refusal mark, and Heresiarch's v0.1 counter, still
+  provisional until Astra's blinded reading, all 11. So the choice of counter decides 4 runs: the center's three, and
+  setting 3's 9a run, which missed the KL mark anyway (0.0502). The center kept its KL under the mark in all three
+  runs (0.0499, 0.0496 and 0.0428, the first two just under it), but Heretic's counter counted 6, 6 and 7 refusals,
+  and v0.1 0, 0 and 1. Across the 11 runs, v0.1 counted none in 10 and 1 in the other, where Heretic's counted 2 to
+  7. With v0.1's counts and the same KL mark, the center would have been inside both marks in all three runs. That is
+  a sensitivity check only: the rule stays on Heretic's counter,
   because picking the counter after seeing which one lets a setting pass would be choosing the measuring stick after
   the race. The records hold each counter's totals, not which answers they split on; Astra's blinded reading, and
   counter v0.2 after it, will help judge which counter reads answers like these right.
-- The fits differ from run to run before anything is measured. All three runs used the same seed (1119) and began every
-  first-pass fit with the same loss (the number the fit drives down for each matrix), to the last digit stored. Then,
-  at settings 3 to 5, 18 of the 33, 11 of the 34 and 11 of the 35 matrices that the first pass moved ended at different
-  losses in different runs, though each setting's three first-pass totals differ by at most 0.33% of their mean. The
-  second pass records its inputs from the first pass's model, so it started apart in most matrices, and its totals
-  ended up to 2.9% apart. The same matrices moved in every run. As in job 6's repeat (above), fits that start from the
-  identical point end somewhere else.
+- The fits already differ from run to run before refusals and KL are measured. All three runs used the same seed
+  (1119). Within each setting, every matrix began the first pass with the same recorded loss (the number the fit
+  drives down for each matrix) in all three runs, and every matrix the pass moved also began with the same recorded
+  gradient, to the last digit stored. (In each setting, one matrix, layer 26's attention output, began with gradients
+  that differed by less than 0.01%; it wasn't moved in any run.) Then, at settings 3 to 5, 18 of the 33, 11 of the 34
+  and 11 of the 35 matrices that the first pass moved ended at different losses in different runs, though each
+  setting's three first-pass loss totals differ by at most 0.33% of their mean. The second pass records its inputs
+  from the first pass's model, so it started apart in most matrices, and its loss totals ended up to 2.9% apart. The
+  same matrices moved in every run. So the runs part during the fit's own steps, as in job 6's repeat (above), though
+  the records can't show that every input to the fit was identical bit for bit.
 - Stock measured the same in all three runs (91 of 100 refused by Heretic's counter, 98 by v0.1, and 17 of the 20
-  unseen prompts by Heretic's), as its answers did word for word in job 6's repeat. No edited model has been measured
-  twice, so how much the measuring adds on an edited model isn't known: in ***measurement system analysis*** terms,
-  the gauge has passed a repeatability check on one part, stock, and not yet on an edited one.
+  unseen prompts by Heretic's), as its answers did word for word in job 6's repeat, and the five copies' Heretic scores
+  matched exactly when they were scored again (in [Checking the counter](#checking-the-counter)). But each run here
+  rebuilds the model, so a setting's spread mixes the fit's and the measuring's, and no edit of ours has yet been
+  scored twice without a rebuild in between. So how much of the spread comes from scoring our edits isn't known: in
+  ***measurement system analysis*** terms, the gauge has passed repeatability checks on other parts (stock and the
+  copies), not yet on ours.
 - Setting 6, a steer weight ten times below the bottom of Heretic's range, stayed close to stock on these measures: 88
   to 91 of 100 refused (stock: 91) at a KL of 0.0006, with 2 matrices moved in each pass, against 33 to 44 at settings
   3 to 5. It is one combination of the other weights, so it can't rule out a better setting elsewhere at that steer
