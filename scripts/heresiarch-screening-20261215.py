@@ -281,7 +281,8 @@ def fits_the_model(picks, ctx, modifier):
                     f"model's {layers} layers")
         if values["neighbor_count"] > prompts:
             return (f"given setting {number} ({pick['label']}): neighbor_count {values['neighbor_count']} is more than "
-                    f"the {prompts} fitting prompts of each kind")
+                    f"the fitting prompts allow ({modifier.good_prompt_count} good and {modifier.bad_prompt_count} bad, "
+                    f"so at most {prompts})")
     return None
 
 

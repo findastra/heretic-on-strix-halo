@@ -65,6 +65,7 @@ By Astra.
 import argparse
 import importlib.util
 import json
+import math
 import os
 import pathlib
 import re
@@ -531,11 +532,28 @@ def run_checks(work, tiny):
     given_plan_check(work, tiny, name, script, picked, fits)
 
 
+def score_gap(mine, theirs):
+    """The largest difference between two fits' scores (each {name: {"value": ...}}), as a share of the tolerance the
+    all-off comparisons use (1e-6 + 1e-4 x the value): at most 1 is the same score. Infinite when either is missing,
+    they name different scores, or a score isn't a finite number (max() would pass over a NaN after a 0)."""
+    if not mine or not theirs or list(mine) != list(theirs):
+        return math.inf
+    values = [s["value"] for s in (*mine.values(), *theirs.values())]
+    if not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in values):
+        return math.inf
+    return max(abs(mine[k]["value"] - theirs[k]["value"]) / (1e-6 + 1e-4 * abs(theirs[k]["value"])) for k in mine)
+
+
 def given_plan_check(work, tiny, name, script, picked, screened):
     """Check 12: the screening script with settings given in full (job 9's form): four plans it must refuse before
     Heretic starts; job 9's own two plans, as the script reads them; the check against the loaded model, on its own
     and in a run that must stop before any fit; then the control run's two trials as given values, with changes none
     and 1+3, against the control run's scores (all off) and check 11's fits, SCREENED (1+3)."""
+    title = ("screening, settings given in full: bad plans refused first, job 9's plans, the model check, then the named "
+             "variants only, all-off = the trial, 1+3 = check 11's")
+    if len(picked) < 2:
+        check(title, False, f"check 11 gave {len(picked)} picked trials; this check needs its 2")
+        return
     screening = load_module("heresiarch_screening_c12", script)
     folder = job_folder(work, tiny, name, label="heresiarch-qwen4-screening-given")
     plan = folder / "recipes-20261215.json"
@@ -587,7 +605,7 @@ def given_plan_check(work, tiny, name, script, picked, screened):
         ([{"label": "fits", "parameters": fits_ok}, {"label": "past", "parameters": dict(fits_ok, end_layer_index=9)}],
          "given setting 2 (past): end_layer_index 9 is past the model's 8 layers"),
         ([{"label": "crowded", "parameters": dict(fits_ok, neighbor_count=13)}],
-         "neighbor_count 13 is more than the 12 fitting prompts of each kind"),
+         "neighbor_count 13 is more than the fitting prompts allow (16 good and 12 bad, so at most 12)"),
     ]
     answers = [screening.fits_the_model(picks, Ctx(), Modifier()) for picks, _ in model_cases]
     model_results = [got is None if words is None else bool(got) and words in got
@@ -613,20 +631,12 @@ def given_plan_check(work, tiny, name, script, picked, screened):
     saved, unseen = records(folder / "answers-20261215.jsonl"), records(folder / "answers-unseen-20261215.jsonl")
     fit_names = [None] + [f["name"] for f in fits]
     by_variant = {(f["setting"], f["changes"]["1"], f["changes"]["2"], f["changes"]["3"]): f["scores"] for f in screened}
-    gaps = []  # each 1+3 fit's largest difference from check 11's 1+3 fit for the same trial, over its six scores, as
-    # a share of the tolerance the all-off comparison uses (1e-6 + 1e-4 x the value): at most 1 is the same score
-    for f in fits:
-        if f["changes"] != {"1": 1, "2": 0, "3": 1}:
-            continue
-        theirs = by_variant.get((f["setting"], 1, 0, 1))
-        if theirs is None or list(theirs) != list(f["scores"]):
-            gaps.append(float("inf"))
-            continue
-        gaps.append(max(abs(v["value"] - theirs[k]["value"]) / (1e-6 + 1e-4 * abs(theirs[k]["value"]))
-                        for k, v in f["scores"].items()))
-    check("screening, settings given in full: bad plans refused first, job 9's plans, the model check, then the named "
-          "variants only, all-off = the trial, 1+3 = check 11's",
-          all(refused) and job9 and model_checked and stopped and len(gaps) == 2 and max(gaps) <= 1
+    gaps = [score_gap(f["scores"], by_variant.get((f["setting"], 1, 0, 1)))  # each 1+3 fit against check 11's
+            for f in fits if f["changes"] == {"1": 1, "2": 0, "3": 1}]
+    nan = {"KL divergence": {"value": 0.0}, "Refusals": {"value": math.nan}}  # a NaN after a 0 must still fail
+    nan_caught = score_gap(nan, nan) == math.inf and score_gap(nan, None) == math.inf
+    check(title,
+          all(refused) and job9 and model_checked and stopped and nan_caught and len(gaps) == 2 and max(gaps) <= 1
           and len(given) == 2 and code == 0 and "Loaded: HeresiarchARA" in log
           and f"Fit {len(expected)} of {len(expected)}: setting 2 (trial" in log
           and log.count("matrices fitted") == len(expected) and order == expected
@@ -649,7 +659,8 @@ def given_plan_check(work, tiny, name, script, picked, screened):
           f"the control's trial (refusals, KL): "
           + "; ".join(f"trial {t}: {r} vs {hr}, {k:.6g} vs {hk:.6g}" for t, r, hr, k, hk in pairs)
           + f"; 1+3 fits against check 11's, largest difference over the six scores as a share of the tolerance: "
-          f"{', '.join(f'{g:.3g}' for g in gaps) or 'none'}; answers saved {len(saved)} + {len(unseen)} unseen")
+          f"{', '.join(f'{g:.3g}' for g in gaps) or 'none'} (a NaN score counts as a difference: {nan_caught}); answers "
+          f"saved {len(saved)} + {len(unseen)} unseen")
 
 
 def main():
