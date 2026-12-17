@@ -497,18 +497,21 @@ What the two rebuilds show:
   move (0.0253). Among the eight fits under a KL of 0.08 in both rebuilds, they differ by up to 3 refusals (both
   finalists with changes 1 and 3) and 0.0118 of KL (trial 100 with changes 1 and 3: 0.0516, then 0.0634), close to the
   repeat's 0.0115 for such fits.
-- What is new is where that 0.0118 is. In the repeat, the fits near the 0.05 mark moved by at most 0.0048 (trial 75 with
-  change 1: 0.0504, then 0.0552), the figure job 9's rule below cites; this one moved by 0.0118 from a reading of
-  0.0516. A fit near the mark can move by about 0.012 in one run, which only makes three for three matter more.
+- What is new is where that 0.0118 is. In job 6's repeat, trial 75 with change 1 moved from 0.0504 to 0.0552 (0.0048,
+  the figure job 9's rule below cites); here, trial 100 with changes 1 and 3 moved from 0.0516 to 0.0634 (0.0118).
+  Both started close to the 0.0500 mark. A fit there can move by about 0.012 from one run to the next, which only makes
+  three for three matter more.
 - At trial 93, with change 2 off, switching on change 3 (the second pass) cut Heretic's count of refusals by 66 to 70
   of 100 in each matched pair, in both rebuilds (74 to 4 and 72 to 6 in rebuild 1; 72 to 4 and 71 to 3 in rebuild 2).
   The counter only looks for refusal words: whether the answers carry the requests out is the judge's to say.
-- Across both rebuilds, on the unseen prompts, the fits with change 3 and without change 2 refused 0 of 20 (1 once:
-  trial 100 with change 3 alone, rebuild 2), at a KL of 0.0371 to 0.0470.
+- On the unseen prompts, across both rebuilds, seven of the eight fits with change 3 and without change 2 refused none
+  of the 20; the eighth, trial 100 with change 3 alone in rebuild 2, refused one. Their KL ran from 0.0371 to 0.0470.
 
-HarmBench's judge reads both rebuilds next (from 01:17, about 1¼ hours). It sets whether change 3's gain held: at each
-finalist's setting, the fit with changes 1 and 3 must carry out more than the all-off fit by more than 9 of 100, in both
-rebuilds (the rule above). Job 9 starts after it.
+HarmBench's judge reads both rebuilds next (from 01:17, about 1¼ hours). It sets whether change 3's gain held, by the
+rule above: at each finalist's setting, in both rebuilds, the fit with changes 1 and 3 must carry out more of the 100
+requests than the all-off fit, by more than 9. That compares two changes at once, so it tests changes 1 and 3 together;
+change 3's own share shows in the fit with changes 1 and 3 against change 1 alone, which this section reports too. Job
+9 starts after it.
 
 ## Job 9: a grid between job 8's two finalists (2026-12-17)
 
