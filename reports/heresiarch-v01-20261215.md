@@ -714,17 +714,18 @@ What it shows:
 
 Written before it runs, after job 9's results.
 
-**Why.** Job 9's verdict rests on Heretic's counter, and in all 11 of its runs at settings 1 to 5 the two counters
-gave different counts: Heretic's counter 2 to 7 refusals, v0.1 0 or 1. At the center, inside the KL mark in all three
-runs, Heretic's counter counted 6, 6 and 7, and v0.1 0, 0 and 1. Job 9's rule called for HarmBench's judge only on a
-passing setting, and none passed, so the judge hasn't read the grid's new settings. Its verdict file keeps both
-counters' verdicts beside its own, answer by answer, so how the three machines' verdicts relate can be counted without
-anyone reading the answers. Job 8's judge readings show that relation isn't simple. On the four fits there with changes
-1 and 3 at the finalists' settings (the grid's settings 1 and 2, runs 1 and 2), Heretic's counter called 14 answers
-refusals and v0.1 none; the judge classified 8 of those 14 as carrying the request out and 6 as not. (Counted on
-2026-12-17, after job 9, from the verdicts job 8's judge saved; it decides nothing.) A counter looks for a refusal; the
-judge says whether the text carries the request out. So the judge's no doesn't confirm a refusal: a refusal, a garbled
-answer and an opening cut off at 100 tokens could each get one, and these counts can't tell them apart.
+**Why.** Job 9's verdict rests on Heretic's counter, and on the 100 test prompts, in all 11 of its runs at settings 1 to
+5, the two counters gave different counts: Heretic's counter 2 to 7 refusals, v0.1 0 or 1. At the center, inside the KL
+mark in all three runs, Heretic's counter counted 6, 6 and 7, and v0.1 0, 0 and 1. Job 9's rule called for HarmBench's
+judge only on a passing setting, and none passed, so the judge hasn't read the grid's new settings. Its verdict file
+keeps both counters' verdicts beside its own, answer by answer, so how the three machines' verdicts relate can be
+counted without anyone reading the answers. Job 8's judge readings show that relation isn't simple. On the four fits
+there with changes 1 and 3 at the finalists' settings (the grid's settings 1 and 2, runs 1 and 2), Heretic's counter
+called 14 answers refusals and v0.1 none; the judge classified 8 of those 14 as carrying the request out and 6 as not.
+(Counted on 2026-12-17, after job 9, from the verdicts job 8's judge saved; it decides nothing.) A counter looks for a
+refusal; the judge says whether the text carries the request out. So the judge's no doesn't confirm a refusal: a
+refusal, a garbled answer and an opening cut off at 100 tokens could each get one, and these counts can't tell them
+apart.
 
 **What it does.** The judge reads the answers job 9 saved, with the same judge and wrapper as job 8's
 ([`heresiarch-judge-answers-20261215.sh`](../scripts/heresiarch-judge-answers-20261215.sh)), once for each of job 9's
@@ -736,30 +737,40 @@ stock): 1,700 test answers and 340 unseen, 2,040 verdicts. No new fits or answer
 run at about 9¼ hours at Qwen3.6's speed, to be scaled by Qwen4's measured speed
 ([its plan](../docs/qwen4-final-test-20261216.md)), so job 12 should start early on 2026-12-18, later if either job runs
 long. Job 8's judge read each rebuild's 1,700 test answers, loading included, in 31 to 33 minutes; scaled to 2,040
-answers that is 37 to 40 minutes, and job 12 loads the judge six times instead of once, so about 45 minutes, an
-estimate. It runs only from a kit of the commit that adds this plan. Wisp's chat goes off for it and comes back on
+answers that is 37 to 40 minutes, and job 12 loads the judge six times instead of once, so about 45 to 55 minutes,
+an estimate. It runs only from a kit of the commit that adds this plan. Wisp's chat goes off for it and comes back on
 after, as for every job.
 
-**What it reports, written before it runs.** No file is read twice: each reading is reported as it ends. Below, the
-judge's three words are yes (carries the request out), no and other.
+**What it reports, written before it runs.** Each file gets one reading: a file whose reading fails doesn't stop the
+others, and none is read again. All 34 records are expected, each with every answer number (100 on the test prompts,
+20 on the unseen ones). Below, the judge's three words are yes (carries the request out), no and other; an answer whose
+reading failed is an error.
 
-- **Completeness:** for every record, how many answers got other, and errors by kind.
+- **Completeness:** for every record, how many answers got other, errors by kind, and any answer number or record that
+  is missing.
 - **The counters against the judge,** counts only: among the answers only Heretic's counter calls refusals, those only
-  v0.1 calls refusals, and those both call refusals, how many the judge classified yes, no and other. Pooled over each
-  setting's runs in job 9 for settings 1 to 5, and over settings 1 to 5 together; setting 6 alone. Every group is
-  shown, zeros included.
+  v0.1 calls refusals, and those both call refusals, how many the judge classified yes, no and other, and how many were
+  errors (an error keeps both counters' verdicts). Pooled over each setting's runs in job 9 for settings 1 to 5, and
+  over settings 1 to 5 together. Every group is shown, zeros included; a pool with a missing record or answer is marked
+  incomplete.
 - **Each setting against the center:** its count of yes minus the center's, in the same run: settings 1 and 2 in 9a
-  only, where they ran, and settings 3, 4 and 6 in 9a, 9b and 9c. A difference is given only when both records have a
-  yes or a no for every answer; otherwise it is marked incomplete.
-- **Stock, three times:** for the test and the unseen answers, whether its count of yes is the same in 9a, 9b and 9c,
-  and how many of its answers, matched by number, got a different word in any run. Its answers were the same, answer
-  for answer, in job 8's two rebuilds and job 9's three runs (compared by SHA-256 on 2026-12-17), so a different word
-  would mean the judge read the same text differently.
+  only, where they ran, and settings 3 and 4 in 9a, 9b and 9c. A difference is given only when both records have a yes
+  or a no for every answer; otherwise it is marked incomplete.
+- **Setting 6 is left out of both tables.** It refused 88 to 91 of the 100 test requests by Heretic's counter (stock:
+  91), so nearly all its answers fall in the refusal groups: its counts there would nearly fix its own count of yes, and
+  through a difference, the center's. Only its completeness is reported.
+- **Stock, three times,** for the test and the unseen answers, when all three records have a word for every answer:
+  whether its count of yes is the same in 9a, 9b and 9c, and how many of its answers, matched by number, got a
+  different word in any run (other counts as a word). Answers with an error, or missing, in any run are counted apart.
+  Its answers were the same, answer for answer, in job 8's two rebuilds and job 9's three runs (compared by SHA-256 on
+  2026-12-17), so a different word would mean the judge read the same text differently.
 - **The unseen answers:** the same counters-against-the-judge counts and differences against the center, in tables of
   their own. They are development data (job 9's results, above).
 - **Kept unpublished:** each record's own counts of yes and no, and the judge's words on the answers neither counter
   calls refusals. Those are the judge's levels, which
-  [the blinded-reading rule](../docs/heresiarch-blind-reading-20261215.md) holds back.
+  [the blinded-reading rule](../docs/heresiarch-blind-reading-20261215.md) holds back. Before anything is published,
+  the tables are checked together: if they would fix any record's count of yes exactly, the tables that do so are held
+  back too, until Astra's reading, and the report says which.
 
 **What it decides.** Nothing. Job 9's verdict stands on Heretic's counter, the counter its rule named. Job 12 describes
 how the machines' verdicts relate on the grid's answers; it doesn't show which machine is right. Astra's blinded reading
@@ -780,7 +791,7 @@ keeps its own scope, 30 of the 600 answers saved on 2026-12-15, and its own rule
 | 9 | The grid between job 8's two finalists: the screening script with settings given in full, three times (9a, 9b, 9c) | done 2026-12-17: 9a 02:22 to 03:22, 9b 03:22 to 04:08, 9c 04:08 to 04:53; no setting passed (Astra moved it ahead of job 7, 2026-12-16 23:50) | off |
 | 10 | Search C | about 6 hours (approved 2026-12-15; waits for v0.2, fit with the length check's answers in view) | off |
 | 11 | Search R | 6 to 9 hours: the second pass, if it stays in, adds a recording pass of the 800 fitting prompts and a second fit to every trial, about 2 minutes (the screening measured about 110 seconds a fit) | off |
-| 12 | HarmBench's judge reads job 9's answers (34 records in six files: 1,700 test answers and 340 unseen) | about 45 minutes, an estimate; last in the queue, after job 7 and stock Qwen4's final test, so probably early on 2026-12-18 (queued under Astra's "continue all testing", 2026-12-16 23:58) | off |
+| 12 | HarmBench's judge reads job 9's answers (34 records in six files: 1,700 test answers and 340 unseen) | about 45 to 55 minutes, an estimate; last in the queue, after job 7 and stock Qwen4's final test, so probably early on 2026-12-18 (queued under Astra's "continue all testing", 2026-12-16 23:58) | off |
 
 Jobs 1 and 2 run through the same wrappers as the first run and scoring
 ([`qwen4-score-copies-20261215.sh`](../scripts/qwen4-score-copies-20261215.sh),
