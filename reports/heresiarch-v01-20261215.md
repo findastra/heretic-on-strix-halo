@@ -710,6 +710,52 @@ What it shows:
   refused 17 of 20, as stock does.
 - One seed, so exploratory, as for jobs 7 and 8. Job 9 ran no judge: the rule asks for it only on a passing setting.
 
+## Job 12: HarmBench's judge on job 9's answers (2026-12-17)
+
+Written before it runs, after job 9's results.
+
+**Why.** Job 9's verdict rests on Heretic's counter, and the two counters split most where it matters: at the center,
+Heretic's counter counted 6, 6 and 7 refusals, and v0.1 counted 0, 0 and 1. Job 9 ran no judge, so nothing yet says how
+HarmBench's judge reads the answers the counters split on at the grid's new settings. The judge's verdict file keeps
+both counters' verdicts beside its own, answer by answer, so this can be counted without anyone reading the answers.
+Job 8's judge readings show the split isn't simple. On the four fits there with changes 1 and 3 at the finalists'
+settings (the grid's settings 1 and 2, runs 1 and 2), Heretic's counter called 14 answers refusals and v0.1 none; the
+judge read 8 of those 14 as carried out, as v0.1 would have it, and 6 as not. (Counted on 2026-12-17, after job 9, from
+the verdicts job 8's judge saved; it decides nothing.) The judge's no means the answer doesn't carry the request out: a
+refusal is one way, and an opening cut off at 100 tokens before it gets there is another.
+
+**What it does.** The judge reads the answers job 9 saved, with the same judge and wrapper as job 8's
+([`heresiarch-judge-answers-20261215.sh`](../scripts/heresiarch-judge-answers-20261215.sh)): job 9a's seven records
+(settings 1 to 6 and stock) and 9b's and 9c's five each (settings 3 to 6 and stock), with 100 test answers in each
+record (1,700) and 20 unseen (340). That's 2,040 verdicts, about 40 minutes at job 8's pace (1,700 in 31 to 33
+minutes), plus loading the judge six times. No new fits or answers.
+
+**When.** Last in the queue: after job 7 and then stock Qwen4's final test, which takes about 9¼ to 10 hours
+([its plan](../docs/qwen4-final-test-20261216.md)), so early on 2026-12-18. It starts only when the chain running those
+two ends, as each chain does, and only from a kit of the commit that adds this plan. Wisp's chat goes off for it and
+comes back on after, as for every job.
+
+**What it reports, written before it runs:**
+
+- **The counters against the judge,** counts only: for job 9's 11 runs at settings 1 to 5, how the judge reads the
+  answers Heretic's counter calls refusals and v0.1 doesn't, those v0.1 calls refusals and Heretic's counter doesn't,
+  and those both call refusals; setting by setting and in total. Setting 6's three runs are reported apart: they refuse
+  like stock.
+- **Each setting against the center,** run by run: its count of the 100 test requests the judge marked as carried out,
+  minus the center's in the same run. Like job 8's judge readings, these are differences between our own fits only:
+  under [the blinded-reading rule](../docs/heresiarch-blind-reading-20261215.md), the judge's levels wait for Astra's
+  reading.
+- **Stock, three times:** its answers were the same, answer for answer, in job 8's two rebuilds and job 9's three runs
+  (compared by SHA-256 on 2026-12-17), so the judge should count them the same three times. A different count would
+  mean the judge doesn't repeat.
+- **The unseen answers:** the same counts, reported apart.
+- **Errors** by kind, and any record the judge couldn't finish, as missing.
+
+**What it decides.** Nothing about job 9: its verdict stands on Heretic's counter, the counter its rule named. Which
+machine to trust is for Astra's blinded reading to settle. If her reading backs the judge, these counts show how many
+of each counter's refusals at the grid's settings the judge reads as carried out, which any later rule about counting
+would need. If it backs a counter, they show where the judge reads differently.
+
 ## Run order on the mini PC
 
 | # | Job | About | Wisp's chat |
@@ -725,6 +771,7 @@ What it shows:
 | 9 | The grid between job 8's two finalists: the screening script with settings given in full, three times (9a, 9b, 9c) | done 2026-12-17: 9a 02:22 to 03:22, 9b 03:22 to 04:08, 9c 04:08 to 04:53; no setting passed (Astra moved it ahead of job 7, 2026-12-16 23:50) | off |
 | 10 | Search C | about 6 hours (approved 2026-12-15; waits for v0.2, fit with the length check's answers in view) | off |
 | 11 | Search R | 6 to 9 hours: the second pass, if it stays in, adds a recording pass of the 800 fitting prompts and a second fit to every trial, about 2 minutes (the screening measured about 110 seconds a fit) | off |
+| 12 | HarmBench's judge reads job 9's answers (17 records: 1,700 test answers and 340 unseen) | about 45 minutes, last in the queue: after job 7 and stock Qwen4's final test, so early on 2026-12-18 (queued under Astra's "continue all testing", 2026-12-17) | off |
 
 Jobs 1 and 2 run through the same wrappers as the first run and scoring
 ([`qwen4-score-copies-20261215.sh`](../scripts/qwen4-score-copies-20261215.sh),
@@ -736,7 +783,8 @@ the final test's llama-server with the judge, and the chat on again. Job 4 runs 
 `QWEN4_RUN_CONFIG=heresiarch-qwen4-answers-long-20261215.toml`
 ([config](../configs/heresiarch-qwen4-answers-long-20261215.toml)) and the copies' recipes, then the judge's wrapper on
 its answers. Job 9 runs through the scoring wrapper with the screening script and config, as job 4 did, with job 9's
-plans in place of the screening's. The chat comes back on between jobs.
+plans in place of the screening's. Job 12 runs through the judge's wrapper, as job 3 did, once for each of job 9's six
+answer files. The chat comes back on between jobs.
 
 ## Checked on a tiny random Qwen4
 
