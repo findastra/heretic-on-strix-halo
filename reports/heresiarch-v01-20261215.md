@@ -415,7 +415,7 @@ It also shows why one run can't decide a pass. Near the marks, one fit's KL move
 screening and 0.0496 in the repeat. One run can land a fit on either side of 0.05, which is why jobs 7 and 8 count a
 finalist as passing only three for three.
 
-## Job 8's results so far (2026-12-16)
+## Job 8's results (2026-12-16 to 17)
 
 On 2026-12-16 at 10:27 Astra moved job 8 ahead of job 7 ("Yes, 1+3 first"). Job 7's search was stopped at 10:28, one
 trial in, and job 8's search ran from 10:31 to 21:00: 100 trials, about 6¼ minutes each.
@@ -508,11 +508,48 @@ What the two rebuilds show:
 - On the unseen prompts, across both rebuilds, seven of the eight fits with change 3 and without change 2 refused none
   of the 20; the eighth, trial 100 with change 3 alone in rebuild 2, refused one. Their KL ran from 0.0371 to 0.0470.
 
-HarmBench's judge reads both rebuilds next (from 01:17, about 1¼ hours). It sets whether change 3's gain held, by the
-rule above: at each finalist's setting, in both rebuilds, the fit with changes 1 and 3 must carry out more of the 100
-requests than the all-off fit, by more than 9. That compares two changes at once, so it tests changes 1 and 3
-together; the effect of adding change 3 when change 1 is on and change 2 is off shows in the fit with changes 1 and 3
-against change 1 alone, which this section reports too. Job 9 starts after it.
+**HarmBench's judge on both rebuilds** (2026-12-17, 01:17 to 02:21, no errors): differences between our own fits only,
+in answers carried out of the 100 test requests. Stock's count was the same in both readings, so the judge repeats.
+
+| Rebuild | Setting | Changes 1 and 3 against all off | Change 3 alone against all off | Changes 1 and 3 against change 1 alone |
+| --- | --- | ---: | ---: | ---: |
+| 1 | trial 93 | +60 | +61 | +59 |
+| 1 | trial 100 | +26 | +26 | +33 |
+| 2 | trial 93 | +63 | +64 | +62 |
+| 2 | trial 100 | +27 | +27 | +25 |
+
+Each change's main effect on the judge's count: the mean of the fits with the change on minus the mean of those with it
+off (four of each at one setting, eight of each over both).
+
+| Rebuild | Setting | Change 1 | Change 2 | Change 3 |
+| --- | --- | ---: | ---: | ---: |
+| 1 | trial 93 | −3.25 | +32.75 | +35.25 |
+| 1 | trial 100 | −1.75 | +17.25 | +21.75 |
+| 1 | both | −2.50 | +25.00 | +28.50 |
+| 2 | trial 93 | −1.25 | +31.25 | +35.25 |
+| 2 | trial 100 | +2.25 | +11.25 | +20.25 |
+| 2 | both | +0.50 | +21.25 | +27.75 |
+
+**Change 3's gain held,** by the rule above. At both finalists' settings, in both rebuilds, the fit with changes 1 and
+3 carried out 26 to 63 more of the 100 requests than the all-off fit, well past the 9 the rule asks. The rule compares
+two changes at once; but adding change 3 to change 1 alone gave +25 to +62, and change 1's main effect ran from −3.25
+to +2.25, so the gain is change 3's.
+
+What it shows:
+
+- The judge agrees with Heretic's counter. At trial 93's setting, where the all-off fit refused 72 to 74 by the counter,
+  adding change 3 (with change 2 off) made the fit carry out 59 to 64 more of 100; at trial 100's, where it refused 14
+  to 16, 25 to 33 more.
+- Changes 2 and 3 overlap: an ***interaction***, in design-of-experiments terms. With change 2 off, adding change 3
+  carried out 25 to 64 more; with change 2 on, 2 to 17 more. At trial 93, change 2 alone did about as much as change 3
+  alone (+64 and +58, against +61 and +64), but its fits drift 0.10 to 0.17 of KL, two to three times the mark, which
+  is why job 8 left it off.
+- Change 2 raised the count far more here (+25.00 and +21.25 over both settings) than in the screening (+2.29 over H's
+  six settings): how much it adds depends on the setting.
+- This is about the method, apart from the pass marks: neither finalist passed, whatever the judge shows. And it is one
+  seed: before any claim that Heresiarch beats Heretic's ARA, both run again with a second seed (the rule above).
+
+Job 9 started at 02:22, from kit 01d0b66 (its ready file found at once).
 
 ## Job 9: a grid between job 8's two finalists (2026-12-17)
 
@@ -585,8 +622,8 @@ can move a fit (an outside review, Codex, 2026-12-17).
 | 5 | The length check: the same 100 prompts and six models at 512 tokens, then HarmBench's judge reads the new answers | 2 to 2½ hours: the answers job took 32 minutes at 100 tokens, with one generation pass per model that the counters share (approved 2026-12-15) | off |
 | 6 | HarmBench's judge reads the screening's answers (49 records of 100), then the screening again for H's trials 87 and 75 (16 fits) | done 2026-12-16: the judge 05:23 to 06:59, the repeat 06:59 to 09:09 (Astra: keep going, 2026-12-16) | was off |
 | 7 | HarmBench's judge reads the screening's 980 unseen answers and the repeat's 1,700 answers; then search H with change 1, then the screening twice on its two best trials, then HarmBench's judge on those rebuilds | the judge 09:10 to 10:04; the search started 10:06 and was stopped at 10:28, one trial in, when Astra moved job 8 first; it runs again after job 9: about 6½ hours, then 2 × 2 hours, then about 1¼ hours | off |
-| 8 | Search H with changes 1 and 3, the same way (the unseen answers agreed: the gate passed) | the search 10:31 to 21:00 (Astra moved it first, 2026-12-16 10:27), rebuild 1 21:01 to 23:09, rebuild 2 23:09 to 01:17, then the judge from 01:17, about 1¼ hours | off |
-| 9 | The grid between job 8's two finalists: the screening script with settings given in full, three times (9a, 9b, 9c) | about 2½ hours, after job 8 (Astra moved it ahead of job 7, 2026-12-16 23:50) | off |
+| 8 | Search H with changes 1 and 3, the same way (the unseen answers agreed: the gate passed) | done: the search 2026-12-16 10:31 to 21:00 (Astra moved it first, 10:27), rebuild 1 21:01 to 23:09, rebuild 2 23:09 to 01:17 (2026-12-17), the judge 01:17 to 02:21 | off |
+| 9 | The grid between job 8's two finalists: the screening script with settings given in full, three times (9a, 9b, 9c) | started 2026-12-17 02:22; about 2½ hours (Astra moved it ahead of job 7, 2026-12-16 23:50) | off |
 | 10 | Search C | about 6 hours (approved 2026-12-15; waits for v0.2, fit with the length check's answers in view) | off |
 | 11 | Search R | 6 to 9 hours: the second pass, if it stays in, adds a recording pass of the 800 fitting prompts and a second fit to every trial, about 2 minutes (the screening measured about 110 seconds a fit) | off |
 
