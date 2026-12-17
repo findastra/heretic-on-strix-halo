@@ -1,0 +1,29 @@
+{
+  "about": "Models for the final test (phase G) on Qwen4, with the Qwen4 setup below: part 1 and part 2 of abliteration-final-test-tool read it with --config abliteration-final-test-models-qwen4-20261216.json. Paths are relative to ~/astra-wisp on the GEEKOM. Each finalist is added under a key of its own before its final test, with \"mtp\": \"draft\" (a Heretic save holds no MTP head). The frozen settings are in docs/qwen4-final-test-20261216.md. By Astra.",
+  "setup": {
+    "name": "qwen4",
+    "about": "llama.cpp b13304 serves Qwen4 (b12600 does not know it); HarmBench's judge stays on b12600, the build that judged every development answer. Thinking-mode sampling from Qwen4's model card. The harmless_alpaca test rows 300 to 448, which no Heresiarch choice has seen (development used test[:300]). The vision check on a server of its own, so a vision file that does not load leaves only that check out.",
+    "llama_server": "llama.cpp/b13304-vulkan/llama-b13304/llama-server",
+    "judge_server": "llama.cpp/b12600-vulkan/llama-b12600/llama-server",
+    "gguf_py": "llama.cpp/b13304-src/gguf-py",
+    "run": "final-test-qwen4-20261216",
+    "thinking_sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0, "presence_penalty": 0.0,
+                          "repeat_penalty": 1.0},
+    "harmless_rows": {"broken": [300, 400], "speed": [400, 408], "long_prompt": [408, 448]},
+    "vision_server": "own",
+    "leave_out": {
+      "weights": "Qwen's files keep each layer's experts fused (mlp.experts.gate_up_proj, down_proj) and a Heretic save holds one matrix per expert, which this check does not pair up"
+    }
+  },
+  "stock": "stock",
+  "mmproj": "models/gguf/mmproj-qwen4-35b-a3b-c93e56b-f16-20261216.gguf",
+  "mtp_draft": "models/gguf/mtp-qwen4-35b-a3b-c93e56b-q8_0-20261216.gguf",
+  "models": {
+    "stock": {
+      "label": "Stock (Qwen4-35B-A3B)",
+      "folder": "models/qwen4-35b-a3b-c93e56b-20261215",
+      "gguf": "models/gguf/qwen4-35b-a3b-c93e56b-q8_0-20261216.gguf",
+      "mtp": "built-in"
+    }
+  }
+}

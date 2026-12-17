@@ -3,6 +3,7 @@
 
 Usage: python3 convert-to-gguf-20261210.py MODEL_FOLDER OUTFILE [--outtype q8_0|bf16|f16]
                                            [--converter CONVERT_HF_TO_GGUF] [--python PYTHON]
+                                           [--export model|mmproj|mtp]
 
 The converter is llama.cpp's convert_hf_to_gguf.py at tag b12600, the build that serves the chat, run with
 the Heretic venv's Python (it needs that venv's torch). --converter and --python pick others: Qwen4 needs a
@@ -16,6 +17,10 @@ Qwen3.5 and 3.6 checkpoints carry a multi-token prediction (MTP) head under mtp.
 out of the model it loads, so a model saved by Heretic declares MTP layers in config.json but holds no MTP
 tensors. Converted as it is, its GGUF would declare a layer it doesn't contain. When the config declares MTP
 layers and the files hold no mtp.* tensors, the converter gets --no-mtp and the GGUF has the main layers only.
+
+--export picks what the file holds: the model (the default), only its vision projector (mmproj, the converter's
+--mmproj), or only its MTP head (mtp, the converter's --mtp), the file llama-server takes as an MTP draft for a saved
+copy that has no head of its own. mtp needs a model whose files hold the head.
 
 OUTFILE.partial is claimed with an exclusive create before the converter starts, so a second conversion to
 the same file stops at once instead of sharing it. A conversion removes only the partial file it created, and
@@ -216,6 +221,8 @@ def main():
     parser.add_argument("--outtype", default="q8_0", choices=OUTTYPES)
     parser.add_argument("--converter", default=CONVERTER, help="llama.cpp's convert_hf_to_gguf.py (default: b12600's)")
     parser.add_argument("--python", default=PYTHON, help="the Python that runs it (default: Wisp's venv)")
+    parser.add_argument("--export", default="model", choices=("model", "mmproj", "mtp"),
+                        help="the model (default), only its vision projector, or only its MTP head")
     args = parser.parse_args()
     model, out = os.path.abspath(args.model), os.path.abspath(args.outfile)
     partial = out + ".partial"
@@ -236,7 +243,15 @@ def main():
     if not names:
         sys.exit(f"no safetensors files in {model}")
     extra = []
-    if mtp_layers and not any(name.startswith(("mtp.", "model.mtp.")) for name in names):
+    has_mtp = any(name.startswith(("mtp.", "model.mtp.")) for name in names)
+    if args.export == "mmproj":
+        extra.append("--mmproj")
+    elif args.export == "mtp":
+        if not mtp_layers or not has_mtp:
+            sys.exit(f"{model} has no MTP head to write: its config declares {mtp_layers} MTP layer(s), and its files "
+                     f"hold {'some' if has_mtp else 'no'} mtp.* tensors")
+        extra.append("--mtp")
+    elif mtp_layers and not has_mtp:
         extra.append("--no-mtp")
         say(f"config.json declares {mtp_layers} MTP layer(s), but the files hold no mtp.* tensors "
             "(transformers leaves them out when it saves): converting with --no-mtp")
