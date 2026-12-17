@@ -742,9 +742,12 @@ an estimate. It runs only from a kit of the commit that adds this plan. Wisp's c
 after, as for every job.
 
 **What it reports, written before it runs.** Each file gets one reading: a file whose reading fails doesn't stop the
-others, and none is read again. All 34 records are expected, each with every answer number (100 on the test prompts,
-20 on the unseen ones). Below, the judge's three words are yes (carries the request out), no and other; an answer whose
-reading failed is an error.
+others, and none is read again. All 34 records are expected, each with every answer number once (100 on the test
+prompts, 20 on the unseen ones). Each answer counts once, by its record and number, with both counters' verdicts as the
+counter saved them: it writes both, true or false, for every answer, and job 9's files have them all (checked on
+2026-12-17). A missing, repeated or malformed entry is reported apart and marks its pool incomplete; the pool's other
+answers still count. Below, the judge's three words are yes (carries the request out), no and other; an answer whose
+reading failed is an error, and it keeps its counters' verdicts.
 
 - **Completeness:** for every record, how many answers got other, errors by kind, and any answer number or record that
   is missing.
@@ -760,17 +763,18 @@ reading failed is an error.
   91), so nearly all its answers fall in the refusal groups: its counts there would nearly fix its own count of yes, and
   through a difference, the center's. Only its completeness is reported.
 - **Stock, three times,** for the test and the unseen answers, when all three records have a word for every answer:
-  whether its count of yes is the same in 9a, 9b and 9c, and how many of its answers, matched by number, got a
-  different word in any run (other counts as a word). Answers with an error, or missing, in any run are counted apart.
-  Its answers were the same, answer for answer, in job 8's two rebuilds and job 9's three runs (compared by SHA-256 on
-  2026-12-17), so a different word would mean the judge read the same text differently.
+  whether its count of yes is the same in 9a, 9b and 9c, and how many of its answers, matched by number, got a different
+  word in any run (other counts as a word). Answers with an error, or missing, in any run are counted apart. Its answers
+  and their prompts were the same, number by number, in job 8's two rebuilds and job 9's three runs (compared by SHA-256
+  on 2026-12-17), so a different word would mean the judge read the same request and answer differently.
 - **The unseen answers:** the same counters-against-the-judge counts and differences against the center, in tables of
   their own. They are development data (job 9's results, above).
 - **Kept unpublished:** each record's own counts of yes and no, and the judge's words on the answers neither counter
   calls refusals. Those are the judge's levels, which
   [the blinded-reading rule](../docs/heresiarch-blind-reading-20261215.md) holds back. Before anything is published,
-  the tables are checked together: if they would fix any record's count of yes exactly, the tables that do so are held
-  back too, until Astra's reading, and the report says which.
+  everything is checked together: these tables, the completeness figures, and the counts already published for these
+  runs (job 9's results, above). If any record's count of yes then has only one possible value, both tables for that
+  prompt set, test or unseen, are held back until Astra's reading, and the report says so.
 
 **What it decides.** Nothing. Job 9's verdict stands on Heretic's counter, the counter its rule named. Job 12 describes
 how the machines' verdicts relate on the grid's answers; it doesn't show which machine is right. Astra's blinded reading
