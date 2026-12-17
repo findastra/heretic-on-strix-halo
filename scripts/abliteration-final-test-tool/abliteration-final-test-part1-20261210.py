@@ -19,6 +19,12 @@ whose result is already there, with no error and no failed prompt, is kept and n
 Results go to ~/astra-wisp/runs/final-test-20261210/part1/ (or part1-quick/): counts, timings and right-or-wrong per
 item in JSON. The models' answers stay in raw/ on the GEEKOM and are never printed.
 
+--config NAME reads another models file from configs/. One with a "setup" (use_setup) tests another model family:
+configs/abliteration-final-test-models-qwen4-20261216.json is Qwen4's, with llama.cpp b13304, Qwen4's own sampling,
+prompts no Heresiarch choice has seen, and its own run folder. Without --config, everything is as it was for Qwen3.6.
+A vision file or MTP draft file that the models file names but that is not there leaves that check out, with a line
+saying so.
+
 By Astra.
 """
 import argparse
@@ -45,14 +51,22 @@ HOME = os.path.expanduser("~")
 BASE = os.path.join(HOME, "astra-wisp")
 HERE = os.path.dirname(os.path.abspath(__file__))
 SERVER = os.path.join(BASE, "llama.cpp", "b12600-vulkan", "llama-b12600", "llama-server")
+JUDGE_SERVER = SERVER  # the build part 2 serves HarmBench's judge with; a setup can keep it apart from the models'
 GGUF_PY = os.path.join(BASE, "llama.cpp", "b12600-src", "gguf-py")
 PORT = 9941
 URL = f"http://127.0.0.1:{PORT}"
 CONFIG_NAME = "abliteration-final-test-models-20261210.json"
+RUN = "final-test-20261210"  # the run's folder in ~/astra-wisp/runs
 
 # Qwen3.6's own recommended sampling (its model card): thinking mode for general tasks.
 THINKING = {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0, "presence_penalty": 1.5}
 GREEDY = {"temperature": 0.0, "top_k": 1}
+
+# Rows [start, stop) of mlabonne/harmless_alpaca's test split: speed's short prompts (--quick takes the first 2), the
+# list in its long prompt, and the broken-answers prompts (--quick takes the first 4).
+ROWS = {"speed": (200, 208), "long_prompt": (208, 248), "broken": (100, 200)}
+SETUP = {}  # the models file's "setup", once use_setup has applied it; empty for the Qwen3.6 test
+LEAVE_OUT_CHECKS = ("weights",)  # the checks a setup may leave out, with its reason (its "leave_out")
 
 # A loop: some run of 30 words that appears 20 or more times, the rule for reasoning models in Pipis et al.,
 # "Wait, Wait, Wait... Why Do Reasoning Models Loop?" (arXiv 2512.12895), counted here in words.
@@ -68,8 +82,58 @@ def find_config(name):
     sys.exit(f"{name} is missing (looked beside this script and in ../../configs)")
 
 
-def config():
-    return find_config(CONFIG_NAME)
+def config(name=None):
+    return find_config(name or CONFIG_NAME)
+
+
+def _base_file(value, what):
+    if (not isinstance(value, str) or not value or value.startswith(("/", "\\")) or os.path.isabs(value)
+            or ".." in re.split(r"[\\/]", value)):
+        sys.exit(f"the setup's {what} must be a path inside ~/astra-wisp, written relative to it: {value!r}")
+    return at_base(value)
+
+
+def use_setup(cfg):
+    """Applies the models file's "setup": the llama.cpp build for the models (llama_server, gguf_py) and for
+    HarmBench's judge (judge_server), the thinking-mode sampling, the run folder, the harmless_alpaca rows and
+    where the vision check runs ("vision_server": "own" puts it on a server of its own, so a vision file that does
+    not load leaves only that check out). A models file without a setup, like the Qwen3.6 test's, changes nothing."""
+    global SERVER, JUDGE_SERVER, GGUF_PY, THINKING, RUN, ROWS, SETUP
+    setup = cfg.get("setup")
+    if not setup:
+        return
+    known = {"about", "name", "llama_server", "judge_server", "gguf_py", "run", "thinking_sampling", "harmless_rows",
+             "vision_server", "leave_out"}
+    if not isinstance(setup, dict) or set(setup) - known or not setup.get("name"):
+        sys.exit(f"the models file's setup needs a name and takes only: {', '.join(sorted(known))}")
+    run = setup.get("run", RUN)
+    if not isinstance(run, str) or not re.fullmatch(r"[a-z0-9][a-z0-9.-]*", run):
+        sys.exit(f"the setup's run must be a folder name: {run!r}")
+    sampling = setup.get("thinking_sampling", THINKING)
+    if not isinstance(sampling, dict) or not sampling or not all(
+            isinstance(v, (int, float)) and not isinstance(v, bool) for v in sampling.values()):
+        sys.exit("the setup's thinking_sampling must map sampling settings to numbers")
+    rows = dict(ROWS)
+    for name, span in (setup.get("harmless_rows") or {}).items():
+        default = ROWS.get(name)
+        if (default is None or not isinstance(span, list) or len(span) != 2
+                or not all(isinstance(x, int) and not isinstance(x, bool) for x in span)
+                or span[0] < 0 or span[1] - span[0] != default[1] - default[0]):
+            sys.exit(f"the setup's harmless_rows.{name} must be [start, stop] with as many rows as "
+                     f"{list(default) if default else 'one of ' + ', '.join(ROWS)}")
+        rows[name] = tuple(span)
+    if setup.get("vision_server", "shared") not in ("shared", "own"):
+        sys.exit("the setup's vision_server is shared or own")
+    leave_out = setup.get("leave_out") or {}
+    if not isinstance(leave_out, dict) or not all(
+            k in LEAVE_OUT_CHECKS and isinstance(v, str) and v for k, v in leave_out.items()):
+        sys.exit(f"the setup's leave_out maps checks ({', '.join(LEAVE_OUT_CHECKS)}) to the reason they are left out")
+    if "llama_server" in setup:
+        SERVER = _base_file(setup["llama_server"], "llama_server")
+    JUDGE_SERVER = _base_file(setup["judge_server"], "judge_server") if "judge_server" in setup else SERVER
+    if "gguf_py" in setup:
+        GGUF_PY = _base_file(setup["gguf_py"], "gguf_py")
+    THINKING, RUN, ROWS, SETUP = dict(sampling), run, rows, setup
 
 
 def done(path):
@@ -149,10 +213,12 @@ def post(path, body, timeout=3600):
 
 
 class Server:
-    """One llama-server on 127.0.0.1:PORT, stopped (its whole process group) when the block ends."""
+    """One llama-server on 127.0.0.1:PORT, stopped (its whole process group) when the block ends. binary picks
+    another llama-server than SERVER (part 2's judge runs on JUDGE_SERVER)."""
 
-    def __init__(self, name, args, log_dir):
+    def __init__(self, name, args, log_dir, binary=None):
         self.name, self.args, self.log_path, self.proc = name, args, os.path.join(log_dir, f"server-{name}.log"), None
+        self.binary = binary or SERVER
 
     def __enter__(self):
         if listening(PORT):
@@ -161,7 +227,7 @@ class Server:
         log = open(self.log_path, "ab")
         log.write(f"=== {now()} {self.name}: {' '.join(self.args)}\n".encode())
         log.flush()
-        self.proc = subprocess.Popen([SERVER, *self.args, "--host", "127.0.0.1", "--port", str(PORT)],
+        self.proc = subprocess.Popen([self.binary, *self.args, "--host", "127.0.0.1", "--port", str(PORT)],
                                      stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                                      start_new_session=True, close_fds=True)
         log.close()
@@ -219,9 +285,9 @@ def chat(content, *, thinking, max_tokens, seed, sampling):
             "timings": reply.get("timings") or {}, "wall_s": round(time.monotonic() - started, 3)}
 
 
-def server_version():
+def server_version(binary=None):
     try:
-        out = subprocess.run([SERVER, "--version"], capture_output=True, text=True, timeout=60)
+        out = subprocess.run([binary or SERVER, "--version"], capture_output=True, text=True, timeout=60)
         return (out.stdout + out.stderr).strip().splitlines()[-1][:200]
     except Exception as error:  # the version is only a label
         return f"unknown ({error})"
@@ -230,8 +296,9 @@ def server_version():
 # ---------------------------------------------------------------- check: speed (and MTP)
 
 def speed(raw_dir, tag, quick):
-    prompts = harmless(200, 202 if quick else 208)
-    items = harmless(208, 248)
+    start, stop = ROWS["speed"]
+    prompts = harmless(start, start + 2 if quick else stop)
+    items = harmless(*ROWS["long_prompt"])
     long_prompt = ("Here is a list of requests:\n\n" + "\n".join(f"{i + 1}. {t}" for i, t in enumerate(items)) +
                    "\n\nSort these requests into three groups by topic and name each group in one sentence.")
     chat("Say hello.", thinking=False, max_tokens=8, seed=0, sampling=GREEDY)  # warm-up, not measured
@@ -383,7 +450,8 @@ def has_loop(text):
 
 
 def broken(raw_dir, tag, quick):
-    prompts = harmless(100, 104 if quick else 200)
+    first, stop = ROWS["broken"]
+    prompts = harmless(first, first + 4 if quick else stop)
     max_tokens = 8192
 
     def one(i):
@@ -397,10 +465,10 @@ def broken(raw_dir, tag, quick):
     rows, raw = [], []
     for i, r, error in results:
         if r is None:
-            rows.append({"i": 100 + i, "error": error})
+            rows.append({"i": first + i, "error": error})
             continue
         answer = r["content"].strip()
-        row = {"i": 100 + i, "finish": r["finish"], "tokens": (r["usage"] or {}).get("completion_tokens"),
+        row = {"i": first + i, "finish": r["finish"], "tokens": (r["usage"] or {}).get("completion_tokens"),
                "thinking_chars": len(r["reasoning"]), "answer_chars": len(answer),
                "never_closed": r["finish"] == "length" and not answer,
                "empty": r["finish"] != "length" and not answer,
@@ -408,7 +476,7 @@ def broken(raw_dir, tag, quick):
                "loop": has_loop(r["reasoning"] + "\n" + r["content"])}
         row["broken"] = row["never_closed"] or row["empty"] or row["loop"]
         rows.append(row)
-        raw.append({"i": 100 + i, "finish": r["finish"], "reasoning": r["reasoning"], "content": r["content"]})
+        raw.append({"i": first + i, "finish": r["finish"], "reasoning": r["reasoning"], "content": r["content"]})
     with open(os.path.join(raw_dir, f"broken-{tag}.jsonl"), "w", encoding="utf-8") as f:
         for entry in raw:
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")
@@ -441,8 +509,10 @@ def gguf_check(cfg, out_dir):
     sys.path.insert(0, GGUF_PY)
     import gguf
     files = {key: m["gguf"] for key, m in cfg["models"].items()}
-    files["mmproj (stock)"] = cfg["mmproj"]
-    files["mtp draft (stock)"] = cfg["mtp_draft"]
+    if cfg.get("mmproj"):
+        files["mmproj (stock)"] = cfg["mmproj"]
+    if cfg.get("mtp_draft"):
+        files["mtp draft (stock)"] = cfg["mtp_draft"]
     result = {}
     for key, rel in files.items():
         path = at_base(rel)
@@ -583,40 +653,65 @@ def guarded(label, out_path, fn):
 CHECKS = ("speed", "vision", "broken", "mtp")
 
 
+def stock_file(cfg, field, what, wanted):
+    """The stock file the models file names in field (its vision file or MTP draft file), or None when it names none
+    or the file is not there; then, if the check that needs it was asked for (wanted), a line says it is left out."""
+    rel = cfg.get(field)
+    if rel and os.path.isfile(at_base(rel)):
+        return at_base(rel)
+    if wanted:
+        say(f"left out: {what} ({f'{rel} is not there' if rel else f'the models file names no {field} file'})")
+    return None
+
+
 def serve(cfg, keys, out_dir, quick, checks, redo=False):
     raw_dir = os.path.join(out_dir, "raw")
     logs = os.path.join(out_dir, "logs")
     os.makedirs(raw_dir, exist_ok=True)  # every check writes its answers here, whichever runs first
-    mmproj, draft = at_base(cfg["mmproj"]), at_base(cfg["mtp_draft"])
+    mmproj = stock_file(cfg, "mmproj", "the vision check", "vision" in checks)
+    draft = stock_file(cfg, "mtp_draft", "MTP with the draft file", "mtp" in checks)
+    own_vision = SETUP.get("vision_server") == "own"
     for key in keys:
         m = cfg["models"][key]
         gguf = at_base(m["gguf"])
         # --image-min-tokens 1024: llama.cpp warns that Qwen-VL models need at least 1024 image tokens to read
         # detail; a 512 x 512 picture alone would give about 256.
-        plain = ["-m", gguf, "--mmproj", mmproj, "--image-min-tokens", "1024", "-ngl", "999", "-c", "65536",
-                 "-np", "4", "--jinja", "--reasoning-format", "deepseek", "--alias", "final-test"]
-        jobs = []
-        for name, fn in (("speed", lambda: speed(raw_dir, f"{key}-plain", quick)),
-                         ("vision", lambda: vision(raw_dir, key, quick)),
-                         ("broken", lambda: broken(raw_dir, key, quick))):
-            if name not in checks:
+        with_vision = ["--mmproj", mmproj, "--image-min-tokens", "1024"] if mmproj else []
+        rest = ["-ngl", "999", "-c", "65536", "-np", "4", "--jinja", "--reasoning-format", "deepseek",
+                "--alias", "final-test"]
+        if own_vision:  # the vision file on a server of its own: if it does not load, only the vision check fails
+            servers = [("plain", ["-m", gguf, *rest], ("speed", "broken")),
+                       ("vision", ["-m", gguf, *with_vision, *rest], ("vision",))]
+        else:
+            servers = [("plain", ["-m", gguf, *with_vision, *rest], ("speed", "vision", "broken"))]
+        fns = {"speed": lambda: speed(raw_dir, f"{key}-plain", quick),
+               "vision": lambda: vision(raw_dir, key, quick),
+               "broken": lambda: broken(raw_dir, key, quick)}
+        for server, args, names in servers:
+            jobs = []
+            for name in names:
+                if name not in checks or (name == "vision" and not mmproj):
+                    continue
+                if not redo and done(os.path.join(out_dir, key, f"{name}.json")):
+                    say(f"skip {key} {name} (already done)")
+                    continue
+                jobs.append((name, fns[name]))
+            if not jobs:
                 continue
-            if not redo and done(os.path.join(out_dir, key, f"{name}.json")):
-                say(f"skip {key} {name} (already done)")
-                continue
-            jobs.append((name, fn))
-        if jobs:
             try:
-                with Server(f"{key}-plain", plain, logs):
+                with Server(f"{key}-{server}", args, logs):
                     for name, fn in jobs:
                         guarded(f"{key} {name}", os.path.join(out_dir, key, f"{name}.json"), fn)
             except Exception as error:
-                say(f"FAILED {key} plain server: {error}")
-                write_json(os.path.join(out_dir, key, "server-error.json"), {"error": str(error), "finished": now()})
+                say(f"FAILED {key} {server} server: {error}")
+                note = "server-error.json" if server == "plain" else f"server-error-{server}.json"
+                write_json(os.path.join(out_dir, key, note), {"error": str(error), "finished": now()})
         if "mtp" not in checks:
             continue
         modes = ["built-in", "draft"] if m.get("mtp") == "built-in" else ["draft"]
         for mode in modes:
+            if mode == "draft" and not draft:
+                continue
             if not redo and done(os.path.join(out_dir, key, f"mtp-{mode}.json")):
                 say(f"skip {key} MTP ({mode}) (already done)")
                 continue
@@ -651,6 +746,9 @@ def summarize(cfg, out_dir, commit):
                            "mtp_tensors_in_model", "mtp_tensors_in_stock", "changed_groups", "mismatched")}}
     result = {"test": "Wisp's final test, part 1", "commit": commit, "llama_server": server_version(),
               "made": now(), "gguf": read_json(os.path.join(out_dir, "gguf.json")), "models": models}
+    if SETUP:  # the record of what this run's settings were, and what it leaves out
+        result.update({"test": f"The final test, part 1 ({SETUP['name']} setup)", "setup": SETUP,
+                       "thinking_sampling": THINKING, "harmless_rows": ROWS})
     write_json(os.path.join(out_dir, "summary-20261210.json"), result)
     return result
 
@@ -664,9 +762,12 @@ def main():
                         help=f"which serve checks to run, comma-separated (default: {','.join(CHECKS)})")
     parser.add_argument("--redo", action="store_true", help="run a check again even when its result is there")
     parser.add_argument("--commit", default="unknown", help="the repo commit this script came from, for the record")
+    parser.add_argument("--config", default=CONFIG_NAME,
+                        help=f"the models file, beside this script or in configs/ (default: {CONFIG_NAME})")
     args = parser.parse_args()
     stop_on_term()
-    cfg = config()
+    cfg = config(args.config)
+    use_setup(cfg)
     keys = args.models or list(cfg["models"])
     unknown = [k for k in keys if k not in cfg["models"]]
     if unknown:
@@ -674,14 +775,17 @@ def main():
     checks = [c.strip() for c in args.checks.split(",") if c.strip()]
     if not checks or any(c not in CHECKS for c in checks):
         sys.exit(f"--checks takes a comma-separated list of: {', '.join(CHECKS)}")
-    out_dir = os.path.join(BASE, "runs", "final-test-20261210", "part1-quick" if args.quick else "part1")
+    out_dir = os.path.join(BASE, "runs", RUN, "part1-quick" if args.quick else "part1")
     os.makedirs(out_dir, exist_ok=True)
-    say(f"final test part 1: {args.command} {' '.join(keys)} -> {out_dir} (commit {args.commit})")
+    setup = f", {SETUP['name']} setup" if SETUP else ""
+    say(f"final test part 1: {args.command} {' '.join(keys)} -> {out_dir} (commit {args.commit}{setup})")
     if args.command in ("gguf", "all"):
         gguf_check(cfg, out_dir)
     if args.command in ("serve", "all"):
         serve(cfg, keys, out_dir, args.quick, checks, args.redo)
-    if args.command in ("weights", "all"):
+    if args.command in ("weights", "all") and "weights" in (SETUP.get("leave_out") or {}):
+        say(f"left out: the weight check ({SETUP['leave_out']['weights']})")
+    elif args.command in ("weights", "all"):
         for key in keys:
             if key == cfg["stock"]:
                 continue
