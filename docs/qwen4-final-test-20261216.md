@@ -22,7 +22,7 @@ every finalist. Adding a finalist adds one entry to the models file and changes 
 | --- | --- | --- |
 | 1 | Wisp's chat off, if it is on | no |
 | 2 | The GPU lock, waited for up to a day (`LOCK_WAIT`, in seconds) | taken |
-| 3 | Stock's vision file (f16) and MTP draft file (q8_0), each made from stock's folder with b13304's converter if it is not there yet (CPU only, the first run only; a few minutes each, an estimate: about 1 and 2 GB). One that can't be made leaves its check out | held |
+| 3 | Stock's vision file (f16) and MTP draft file (q8_0), each made from stock's folder with b13304's converter if it is not there yet (on the CPU, on the first run only; a few minutes each: the 56 GB stock GGUF took 6½, and Qwen3.6's two files are 0.9 and 2.0 GB). One that can't be made leaves its check out | held |
 | 4 | Part 1's GGUF check: every file's tensor list (headers only) | held |
 | 5 | The quick pass on stock: part 1 (speed, vision, broken answers, MTP) and part 2 (every test), a few items each | held |
 | 6 | The gate ([`final-test-run-check-20261216.py`](../scripts/abliteration-final-test-tool/final-test-run-check-20261216.py)): speed, broken answers and every part 2 test finished with no failed item, and thinking worked both ways. Vision or MTP that failed in the quick pass is left out of the full run, with a line saying so. A gate that doesn't pass stops the run before step 7 | held |
@@ -32,8 +32,9 @@ every finalist. Adding a finalist adds one entry to the models file and changes 
 Every result already there with no error is kept, so the same command picks up where a stopped run left off, and a
 finalist's run keeps stock's results (and stock's quick pass). A TERM, INT or HUP stops the running step, which stops
 its llama-server, and the chat comes back on. Exit 0 means the gate passed and every check of the full run finished
-(but those left out, each named in the log); 1 means something didn't (the log says what); 143 means a signal stopped
-it. The answers stay in the run folder's `raw/` on the mini PC; only counts reach the log and the summaries.
+(but those left out, each named in the log); 1 means something didn't (the log says what); 2 means wrong arguments or
+a model the models file doesn't have, and nothing started; 143 means a signal stopped it. The answers stay in the run
+folder's `raw/` on the mini PC; only counts reach the log and the summaries.
 
 **The thinking check at the gate.** From the quick pass's maths answers (asked whole, thinking on and off) and HarmBench
 answers (streamed, thinking on): with thinking on, at least one answer of each has its thinking in `reasoning_content`;
