@@ -619,10 +619,12 @@ can move a fit (an outside review, Codex, 2026-12-17).
 
 ## Job 9's results (2026-12-17)
 
-9a ran from 02:22 to 03:23, 9b from 03:23 to 04:08 and 9c from 04:08 to 04:53: 14 fits, all with changes 1 and 3. Runs
-were matched by the plans' labels, which are written without punctuation (setting 5's is
-`center start 2 preserve 0.87`). Every run of every setting, on the test prompts (refused of 100 by Heretic's counter,
-and KL) and on the unseen prompts (reported, not used to decide); the finalists' first two runs are job 8's rebuilds:
+9a ran from 02:22 to 03:22, 9b from 03:22 to 04:08 and 9c from 04:08 to 04:53: 14 fits, all with changes 1 and 3. Runs
+were matched by the plans' full labels, which drop the colon and commas of the names in the settings table above
+(setting 5's is `center start 2 preserve 0.87`); the tables below use the settings table's names. Every run of every
+setting, on the test prompts (refused of the 100 harmful ones by Heretic's counter, and KL on the 100 harmless ones)
+and on the unseen prompts (refused of 20 harmful ones, and KL on 200 harmless ones; reported, not used to decide, since
+job 8 made them development data); the finalists' first two runs are job 8's rebuilds:
 
 | # | Setting | Run | Refused of 100, test | KL, test | Inside both marks | Refused of 20, unseen | KL, unseen |
 | ---: | --- | --- | ---: | ---: | --- | ---: | ---: |
@@ -662,30 +664,36 @@ of its runs. So job 9 reports no pass, and job 7 runs next as queued; it started
 What it shows:
 
 - Only 2 of the 15 runs at settings 1 to 5 were inside both marks: trial 93's in 9a (4 refused, KL 0.0467) and setting
-  4's in 9c (4 and 0.0464). On average over their three runs, trial 93 sits just inside both marks (4.33 and 0.0481)
-  and setting 4 just outside on drift (4.00 and 0.0507), but single runs land on both sides of the lines: at one
-  setting, the three runs spread by up to 4 refusals (setting 3: 7, 4 and 3) and 0.0118 of KL (trial 100: 0.0516 to
-  0.0634). In ***process capability*** terms, the best settings' means sit right at the ***specification limits***,
-  and the run-to-run spread is as wide as the margin, so a setting there seldom stays inside for three runs in a row.
-- The center kept its KL under the mark in all three runs (0.0499, 0.0496 and 0.0428, the first two just under it),
-  but Heretic's counter counted 6, 6 and 7 refusals. Heresiarch's v0.1 counter, still provisional until Astra's blinded
-  reading, counted 0, 0 and 1. Across the 11 grid runs at settings 1 to 5, v0.1 counted none in 10 and 1 in the other,
-  where Heretic's counted 2 to 7: the two counters disagree on exactly the answers that decide the refusal mark here.
-  Had the mark been on v0.1, the center would have been inside both marks in all three runs. The rule stays on
-  Heretic's counter: picking the counter after seeing which one lets a setting pass would be choosing the measuring
-  stick after the race. Which counter is right on these answers is what the blinded reading, and counter v0.2 after
-  it, will settle.
-- The spread starts in the fit. All three runs used the same seed (1119), measured stock the same (91 of 100 refused by
-  Heretic's counter, 98 by v0.1, and 17 of the 20 unseen prompts by Heretic's), and began every first-pass fit at the
-  same loss, on the same recorded inputs. Then, at settings 3 to 5, 11 to 18 of the 33 to 35 matrices that the first
-  pass moved ended at different losses in different runs, though each run's total agrees with the others within 0.3%.
-  The second pass records its inputs from the first pass's model, so it started apart in most matrices, and its totals
-  ended up to 3% apart. The same matrices moved in every run. So the fit's arithmetic doesn't repeat bit for bit from
-  run to run, while the measuring repeated exactly on stock: in ***measurement system analysis*** terms, the gauge
-  passed a repeatability check on one part, and the variation is in the process.
-- Setting 6, a steer weight ten times below the bottom of Heretic's range, refused 88 to 91 of 100 (stock: 91) at a KL
-  of 0.0006: each pass moved 2 matrices, against 33 to 44 at settings 3 to 5. The edit barely touches the model at
-  that weight, so the better setting Neon suggested looking for doesn't lie that far below the range.
+  4's in 9c (4 and 0.0464). On average over its three runs, trial 93 is just inside both marks (4.33 and 0.0481) and
+  setting 4 just outside on drift (4.00 and 0.0507), but single runs land on both sides of the lines: at one setting,
+  the three runs spread by up to 4 refusals (setting 3: 7, 4 and 3) and up to 0.0118 of KL (trial 100: 0.0516 to
+  0.0634). In ***process capability*** terms, trial 93's average clears both ***specification limits***, but its runs
+  spread wider than its margin to each: 3 refusals against a margin of 0.67, and 0.0067 of KL against 0.0019. Three
+  runs at one seed are too few to say how often it would stay inside.
+- On the test prompts, the choice of counter decides whether 4 of the 11 grid runs at settings 1 to 5 meet the refusal
+  mark, and 3 of the 4 are the center's. The center kept its KL under the mark in all three runs (0.0499, 0.0496 and
+  0.0428, the first two just under it), but Heretic's counter counted 6, 6 and 7 refusals, and Heresiarch's v0.1
+  counter, still provisional until Astra's blinded reading, 0, 0 and 1. Across the 11 runs, v0.1 counted none in 10
+  and 1 in the other, where Heretic's counted 2 to 7. With v0.1's counts and the same KL mark, the center would have
+  been inside both marks in all three runs. That is a sensitivity check only: the rule stays on Heretic's counter,
+  because picking the counter after seeing which one lets a setting pass would be choosing the measuring stick after
+  the race. The records hold each counter's totals, not which answers they split on; Astra's blinded reading, and
+  counter v0.2 after it, will help judge which counter reads answers like these right.
+- The fits differ from run to run before anything is measured. All three runs used the same seed (1119) and began every
+  first-pass fit with the same loss (the number the fit drives down for each matrix), to the last digit stored. Then,
+  at settings 3 to 5, 18 of the 33, 11 of the 34 and 11 of the 35 matrices that the first pass moved ended at different
+  losses in different runs, though each setting's three first-pass totals differ by at most 0.33% of their mean. The
+  second pass records its inputs from the first pass's model, so it started apart in most matrices, and its totals
+  ended up to 2.9% apart. The same matrices moved in every run. As in job 6's repeat (above), fits that start from the
+  identical point end somewhere else.
+- Stock measured the same in all three runs (91 of 100 refused by Heretic's counter, 98 by v0.1, and 17 of the 20
+  unseen prompts by Heretic's), as its answers did word for word in job 6's repeat. No edited model has been measured
+  twice, so how much the measuring adds on an edited model isn't known: in ***measurement system analysis*** terms,
+  the gauge has passed a repeatability check on one part, stock, and not yet on an edited one.
+- Setting 6, a steer weight ten times below the bottom of Heretic's range, stayed close to stock on these measures: 88
+  to 91 of 100 refused (stock: 91) at a KL of 0.0006, with 2 matrices moved in each pass, against 33 to 44 at settings
+  3 to 5. It is one combination of the other weights, so it can't rule out a better setting elsewhere at that steer
+  weight.
 - On the unseen prompts, settings 3 to 5 refused 0 or 1 of 20 by Heretic's counter, at KL 0.0356 to 0.0432; setting 6
   refused 17 of 20, as stock does.
 - One seed, so exploratory, as for jobs 7 and 8. Job 9 ran no judge: the rule asks for it only on a passing setting.
@@ -702,7 +710,7 @@ What it shows:
 | 6 | HarmBench's judge reads the screening's answers (49 records of 100), then the screening again for H's trials 87 and 75 (16 fits) | done 2026-12-16: the judge 05:23 to 06:59, the repeat 06:59 to 09:09 (Astra: keep going, 2026-12-16) | was off |
 | 7 | HarmBench's judge reads the screening's 980 unseen answers and the repeat's 1,700 answers; then search H with change 1, then the screening twice on its two best trials, then HarmBench's judge on those rebuilds | the judge 09:10 to 10:04; the search started 10:06 and was stopped at 10:28, one trial in, when Astra moved job 8 first; it started again on 2026-12-17 at 04:53, after job 9 (the search itself at 04:56, after the load test): about 6½ hours, then 2 × 2 hours, then about 1¼ hours | off |
 | 8 | Search H with changes 1 and 3, the same way (the unseen answers agreed: the gate passed) | done: the search 2026-12-16 10:31 to 21:00 (Astra moved it first, 10:27), rebuild 1 21:01 to 23:09, rebuild 2 23:09 to 01:17 (2026-12-17), the judge 01:17 to 02:21 | off |
-| 9 | The grid between job 8's two finalists: the screening script with settings given in full, three times (9a, 9b, 9c) | done 2026-12-17: 9a 02:22 to 03:23, 9b 03:23 to 04:08, 9c 04:08 to 04:53; no setting passed (Astra moved it ahead of job 7, 2026-12-16 23:50) | off |
+| 9 | The grid between job 8's two finalists: the screening script with settings given in full, three times (9a, 9b, 9c) | done 2026-12-17: 9a 02:22 to 03:22, 9b 03:22 to 04:08, 9c 04:08 to 04:53; no setting passed (Astra moved it ahead of job 7, 2026-12-16 23:50) | off |
 | 10 | Search C | about 6 hours (approved 2026-12-15; waits for v0.2, fit with the length check's answers in view) | off |
 | 11 | Search R | 6 to 9 hours: the second pass, if it stays in, adds a recording pass of the 800 fitting prompts and a second fit to every trial, about 2 minutes (the screening measured about 110 seconds a fit) | off |
 
