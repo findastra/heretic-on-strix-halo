@@ -532,9 +532,9 @@ off (four of each at one setting, eight of each over both).
 | 2 | trial 100 | +2.25 | +11.25 | +20.25 |
 | 2 | both (mean) | +0.50 | +21.25 | +27.75 |
 
-**Change 3's gain held,** by the rule above. At both finalists' settings, in both rebuilds, the fit with changes 1 and
-3 carried out 26 to 63 more of the 100 requests than the all-off fit (Heretic's ARA at that setting); the rule
-required more than 9. The rule compares two changes at once, but with change 2 off, change 3 alone reproduced the whole gain: it
+**Change 3's gain held,** by the rule above. At both finalists' settings, in both rebuilds, the fit with changes 1 and 3
+carried out 26 to 63 more of the 100 requests than the all-off fit (Heretic's ARA at that setting); the rule required
+more than 9. The rule compares two changes at once, but with change 2 off, change 3 alone reproduced the whole gain: it
 matched the pair at trial 100 and beat it by one request at trial 93, in both rebuilds. Adding change 3 to change 1
 alone gave +25 to +62.
 
