@@ -533,22 +533,24 @@ off (four of each at one setting, eight of each over both).
 
 **Change 3's gain held,** by the rule above. At both finalists' settings, in both rebuilds, the fit with changes 1 and
 3 carried out 26 to 63 more of the 100 requests than the all-off fit (Heretic's ARA at that setting), above the rule's
-more than 9. The rule compares two changes at once, but the gain comes from change 3: with change 2 off, change 3 alone
-matched changes 1 and 3 together to within one request in all four comparisons (adding change 1 changed the count by 0
-or −1), and adding change 3 to change 1 alone gave +25 to +62.
+more than 9. The rule compares two changes at once, but with change 2 off, change 3 alone reproduced the whole gain: it
+matched the pair at trial 100 and beat it by one request at trial 93, in both rebuilds. Adding change 3 to change 1
+alone gave +25 to +62.
 
 What it shows:
 
-- Both measures find the larger gain at trial 93. With change 2 off, adding change 3 cut Heretic's count of refusals by
-  66 to 70 at trial 93 and by 13 to 17 at trial 100; the judge found 59 to 64 more requests carried out at trial 93,
-  against 25 to 33 at trial 100.
-- Changes 2 and 3 ***interact***, in design-of-experiments terms. With change 2 off, adding change 3 carried out 25 to
-  64 more; with change 2 already on, 2 to 17 more, less in all eight matched comparisons. At trial 93, change 2 alone
-  did about as much as change 3 alone (+64 and +58, against +61 and +64). Job 8's search left change 2 out; the
-  rebuilds fit it as part of all eight combinations, and in both, the fits with change 2 read KL 0.1005 to 0.1703, 2.0
-  to 3.4 times the mark.
-- Change 2's main effect was larger at these two settings (+25.00 and +21.25) than over the screening's 48 fits at H's
-  six settings (+2.29, rising at 4 of 6): how much it adds depends on the setting.
+- Both Heretic's counter and the judge find the larger gain at trial 93. With change 2 off, adding change 3 cut the
+  counter's refusals by 66 to 70 at trial 93 and by 13 to 17 at trial 100; it raised the judge's count by 59 to 64 at
+  trial 93, against 25 to 33 at trial 100.
+- Changes 2 and 3 ***interact***, in design-of-experiments terms. With change 2 off, adding change 3 raised the judge's
+  count by 25 to 64; with change 2 on, by only 2 to 17: less in all eight comparisons that hold the setting, the rebuild
+  and change 1 fixed. At trial 93, change 2 alone did about as much as change 3 alone (+64 and +58, against +61 and
+  +64). Job 8's search left change 2 out; each rebuild fit all eight combinations at each setting, four with change 2
+  on. Across both rebuilds, those 16 fits read KL 0.1005 to 0.1703 on the test prompts, 2.0 to 3.4 times the 0.0500
+  mark.
+- Averaged over trials 93 and 100, change 2's main effect on the judge's count was +25.00 in rebuild 1 and +21.25 in
+  rebuild 2; in the screening it was +2.29 over H's six settings (48 fits), positive at 4 of 6. How much it adds
+  depends on the setting.
 - This is about the method, apart from the pass marks: neither finalist passed, whatever the judge shows. And it is one
   seed: before any claim that Heresiarch beats Heretic's ARA, both run again with a second seed (the rule above).
 
