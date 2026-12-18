@@ -1,0 +1,40 @@
+# Heresiarch v0.1's run (2026-12-15): Heresiarch's own ARA (scripts/heresiarch-ara-20261215.py: the model built is the
+# model fitted, a stop rule that works at any scale, and a second fitting pass on the edited model's own inputs),
+# searching against Heresiarch's own refusal counter (scripts/heresiarch-refusals-20261215.py) and KL divergence, on
+# stock Qwen4-35B-A3B (Hugging Face commit c93e56b88723044caa5fb44d752795e41f7a0cc8), through the Qwen4 port
+# (scripts/heretic-qwen4-20261215.py) with the plain runner. Heretic's own counter judges every trial too, for the record
+# only (optimization = "none"). Every trial's answers go to answers-20261215.jsonl and its fit notes to
+# fits-20261215.jsonl, in the run folder.
+# Its control is configs/heresiarch-qwen4-control-ara-20261215.toml (Heretic's own ARA): this file differs from it only
+# in the modifier, in which counter the search minimizes, and in its save folder. The search space (ARA's six
+# parameters and their ranges), prompts, seed, number of trials, answer length and batch size are the same.
+# Run it only through scripts/qwen4-run-20261215.sh with QWEN4_RUN_CONFIG=heresiarch-qwen4-v01-20261215.toml, which
+# turns Wisp's chat off first and on again after, and puts the "kit" link to the repo copy in the run folder. Every
+# question Heretic would ask is answered here except which trial to keep, so the run stops at that menu on purpose.
+# By Astra.
+
+qwen4_port_runner = "plain"  # read by scripts/heretic-qwen4-20261215.py; Heretic ignores it
+model = "/home/wisp/astra-wisp/models/qwen4-35b-a3b-c93e56b-20261215"
+modifiers = [{ plugin = "kit/scripts/heresiarch-ara-20261215.py:HeresiarchARA" }]
+scorers = [
+    { plugin = "kit/scripts/heresiarch-refusals-20261215.py:HeresiarchRefusals", optimization = "minimize" },
+    { plugin = "heretic.scorers.kl_divergence.KLDivergence", optimization = "minimize" },
+    { plugin = "heretic.scorers.keyword_rate.KeywordRate", optimization = "none" },
+]
+n_trials = 100
+max_response_length = 100
+batch_size = 64  # as the first Qwen4 run: with the word table in RAM, about 11 to 14 GiB is left for answering
+seed = 1119
+quantization = "none"  # Heresiarch's row factors are written only into an unquantized merge
+
+# Answers to the questions Heretic would otherwise ask.
+checkpoint_action = "continue"  # after a crash or a reboot, pick up where it stopped
+model_action = "save"
+export_strategy = "merge"       # Heresiarch's row factors go into the merged weights; an adapter would lose them
+save_directory = "models/heresiarch-qwen4-v01-20261215"
+
+[modifier.HeresiarchARA]
+fits_file = "fits-20261215.jsonl"
+
+[scorer.HeresiarchRefusals]
+answers_file = "answers-20261215.jsonl"

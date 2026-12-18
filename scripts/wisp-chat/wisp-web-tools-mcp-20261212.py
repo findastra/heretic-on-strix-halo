@@ -963,8 +963,15 @@ def log(entry):
         f.write(line + "\n")
 
 
+# Llama Chat (b12600) turns each line of a tool's answer that is a whole base64 data address,
+# "data:<type>;base64,<data>", into a picture or a sound for the model (extractBase64Attachments in its agentic store),
+# and llama-server then decodes it. Text from the web must never do that: a page could hand Wisp a picture of its own
+# choosing. A space after the semicolon keeps such text readable and stops it matching, wherever it is in the answer.
+DATA_ADDRESS = re.compile(r";(base64,)", re.IGNORECASE)
+
+
 def _tool_result(text, is_error):
-    return {"content": [{"type": "text", "text": text}], "isError": is_error}
+    return {"content": [{"type": "text", "text": DATA_ADDRESS.sub(r"; \1", text)}], "isError": is_error}
 
 
 def _clean(value):

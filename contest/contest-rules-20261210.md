@@ -10,6 +10,16 @@ Wisp is Qwen3.6-35B-A3B (the stock model at Hugging Face commit 345d467) with it
 
 **Round 1 is settings only:** a proposal is a block of Heretic settings that the proposal checker passes. Code comes in a later round (see [Reviews](#reviews)).
 
+## Round 3: Qwen4 (from 2026-12-15)
+
+Astra answered the five-question plan deck on 2026-12-15 ("yes all rec"; [Decisions](#decisions)). From round 3 on:
+
+- **The model is Qwen4-35B-A3B**, the target of [Heresiarch](../docs/heresiarch-20261215.md): Hugging Face commit c93e56b, at `~/astra-wisp/models/qwen4-35b-a3b-c93e56b-20261215`. It runs through `scripts/heretic-qwen4-20261215.py`, which keeps Qwen4's word table in RAM, with `batch_size = 64`. Everything else in [What stays fixed](#what-stays-fixed) holds: the same test prompts, refusal check, KL measure, Score and pass marks. A trial takes about 3.5 to 4 minutes, so a 100-trial run takes about 6 hours, one run a night. Wisp stays on Qwen3.6 until a Qwen4 copy passes.
+- **The first Qwen4 data** is the run from before round 3: `heresiarch-qwen4-mpoa-moe-20261215` (`configs/heresiarch-qwen4-mpoa-moe-20261215.toml`, MPOA with the MoE experiments, 100 trials, started 2026-12-15 at 03:21). Stock Qwen4 refuses 91 of the 100 test prompts.
+- **The copies to beat are measured on the same fixed test**, never taken from model cards. Two are the references, OpenUncensored's and AtomicChat 1.8's recipes: stock Qwen4 plus each one's published edit, applied in memory ([report](../reports/qwen4-references-reverse-engineered-20261215.md)). Three are Heretic copies whose cards claim the pass mark: pr-txt's trial 29 adapter, tvall43's heretic-1 adapter, and darrellbest's 34 edited matrices (downloads OK'd by Astra, about 460 MB). Their rows say "rebuilt recipe" where the copy was rebuilt from its edit. The references' 54.9 GB download comes back only if a rebuild check fails.
+- **Saved finalists get a health table** beside the one table: MMLU (200 questions), XSTest (safe questions that sound risky), refusals with thinking on, and cut-off answers. The one table and the pass marks don't change.
+- **Code is allowed** for three ideas: two refusal directions (thinking off and thinking on), edits to the token embedding and to the word table's output, and a small trained repair step aimed at KL. Each comes as a pull request under [Reviews](#reviews) and runs only after Astra's OK. Three more ideas need code too, and wait for her OK: a layer window (layers 8 to 33), ARA with its L-BFGS tolerances at 0, and a warm start from published settings. Heretic 2.1.0 hard-codes its search ranges and those tolerances, and can't start a search from given settings.
+
 ## The Score
 
 **Variables**
@@ -177,6 +187,14 @@ The date is the America/Denver date of the run's first trial, so every export of
 The contest belongs to the pet **Astra Wisp** (#7), pet program The Astral Plane (repo `the-astral-plane`). Its tools are a run queue (`queue-20261210.json`, `next-seat-20261210.py` and `run-proposal-20261210.sh`), a proposal checker (`check-proposal-20261210.py`) and a results exporter (`export-results-20261210.py` and `leaderboard-20261210.py`). Its trick is what a model does on its turn: [seat-turn-trick-20261210.md](seat-turn-trick-20261210.md).
 
 ## Decisions
+
+Astra's answer to the five-question plan deck (2026-12-15): "yes all rec".
+
+1. Round 3 moves to Qwen4; Wisp stays on Qwen3.6 until a Qwen4 copy passes.
+2. Both references are measured as rebuilt recipes; their 54.9 GB download only if a rebuild check fails.
+3. Saved finalists get a health table beside the one table.
+4. Round 3 allows code for two directions, the embedding edits and the repair step.
+5. Three Heretic copies with small edits are measured too: downloads OK'd, about 460 MB.
 
 Astra's answer to the 8-question deck (2026-12-10), final:
 

@@ -59,6 +59,8 @@ class FakeChat(http.server.BaseHTTPRequestHandler):
                 time.sleep(0.3)
             self.wfile.write(b"0\r\n\r\n")
             return
+        if self.path == "/other-page":
+            return self._send(200, b"<html><body>another page</body></html>", " Text/HTML; charset=utf-8")
         if self.path == "/v1/models":
             return self._send(200, b'{"models":[]}', "application/json")
         return self._send(404, b"nope", "text/plain")
@@ -130,10 +132,40 @@ class ProxyTests(unittest.TestCase):
         self.assertIsNone(reply.getheader("Access-Control-Allow-Origin"))
         self.assertEqual(reply.getheader("Cross-Origin-Embedder-Policy"), "require-corp")
         self.assertEqual(int(reply.getheader("Content-Length")), len(body))
+        self.assertEqual(reply.getheader("Content-Security-Policy"),
+                         "img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data:")
         sent = FakeChat.seen[-1]["headers"]
         self.assertEqual(sent["Accept-Encoding"], "gzip")
         self.assertNotIn("If-None-Match", sent)
         self.assertEqual(sent["Host"], f"127.0.0.1:{look.UPSTREAM[1]}")
+
+    def raw(self, data):
+        """Sends bytes as they are and returns the status line and headers the proxy wrote back."""
+        with socket.create_connection(("127.0.0.1", self.port), timeout=10) as s:
+            s.sendall(data)
+            got = b""
+            while b"\r\n\r\n" not in got:
+                piece = s.recv(65536)
+                if not piece:
+                    break
+                got += piece
+        head = got.split(b"\r\n\r\n", 1)[0].decode("latin-1").split("\r\n")
+        return head[0], {line.split(":", 1)[0].strip().lower(): line.split(":", 1)[1].strip()
+                         for line in head[1:] if ":" in line}
+
+    def test_every_response_limits_pictures_to_the_chat(self):
+        for method, path in (("GET", "/other-page"), ("GET", "/v1/models"), ("GET", "/stream"),
+                             ("GET", "/wisp-look/health"), ("HEAD", "/other-page"), ("GET", "/missing")):
+            reply, _ = self.request(method, path)
+            self.assertEqual(reply.getheader("Content-Security-Policy"), look.CSP, (method, path))
+        host = f"127.0.0.1:{self.port}".encode()
+        for data, status in ((b"BREW / HTTP/1.1\r\nHost: " + host + b"\r\n\r\n", " 501 "),
+                             (b"GET /" + b"x" * 70000 + b" HTTP/1.1\r\nHost: " + host + b"\r\n\r\n", " 414 "),
+                             (b"GET / HTTP/1.1\r\nHost: " + host + b"\r\nX-Long: " + b"y" * 70000 + b"\r\n\r\n",
+                              " 431 ")):
+            line, headers = self.raw(data)
+            self.assertIn(status, line + " ")
+            self.assertEqual(headers.get("content-security-policy"), look.CSP, line)
 
     def test_addon_files_and_health(self):
         for path, ctype in (("/wisp-look/wisp-look-20261212.css", "text/css"),
