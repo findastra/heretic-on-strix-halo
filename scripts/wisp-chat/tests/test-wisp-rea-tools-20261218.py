@@ -355,6 +355,24 @@ class LookTests(Case):
         self.assertIn("unsupported format at ~/astra-wisp/rea-inbox/x.bin", done["rea_said"])
         self.assertEqual(os.listdir(rea.SCRATCH_ROOT), [])
 
+    def test_an_overview_of_a_kind_rea_doesnt_open(self):
+        self.put("logo.png", b"\x89PNG\r\n\x1a\n" + b"\x00" * 40)
+        unsupported = ("code: target_unavailable\ncategory: unsupported_target\n"
+                       'message: "Cannot open artifact: unsupported binary format."\nretryable: false\n')
+        rea._run_rea, _ = fake_rea(unsupported, 1)
+        text, is_error = self.call("look", file="logo.png")
+        self.assertFalse(is_error, text)  # an answer all the same: what the file is, and the views that work
+        self.assertTrue(text.startswith(rea.UNTRUSTED_FILE))
+        self.assertIn("PNG picture", text)
+        self.assertIn("REA doesn't open this kind of file", text)
+        self.assertIn("strings (its readable text), hex (its bytes) and entropy", text)
+        done = self.log()[-1]
+        self.assertEqual((done["rea_category"], done["outcome"]), ("unsupported_target", "ok"))
+        self.assertIn("Cannot open artifact", done["rea_said"])
+        text, is_error = self.call("look", file="logo.png", view="hardening")
+        self.assertTrue(is_error)
+        self.assertIn("REA's inspect-binary-hardening doesn't open this kind of file", text)
+
     def test_rea_missing(self):
         self.put("x.bin", b"\x00")
         rea.NODE = os.path.join(self.home, "no-node")
@@ -408,7 +426,13 @@ class RealReaTests(Case):
         self.look("true-20261218.bin", "entropy")
         self.look("true-20261218.bin", "exports")
         text, is_error = self.call("look", file="true-20261218.bin", view="pe_imports")  # the wrong kind of file
-        self.assertTrue(text.startswith(rea.UNTRUSTED_FILE) or text.startswith("Failed: REA couldn't"), text)
+        self.assertTrue(text.startswith(rea.UNTRUSTED_FILE) or text.startswith("Failed: REA"), text)
+
+    def test_a_picture_gets_an_overview_too(self):
+        self.put("logo-20261218.png", b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02"
+                                      b"\x00\x00\x00\x90wS\xde\x00\x00\x00\x00IEND\xaeB`\x82")
+        self.assertIn("REA doesn't open this kind of file", self.look("logo-20261218.png", "overview"))
+        self.look("logo-20261218.png", "entropy")
 
     def test_python_and_a_model(self):
         source = os.path.join(self.home, "hello.py")

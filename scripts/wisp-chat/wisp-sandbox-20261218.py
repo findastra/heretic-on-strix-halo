@@ -341,10 +341,14 @@ def run(argv, data=b"", *, read=(), read_exec=(), write=(), seconds=20.0, cpu_s=
     environment = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "HOME": "/nonexistent"}
     environment.update(env or {})
     deadline = time.monotonic() + seconds
-    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                            env=environment, close_fds=True, start_new_session=True)
+    selector = selectors.DefaultSelector()  # first: nothing that can fail comes between the start and the block below
+    try:
+        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                env=environment, close_fds=True, start_new_session=True)
+    except BaseException:
+        selector.close()
+        raise
     out, err, problem, pidfd = bytearray(), bytearray(), None, None
-    selector = selectors.DefaultSelector()
     try:
         pidfd = os.pidfd_open(proc.pid)  # readable once the program has ended; it isn't reaped until proc.wait()
         selector.register(pidfd, selectors.EVENT_READ)

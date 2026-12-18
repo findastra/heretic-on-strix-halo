@@ -165,6 +165,8 @@ SERPAPI_KEY_FILE = os.path.join(os.path.expanduser("~"), "astra-wisp", "chat", "
                                 "wisp-serpapi-api-key-20261218.txt")
 SERPAPI_COUNT_FILE = os.path.join(os.path.expanduser("~"), "astra-wisp", "chat", "serpapi-searches-20261218.json")
 SERPAPI_MONTHLY_CAP = 240      # SerpApi's free plan: 250 successful searches a month
+COUNT_WAIT_S = 5               # the longest a search waits while another one is being counted
+MONTH = re.compile(r"\d{4}-(0[1-9]|1[0-2])")  # a month in the search count, like 2026-12
 LENS_TYPES = ("all", "visual_matches", "exact_matches")
 
 BLOCKED = [ipaddress.ip_network(n) for n in (
@@ -811,6 +813,12 @@ def _read_capped(response, clock, limit=MAX_BYTES, sink=None):
         if inflate is not None:
             try:
                 chunk = inflate.decompress(chunk, limit + 1 - size)
+                # A gzip body may be several members, one after another (RFC 1952): each is read in turn, under the
+                # same limit (what comes after a member's end waits in unused_data; zero bytes there are padding).
+                while inflate.eof and inflate.unused_data.strip(b"\x00") and size + len(chunk) <= limit:
+                    rest = inflate.unused_data.lstrip(b"\x00")
+                    inflate = zlib.decompressobj(47)
+                    chunk += inflate.decompress(rest, limit + 1 - size - len(chunk))
             except zlib.error:
                 raise Failed("the page's compressed data is damaged") from None
         if sink is not None:
@@ -1049,7 +1057,9 @@ def _parts(text, first, rest):
 class _Readings:
     """Texts answered in parts, kept for a while, so that part 2 comes from the same reading as part 1 even when what
     they come from changes between two calls; and a fingerprint of each reading, kept longer, to tell when a new
-    reading differs from the one the earlier parts came from. One per server process (its calls come one at a time)."""
+    reading differs from the one the earlier parts came from. One per server process (its calls come one at a time):
+    llama-server starts each tool server once and sends it every call (checked on the mini PC), so what is kept lasts
+    from call to call; after a restart, a later part is read anew and says so."""
 
     def __init__(self, texts=6, seconds=1800, prints=256, print_seconds=86400, most_chars=12_000_000):
         self.texts, self.prints = {}, {}  # dicts keep their order: the oldest first
@@ -1065,8 +1075,9 @@ class _Readings:
     def reading(self, key, part, read):
         """(reading, note, kept) for that part of what key names; read() makes a new reading (a value json can
         write). Part 1 is always read anew; a later part comes from the kept reading while it is fresh (kept is then
-        True). Raises Refused when a new reading differs from the one the earlier parts came from, and notes it when
-        there is no earlier one to compare with."""
+        True). Raises Refused when a new reading for a later part differs from the one the earlier parts came from,
+        keeping nothing of it, so that only part 1 starts a new reading; notes it when there is no earlier one to
+        compare with."""
         texts, seconds, prints, print_seconds, most = self.limits
         now = time.monotonic()
         if part > 1:
@@ -1078,14 +1089,14 @@ class _Readings:
         mark = hashlib.sha256(blob.encode("utf-8", "surrogatepass")).hexdigest()
         before = self.prints.get(key)
         before = before[1] if before is not None and now - before[0] <= print_seconds else None
+        if part > 1 and before is not None and before != mark:
+            raise Refused("it changed since its earlier parts were read, so its parts no longer line up: read it "
+                          "again from part 1")
         self._keep(self.prints, key, (now, mark), prints)
         if len(blob) <= most:
             self._keep(self.texts, key, (now, value), texts)
         else:
             self.texts.pop(key, None)
-        if part > 1 and before is not None and before != mark:
-            raise Refused("it changed since its earlier parts were read, so its parts no longer line up: read it "
-                          "again from part 1")
         note = "" if part == 1 or before == mark else ("(This part comes from a new reading: if what it comes from "
                                                        "changed since the earlier parts, they may not line up.)")
         return value, note, False
@@ -1152,7 +1163,8 @@ def read_page(url, entry, part=1):
                                                            else "the last part.)"))
     if note:
         head.append(note)
-    answer = "\n".join(head + ["", text[start:end].strip() or "(The page has no readable text.)"]
+    body = text[start:end]  # as it is: the parts side by side give the whole reading back
+    answer = "\n".join(head + ["", body if body.strip() else "(The page has no readable text.)"]
                        + (tail if part == 1 else []))
     if len(answer) > MAX_CHARS:  # a last stop, whatever the parts above add up to
         answer = answer[:MAX_CHARS - 40].rstrip() + "\n(Cut here: the answer is longer.)"
@@ -1354,12 +1366,15 @@ def _open_inbox(then="nothing is saved in it"):
         fd = os.open(INBOX, os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0))
     except OSError:
         raise Refused(f"Wisp's inbox isn't a plain folder, so {then}") from None
-    info = os.fstat(fd)
-    if hasattr(os, "getuid") and info.st_uid != os.getuid():
-        os.close(fd)
-        raise Refused(f"Wisp's inbox belongs to another account, so {then}")
-    if info.st_mode & 0o077 and hasattr(os, "fchmod"):
-        os.fchmod(fd, 0o700)
+    try:
+        info = os.fstat(fd)
+        if hasattr(os, "getuid") and info.st_uid != os.getuid():
+            raise Refused(f"Wisp's inbox belongs to another account, so {then}")
+        if info.st_mode & 0o077 and hasattr(os, "fchmod"):
+            os.fchmod(fd, 0o700)
+    except BaseException:
+        os.close(fd)  # the caller gets the folder only when all is well
+        raise
     return fd
 
 
@@ -1381,17 +1396,26 @@ def inbox_files(fd=None):
             os.close(fd)
 
 
-def _lock(fd):
-    """An exclusive lock on fd's file (here the inbox folder), held until fd is closed. Unix only; elsewhere none."""
+def _lock(fd, until, busy):
+    """An exclusive lock on fd's file, held until fd is closed, waited for until the time until (time.monotonic())
+    at the latest, then Failed(busy). Unix only; elsewhere none."""
     try:
         import fcntl
     except ImportError:
         return
-    fcntl.flock(fd, fcntl.LOCK_EX)
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return
+        except BlockingIOError:
+            if time.monotonic() >= until:
+                raise Failed(busy) from None
+            time.sleep(0.02)
 
 
 def download(url, entry):
     """Saves the file at url in the inbox (see the top of this file) and says what it is."""
+    until = time.monotonic() + CALL_BUDGET_S
     folder = _open_inbox()
     try:
         used = sum(size for _, size, _ in inbox_files(folder))
@@ -1416,7 +1440,8 @@ def download(url, entry):
                               if room == MAX_DOWNLOAD_BYTES else
                               f"the file would fill Wisp's inbox past {_size_words(MAX_INBOX_BYTES)}, so it isn't kept")
             os.fsync(fd)
-            _lock(folder)  # held until the folder is closed: two downloads never both take the last of the room
+            busy = "another download was being put in Wisp's inbox for too long, so this one isn't kept"
+            _lock(folder, until, busy)  # held until the folder is closed: two never both take the last of the room
             if sum(size for _, size, _ in inbox_files(folder)) + sink.size > MAX_INBOX_BYTES:
                 raise Refused(f"the file would fill Wisp's inbox past {_size_words(MAX_INBOX_BYTES)}, so it isn't "
                               "kept")
@@ -1474,18 +1499,18 @@ def serpapi_key():
 def _count_search():
     """Counts one SerpApi search in this month's tally (SERPAPI_COUNT_FILE), or refuses at SERPAPI_MONTHLY_CAP.
     Returns the count with this search."""
-    import fcntl  # Unix only, like the rest of reverse_image_search
     os.makedirs(os.path.dirname(SERPAPI_COUNT_FILE), mode=0o700, exist_ok=True)
     nofollow = getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
     lock = os.open(SERPAPI_COUNT_FILE + ".lock", os.O_RDWR | os.O_CREAT | nofollow, 0o600)
     try:
-        fcntl.flock(lock, fcntl.LOCK_EX)  # one search at a time reads and writes the count
+        busy = "another reverse picture search was being counted for too long, so this one isn't made: try again"
+        _lock(lock, time.monotonic() + COUNT_WAIT_S, busy)  # one search at a time reads and writes the count
         damaged = Refused("this month's count of reverse picture searches can't be read, so none is made (Astra can "
                           f"look at {SERPAPI_COUNT_FILE.replace(os.path.expanduser('~'), '~')} on the mini PC)")
         try:
             fd = os.open(SERPAPI_COUNT_FILE, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | nofollow)
         except FileNotFoundError:
-            counts = {}
+            counts = None  # no search made yet
         except OSError:
             raise damaged from None
         else:
@@ -1495,9 +1520,13 @@ def _count_search():
                 except (ValueError, UnicodeDecodeError):
                     raise damaged from None
         month = time.strftime("%Y-%m")
-        used = counts.get(month, 0) if isinstance(counts, dict) else None
-        if not isinstance(used, int) or isinstance(used, bool) or used < 0:
+        # What this writes is {month: count}, for the month of the last search. Anything else is damaged (an empty
+        # object, another key, a month still to come, a count that isn't a whole number from 0), and isn't reset.
+        if counts is not None and not (isinstance(counts, dict) and counts and all(
+                isinstance(key, str) and MONTH.fullmatch(key) and key <= month and isinstance(value, int)
+                and not isinstance(value, bool) and 0 <= value <= 1_000_000 for key, value in counts.items())):
             raise damaged
+        used = (counts or {}).get(month, 0)
         if used >= SERPAPI_MONTHLY_CAP:
             raise Refused(f"this month's {SERPAPI_MONTHLY_CAP} reverse picture searches are used up (SerpApi's "
                           "free plan has 250); they come back on the 1st")

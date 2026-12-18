@@ -220,5 +220,16 @@ class SandboxTests(unittest.TestCase):
         self.assertNotIn("SSH", out.decode())
 
 
+class SetupTests(unittest.TestCase):
+    def test_nothing_starts_when_its_watch_cant_be_set_up(self):
+        from unittest import mock
+        too_many = OSError(errno.EMFILE, "Too many open files")
+        with mock.patch.object(box.selectors, "DefaultSelector", side_effect=too_many), \
+                mock.patch.object(box.subprocess, "Popen") as popen:
+            with self.assertRaises(OSError):
+                box.run(["/bin/true"])
+        popen.assert_not_called()  # a program started before its watch would be left running
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

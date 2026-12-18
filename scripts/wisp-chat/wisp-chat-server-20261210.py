@@ -92,7 +92,7 @@ HEADROOM_GIB = 16  # the context cache (5 GiB), compute buffers and the rest, on
 LOAD_TIMEOUT_S = 300
 LOCK_BUSY = 75
 KIT = os.path.dirname(os.path.realpath(__file__))
-WEB_TOOLS = os.path.join(KIT, "wisp-web-tools-mcp-20261212.py")  # an MCP server; llama-server runs it per call
+WEB_TOOLS = os.path.join(KIT, "wisp-web-tools-mcp-20261212.py")  # an MCP server, kept running by llama-server
 REA_TOOLS = os.path.join(KIT, "wisp-rea-tools-mcp-20261218.py")  # the same, for looking inside downloads
 SEARCH = os.path.join(KIT, "wisp-search-20261212.py")  # SearXNG on 127.0.0.1:8888, for web_search
 LOOK = os.path.join(KIT, "wisp-look-proxy-20261212.py")  # the Look page on 127.0.0.1:9932
@@ -239,7 +239,7 @@ def log_tail(lines=8):
 def server_command(gguf, mmproj, web=False):
     """What start() runs: llama-server under the GPU lock, with the chat page's starting settings (UI_CONFIG), the
     vision file when there is one, and the web tools (and the rea tools, when their program is there) when web is
-    true. llama-server starts the tools' programs itself, as this account, for each use."""
+    true. llama-server starts the tools' programs itself, as this account, and keeps them running between calls."""
     command = ["flock", "-n", "-E", str(LOCK_BUSY), GPU_LOCK, SERVER, "-m", gguf,
                "--host", "127.0.0.1", "--port", str(PORT), "--cors-origins", "localhost",
                "-ngl", "999", "-c", str(CONTEXT), "-np", "1", "--jinja", "--alias", "wisp", "--ui-config", UI_CONFIG]

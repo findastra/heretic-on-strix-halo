@@ -25,6 +25,7 @@ import tempfile
 import threading
 import time
 import unittest
+import unittest.mock
 import urllib.parse
 import zlib
 
@@ -179,7 +180,7 @@ class FakeSite(http.server.BaseHTTPRequestHandler):
 SAVED = ("RESOLVE", "PORTS", "address_is_public", "NEAR", "INBOX", "MAX_DOWNLOAD_BYTES", "MAX_INBOX_BYTES",
          "MAX_PDF_BYTES", "MAX_PICTURE_BYTES", "SERPAPI_BASE", "SERPAPI_KEY_FILE", "SERPAPI_COUNT_FILE",
          "PICTURE_PYTHON", "PICTURE_VENV", "_run_sandboxed", "SEARXNG_PORT", "LOG", "OFF_SWITCH", "time", "READINGS",
-         "PDF_PAGES")
+         "PDF_PAGES", "CALL_BUDGET_S", "COUNT_WAIT_S", "_lock", "_read_whole")
 
 
 class WebCase(unittest.TestCase):
@@ -698,6 +699,53 @@ class DownloadTests(WebCase):
             web.download("http://private.test/f.bin", {})
         self.assertEqual(FakeSite.seen, [])
 
+    def test_two_downloads_at_once_never_both_take_the_last_room(self):
+        web.MAX_INBOX_BYTES = 1000  # room for one of the two files, not both
+        for path in ("/one.bin", "/two.bin"):
+            FakeSite.routes[path] = (200, "application/octet-stream", os.urandom(600))
+        meeting, real, results = threading.Barrier(2, timeout=20), web._lock, []
+
+        def both_ready(fd, until, busy):  # each download has its whole file before either is put in the inbox
+            meeting.wait()
+            return real(fd, until, busy)
+        web._lock = both_ready
+
+        def fetch(path):
+            results.append(self.call("download", url=self.url(path)))
+        threads = [threading.Thread(target=fetch, args=(path,)) for path in ("/one.bin", "/two.bin")]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(30)
+        self.assertEqual(sorted(is_error for _, is_error in results), [False, True], results)
+        self.assertIn("would fill Wisp's inbox past", [text for text, is_error in results if is_error][0])
+        self.assertEqual(len(self.inbox()), 1)
+
+    def test_a_download_waits_for_the_inbox_only_so_long(self):
+        import fcntl
+        web.CALL_BUDGET_S = 1
+        os.makedirs(web.INBOX, mode=0o700)
+        FakeSite.routes["/f.bin"] = (200, "application/octet-stream", b"x" * 10)
+        holder = os.open(web.INBOX, os.O_RDONLY | os.O_DIRECTORY)  # another download, stuck while it holds the lock
+        self.addCleanup(os.close, holder)
+        fcntl.flock(holder, fcntl.LOCK_EX)
+        started = time.monotonic()
+        text, is_error = self.call("download", url=self.url("/f.bin"))
+        self.assertTrue(is_error)
+        self.assertIn("another download was being put in Wisp's inbox for too long", text)
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertEqual(self.inbox(), [])
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "counts open files in /proc")
+    def test_the_inbox_handle_is_closed_when_its_mode_cant_be_set(self):
+        os.makedirs(web.INBOX)
+        os.chmod(web.INBOX, 0o755)
+        before = len(os.listdir("/proc/self/fd"))
+        with unittest.mock.patch.object(web.os, "fchmod", side_effect=PermissionError(1, "Operation not permitted")):
+            with self.assertRaises(PermissionError):
+                web._open_inbox()
+        self.assertEqual(len(os.listdir("/proc/self/fd")), before)
+
     def test_inbox_listing(self):
         os.makedirs(web.INBOX, mode=0o700)
         pathlib.Path(web.INBOX, "b.bin").write_bytes(b"12")
@@ -811,12 +859,29 @@ class ReverseSearchTests(WebCase):
     def test_a_damaged_count_stops_searches(self):
         self.key()
         os.makedirs(os.path.dirname(web.SERPAPI_COUNT_FILE), exist_ok=True)
-        for damaged in ("", "{", "[1]", json.dumps({time.strftime("%Y-%m"): -1}), json.dumps({time.strftime("%Y-%m"): "2"})):
+        month = time.strftime("%Y-%m")
+        for damaged in ("", "{", "[1]", "{}", json.dumps({month: -1}), json.dumps({month: "2"}),
+                        json.dumps({month: True}), json.dumps({month: 2.0}), json.dumps({"2026-13": 1}),
+                        json.dumps({"total": 1}), json.dumps({"2999-01": 1})):
             pathlib.Path(web.SERPAPI_COUNT_FILE).write_text(damaged)
             with self.assertRaises(web.Refused, msg=damaged) as caught:
                 web.reverse_image_search({"url": "https://pics.test/cat.png"}, {})
             self.assertIn("count of reverse picture searches can't be read", str(caught.exception))
             self.assertEqual(pathlib.Path(web.SERPAPI_COUNT_FILE).read_text(), damaged)  # never reset
+        self.assertEqual(FakeSite.seen, [])
+
+    def test_a_search_waits_for_the_count_only_so_long(self):
+        import fcntl
+        self.key()
+        web.COUNT_WAIT_S = 0.3
+        os.makedirs(os.path.dirname(web.SERPAPI_COUNT_FILE), exist_ok=True)
+        holder = os.open(web.SERPAPI_COUNT_FILE + ".lock", os.O_RDWR | os.O_CREAT, 0o600)  # a search, stuck counting
+        self.addCleanup(os.close, holder)
+        fcntl.flock(holder, fcntl.LOCK_EX)
+        with self.assertRaises(web.Failed) as caught:
+            web.reverse_image_search({"url": "https://pics.test/cat.png"}, {})
+        self.assertIn("being counted for too long", str(caught.exception))
+        self.assertFalse(os.path.exists(web.SERPAPI_COUNT_FILE))
         self.assertEqual(FakeSite.seen, [])
 
     def test_pictures_at_home_are_never_sent(self):
@@ -855,11 +920,20 @@ class ToolListTests(WebCase):
             self.assertTrue(set(tool["inputSchema"]["required"]) <= set(tool["inputSchema"]["properties"]))
         for name in names:  # each tool stands in by a stub: this test is about what call_tool logs first
             self.addCleanup(setattr, web, name, getattr(web, name))
-        web.search = web.image_search = lambda query, count, entry: "found"
-        web.read_page = lambda url, entry, part=None: "read"
-        web.view_image = lambda url, entry: ("seen", None)
-        web.reverse_image_search = lambda args, entry: "matched"
-        web.download = lambda url, entry: "saved"
+        seen = []
+
+        def logged_first(result):  # a stub that finds its own call in the log already
+            def stub(*arguments):
+                last = json.loads(pathlib.Path(web.LOG).read_text("utf-8").splitlines()[-1])
+                self.assertEqual(last["event"], "call")
+                seen.append((last["tool"], last.get("query") or last.get("url")))
+                return result
+            return stub
+        web.search = web.image_search = logged_first("found")
+        web.read_page = logged_first("read")
+        web.view_image = logged_first(("seen", None))
+        web.reverse_image_search = logged_first("matched")
+        web.download = logged_first("saved")
         calls = [("search", {"query": "  orange   cat "}), ("image_search", {"query": "tabby"}),
                  ("read_page", {"url": "https://a.test/page"}), ("view_image", {"url": "https://a.test/p.png"}),
                  ("reverse_image_search", {"url": "https://a.test/q.png"}), ("download", {"url": "https://a.test/f.zip"})]
@@ -867,10 +941,11 @@ class ToolListTests(WebCase):
             text, is_error = self.call(name, **arguments)
             self.assertFalse(is_error, text)
         log = [json.loads(line) for line in pathlib.Path(web.LOG).read_text("utf-8").splitlines()]
-        self.assertEqual([(e["tool"], e.get("query") or e.get("url")) for e in log if e["event"] == "call"],
-                         [("search", "orange cat"), ("image_search", "tabby"), ("read_page", "https://a.test/page"),
-                          ("view_image", "https://a.test/p.png"), ("reverse_image_search", "https://a.test/q.png"),
-                          ("download", "https://a.test/f.zip")])
+        expected = [("search", "orange cat"), ("image_search", "tabby"), ("read_page", "https://a.test/page"),
+                    ("view_image", "https://a.test/p.png"), ("reverse_image_search", "https://a.test/q.png"),
+                    ("download", "https://a.test/f.zip")]
+        self.assertEqual(seen, expected)  # each tool's call was in the log before the tool ran
+        self.assertEqual([(e["tool"], e.get("query") or e.get("url")) for e in log if e["event"] == "call"], expected)
         self.assertEqual([e["outcome"] for e in log if e["event"] == "done"], ["ok"] * 6)
 
 
@@ -907,6 +982,35 @@ class EndedEarlyTests(WebCase):
         self.assertIn("stopped sending before the end", text)
         self.assertEqual(os.listdir(web.INBOX), [])
 
+    def test_several_gzip_members_are_all_read(self):
+        import gzip
+        first, second = gzip.compress(b"<p>first part</p>"), gzip.compress(b"<p>second part</p>")
+        FakeSite.routes["/two.html"] = (200, "text/html", first + second, [("Content-Encoding", "gzip")])
+        self.assertIn("second part", web.read_page(self.url("/two.html"), {}))
+        FakeSite.routes["/padded.html"] = (200, "text/html", first + b"\x00" * 8 + second + b"\x00" * 4,
+                                           [("Content-Encoding", "gzip")])
+        self.assertIn("second part", web.read_page(self.url("/padded.html"), {}))
+        FakeSite.routes["/cut.html"] = (200, "text/html", first + second[:len(second) // 2],
+                                        [("Content-Encoding", "gzip")])
+        with self.assertRaises(web.Failed) as caught:
+            web.read_page(self.url("/cut.html"), {})
+        self.assertIn("stopped sending before the end", str(caught.exception))
+        FakeSite.routes["/junk.html"] = (200, "text/html", first + b"junk after it", [("Content-Encoding", "gzip")])
+        with self.assertRaises(web.Failed) as caught:
+            web.read_page(self.url("/junk.html"), {})
+        self.assertIn("compressed data is damaged", str(caught.exception))
+
+    @unittest.skipUnless(UNIX, "downloads use folder handles (Unix)")
+    def test_a_download_of_several_gzip_members_is_whole(self):
+        import gzip
+        body = os.urandom(3000)
+        FakeSite.routes["/two.bin"] = (200, "application/octet-stream",
+                                       gzip.compress(body[:1000]) + gzip.compress(body[1000:]),
+                                       [("Content-Encoding", "gzip")])
+        text, is_error = self.call("download", url=self.url("/two.bin"))
+        self.assertFalse(is_error, text)
+        self.assertIn(f"SHA-256: {hashlib.sha256(body).hexdigest()}", text)
+
 
 class ReadingTests(WebCase):
     """Parts of a long page come from one reading, even when the page changes between two calls."""
@@ -938,15 +1042,31 @@ class ReadingTests(WebCase):
     def test_a_changed_page_is_refused_after_the_kept_reading_goes(self):
         self.part(1)
         web.READINGS.texts.clear()  # as after half an hour: the fingerprint stays, the text goes
-        with self.assertRaises(web.Refused) as caught:
-            self.part(2)
-        self.assertIn("changed since its earlier parts were read", str(caught.exception))
-        self.assertIn("Version 2", self.part(2))  # the new reading is kept now, so its parts line up
+        for _ in range(2):  # asked again, part 2 is still refused: nothing of a refused reading is kept
+            with self.assertRaises(web.Refused) as caught:
+                self.part(2)
+            self.assertIn("changed since its earlier parts were read", str(caught.exception))
+        self.assertIn("Version 4 line 0 ", self.part(1))  # only part 1 starts a new reading
+        self.assertIn("Version 4 line", self.part(2))
+        self.assertEqual(self.version, 4)
 
     def test_with_nothing_kept_a_later_part_says_how_it_was_read(self):
         self.part(1)
         web.READINGS = web._Readings()  # as after a restart
         self.assertIn("(This part comes from a new reading", self.part(2))
+
+    def test_the_parts_side_by_side_give_the_reading_back(self):
+        text = "".join(f"  indented {i}\n    more {i}  \n\n" for i in range(3000))
+        web._read_whole = lambda url, entry: (url, "", [], text, False)
+        bodies, number = [], 1
+        while True:
+            answer = self.part(number)
+            bodies.append(answer.split("\n\n", 1)[1])
+            if "the last part" in answer or "(Part" not in answer:
+                break
+            number += 1
+        self.assertGreater(number, 1)
+        self.assertEqual("".join(bodies), text)
 
 
 if __name__ == "__main__":
