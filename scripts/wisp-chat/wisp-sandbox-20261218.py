@@ -22,8 +22,8 @@ in here, where all it can reach is this:
 - Kernel parts it doesn't need, refused: io_uring (it could make sockets past seccomp), BPF, keyrings, perf events,
   userfaultfd, mounts, kernel modules, file handles, typing into a terminal (TIOCSTI), and sessions or process groups
   of its own, so stopping its group stops everything it started.
-- Limits (rlimits): CPU seconds, memory (address space, and data for Node.js), the size of any file it writes, open
-  files, and no core dumps.
+- Limits (rlimits): CPU seconds, memory (address space, and data for Node.js), the size of any file it writes (none
+  at all unless the tool gives a --fsize-mb), open files, and no core dumps.
 - It keeps only stdin, stdout and stderr, runs in its own process group, and dies when the tool that started it does.
 
 When any of it can't be set up (Landlock older than ABI 6, a system that isn't x86_64 Linux, a --read path that isn't
@@ -300,7 +300,7 @@ def main(argv):
             limits.append((resource.RLIMIT_AS, spec["as_mb"] << 20))
         if spec["data_mb"]:
             limits.append((resource.RLIMIT_DATA, spec["data_mb"] << 20))
-        limits.append((resource.RLIMIT_FSIZE, spec["fsize_mb"] << 20))
+        limits.append((resource.RLIMIT_FSIZE, spec["fsize_mb"] << 20))  # 0, the default, lets no file grow at all
         for which, value in limits:
             resource.setrlimit(which, (value, value))
         _prctl(libc, PR_SET_NO_NEW_PRIVS, 1)

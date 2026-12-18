@@ -58,9 +58,9 @@ class Case(unittest.TestCase):
         saved = {(web, "INBOX"): web.INBOX, (web, "OFF_SWITCH"): web.OFF_SWITCH, (rea, "LOG"): rea.LOG,
                  (rea, "SCRATCH_ROOT"): rea.SCRATCH_ROOT, (rea, "_run_rea"): rea._run_rea, (rea, "CHUNK"): rea.CHUNK,
                  (rea, "NODE"): rea.NODE, (rea, "REA"): rea.REA, (rea, "MAX_LISTED"): rea.MAX_LISTED,
-                 (web, "READINGS"): web.READINGS}
+                 (web, "READINGS"): web.READINGS, (rea, "FIRST_PARTS"): rea.FIRST_PARTS}
         self.addCleanup(lambda: [setattr(owner, name, value) for (owner, name), value in saved.items()])
-        web.READINGS = web._Readings()
+        web.READINGS, rea.FIRST_PARTS = web._Readings(), {}
         web.INBOX = os.path.join(self.home, "rea-inbox")
         web.OFF_SWITCH = os.path.join(self.home, "off")
         rea.LOG = os.path.join(self.home, "logs", "rea.log")
@@ -343,6 +343,40 @@ class LookTests(Case):
         self.assertIn("changed since its earlier parts were read", text)
         text, is_error = self.call("look", file="big.bin", view="strings", part=1)
         self.assertFalse(is_error, text)  # the other views go on as before
+
+    def test_parts_of_a_file_that_changed_are_refused(self):  # replaced, or changed in place, since its part 1
+        path = os.path.join(web.INBOX, "long.txt")
+        for view in ("hex", "strings"):
+            body = b"".join(b"line %05d of the first file\n" % i for i in range(2000))
+            self.put("long.txt", body)
+            first, is_error = self.call("look", file="long.txt", view=view)
+            self.assertFalse(is_error, first)
+            self.assertIn("read on with part 2", first)
+            self.put("long.txt.new", body.replace(b"first", b"other"))
+            os.replace(path + ".new", path)  # another file under the same name
+            text, is_error = self.call("look", file="long.txt", view=view, part=2)
+            self.assertTrue(is_error, view)
+            self.assertIn("changed since its part 1 was read", text)
+            text, is_error = self.call("look", file="long.txt", view=view, part=1)  # part 1 starts it over
+            self.assertFalse(is_error, text)
+            text, is_error = self.call("look", file="long.txt", view=view, part=2)
+            self.assertFalse(is_error, text)
+            with open(path, "ab") as f:
+                f.write(b"one more line\n")  # the same file, changed in place
+            text, is_error = self.call("look", file="long.txt", view=view, part=2)
+            self.assertTrue(is_error, view)
+            self.assertIn("changed since its part 1 was read", text)
+
+    def test_a_hex_part_with_no_part_1_to_check_says_so(self):
+        self.put("long.bin", os.urandom(10_000))
+        self.call("look", file="long.bin", view="hex")
+        text, is_error = self.call("look", file="long.bin", view="hex", part=2)
+        self.assertFalse(is_error, text)
+        self.assertNotIn("can't be checked", text)
+        rea.FIRST_PARTS.clear()  # as after the tools restart
+        text, is_error = self.call("look", file="long.bin", view="hex", part=2)
+        self.assertFalse(is_error, text)
+        self.assertIn("so this part can't be checked against it", text)
 
     def test_rea_failing(self):
         self.put("x.bin", b"\x00" * 10)

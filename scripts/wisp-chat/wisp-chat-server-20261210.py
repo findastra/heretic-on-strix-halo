@@ -239,14 +239,16 @@ def log_tail(lines=8):
 def server_command(gguf, mmproj, web=False):
     """What start() runs: llama-server under the GPU lock, with the chat page's starting settings (UI_CONFIG), the
     vision file when there is one, and the web tools (and the rea tools, when their program is there) when web is
-    true. llama-server starts the tools' programs itself, as this account, and keeps them running between calls."""
+    true; without a vision file the web tools leave out view_image, whose pictures the model couldn't take.
+    llama-server starts the tools' programs itself, as this account, and keeps them running between calls."""
     command = ["flock", "-n", "-E", str(LOCK_BUSY), GPU_LOCK, SERVER, "-m", gguf,
                "--host", "127.0.0.1", "--port", str(PORT), "--cors-origins", "localhost",
                "-ngl", "999", "-c", str(CONTEXT), "-np", "1", "--jinja", "--alias", "wisp", "--ui-config", UI_CONFIG]
     if mmproj:
         command += ["--mmproj", mmproj, "--image-min-tokens", str(IMAGE_MIN_TOKENS)]
     if web:
-        servers = {"web": {"command": sys.executable, "args": ["-I", WEB_TOOLS], "timeout_ms": WEB_TOOLS_TIMEOUT_MS}}
+        web_args = ["-I", WEB_TOOLS] + ([] if mmproj else ["--text-only"])  # no picture reader: no view_image
+        servers = {"web": {"command": sys.executable, "args": web_args, "timeout_ms": WEB_TOOLS_TIMEOUT_MS}}
         if os.path.isfile(REA_TOOLS):
             servers["rea"] = {"command": sys.executable, "args": ["-I", REA_TOOLS], "timeout_ms": WEB_TOOLS_TIMEOUT_MS}
         command += ["--mcp-servers-json", json.dumps({"mcpServers": servers}, separators=(",", ":"))]

@@ -183,6 +183,7 @@ BLOCKED = [ipaddress.ip_network(n) for n in (
 )]
 GLOBAL_UNICAST_V6 = ipaddress.ip_network("2000::/3")
 
+PICTURES = True  # False for a chat with no picture reader (--text-only): view_image is then left out
 TOOLS = [
     {
         "name": "search",
@@ -798,7 +799,7 @@ def _read_capped(response, clock, limit=MAX_BYTES, sink=None):
         how = _said(encoding, KNOWN_ENCODINGS, "an unusual one")
         raise Refused(f"the page is compressed in a way these tools don't read ({how})")
     inflate = zlib.decompressobj(47) if encoding != "identity" else None  # 47: gzip or zlib header, found by itself
-    out, size, cut, sent = [], 0, False, 0
+    out, size, cut = [], 0, False
     while True:
         _set_timeout(response, clock.left())
         try:
@@ -809,7 +810,6 @@ def _read_capped(response, clock, limit=MAX_BYTES, sink=None):
             raise Failed(ENDED_EARLY) from None
         if not chunk:
             break
-        sent += len(chunk)
         if inflate is not None:
             try:
                 chunk = inflate.decompress(chunk, limit + 1 - size)
@@ -835,7 +835,7 @@ def _read_capped(response, clock, limit=MAX_BYTES, sink=None):
         left = getattr(response, "length", None)  # http.client counts a stated length down as the body arrives
         if isinstance(left, int) and left > 0:
             raise Failed(ENDED_EARLY)
-        if inflate is not None and sent and not inflate.eof:
+        if inflate is not None and not inflate.eof:  # a compressed body ends with a whole member, even an empty one
             raise Failed(ENDED_EARLY)
     return b"".join(out)[:limit], cut
 
@@ -1413,6 +1413,19 @@ def _lock(fd, until, busy):
             time.sleep(0.02)
 
 
+def _nameless_file(folder):
+    """A new file in the inbox that has no name yet (Linux's O_TMPFILE), for a download to be written into. It is
+    named only once it is whole, so a download that stops part way leaves nothing behind, even when the tools
+    themselves are stopped: the system frees a file with no name when its last handle closes."""
+    if not hasattr(os, "O_TMPFILE"):
+        raise Failed("downloads need Linux, which can keep a file without a name until it is whole")
+    try:
+        return os.open(".", os.O_TMPFILE | os.O_WRONLY | getattr(os, "O_CLOEXEC", 0), 0o600, dir_fd=folder)
+    except OSError as error:
+        raise Failed(f"a file couldn't be started in Wisp's inbox ({error.strerror or type(error).__name__})") \
+            from None
+
+
 def download(url, entry):
     """Saves the file at url in the inbox (see the top of this file) and says what it is."""
     until = time.monotonic() + CALL_BUDGET_S
@@ -1423,9 +1436,7 @@ def download(url, entry):
         if room <= 0:
             raise Refused(f"Wisp's inbox is full ({_size_words(MAX_INBOX_BYTES)}), so nothing more is saved until "
                           "Astra empties it (~/astra-wisp/rea-inbox on the mini PC)")
-        part = f".download-{os.getpid()}-{time.monotonic_ns()}.part"
-        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
-        fd = os.open(part, flags, 0o600, dir_fd=folder)
+        fd = _nameless_file(folder)
         try:
             sink = _Sink(fd)
             clock = _Clock(DOWNLOAD_DEADLINE_S)
@@ -1446,19 +1457,15 @@ def download(url, entry):
                 raise Refused(f"the file would fill Wisp's inbox past {_size_words(MAX_INBOX_BYTES)}, so it isn't "
                               "kept")
             for name in _inbox_names(final):
-                try:
-                    os.link(part, name, src_dir_fd=folder, dst_dir_fd=folder, follow_symlinks=False)
+                try:  # its name, only now that it is whole (how open(2) names an O_TMPFILE file)
+                    os.link(f"/proc/self/fd/{fd}", name, dst_dir_fd=folder, follow_symlinks=True)
                     break
                 except FileExistsError:
                     continue
             else:
                 raise Failed("no free name was found for the file in Wisp's inbox")
         finally:
-            os.close(fd)
-            try:
-                os.unlink(part, dir_fd=folder)  # the finished file keeps its own name; an unfinished one is gone
-            except OSError:
-                pass
+            os.close(fd)  # a file that never got its name goes with its last handle
     finally:
         os.close(folder)
     digest = sink.sha256.hexdigest()
@@ -1510,33 +1517,39 @@ def _count_search():
         try:
             fd = os.open(SERPAPI_COUNT_FILE, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | nofollow)
         except FileNotFoundError:
-            counts = None  # no search made yet
+            counts, there = {}, False  # no search made yet
         except OSError:
             raise damaged from None
         else:
+            there = True
             with os.fdopen(fd, "rb") as f:
                 try:
                     counts = json.loads(f.read(4097).decode("utf-8"))
                 except (ValueError, UnicodeDecodeError):
                     raise damaged from None
         month = time.strftime("%Y-%m")
-        # What this writes is {month: count}, for the month of the last search. Anything else is damaged (an empty
-        # object, another key, a month still to come, a count that isn't a whole number from 0), and isn't reset.
-        if counts is not None and not (isinstance(counts, dict) and counts and all(
+        # What this writes is {month: count}, for the month of the last search. A file holding anything else is
+        # damaged (null, an empty object, another key, a month still to come, a count that isn't a whole number
+        # from 0), and isn't reset.
+        if there and not (isinstance(counts, dict) and counts and all(
                 isinstance(key, str) and MONTH.fullmatch(key) and key <= month and isinstance(value, int)
                 and not isinstance(value, bool) and 0 <= value <= 1_000_000 for key, value in counts.items())):
             raise damaged
-        used = (counts or {}).get(month, 0)
+        used = counts.get(month, 0)
         if used >= SERPAPI_MONTHLY_CAP:
             raise Refused(f"this month's {SERPAPI_MONTHLY_CAP} reverse picture searches are used up (SerpApi's "
                           "free plan has 250); they come back on the 1st")
         new = SERPAPI_COUNT_FILE + ".new"  # written whole, then put in place: the count is never half written
-        fd = os.open(new, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | nofollow, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(json.dumps({month: used + 1}))
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(new, SERPAPI_COUNT_FILE)
+        try:
+            fd = os.open(new, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | nofollow, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(json.dumps({month: used + 1}))
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(new, SERPAPI_COUNT_FILE)
+        except OSError as error:  # the count stays as it was, and the search isn't made: none goes uncounted
+            raise Failed("this month's count of reverse picture searches couldn't be written "
+                         f"({error.strerror or type(error).__name__}), so none is made") from None
     finally:
         os.close(lock)
     return used + 1
@@ -1796,6 +1809,11 @@ def _clean(value):
     return value.encode("utf-8", "replace").decode("utf-8") if isinstance(value, str) else value
 
 
+def tools_offered():
+    """The tools this server lists: all of TOOLS, or all but view_image for a chat with no picture reader."""
+    return TOOLS if PICTURES else [tool for tool in TOOLS if tool["name"] != "view_image"]
+
+
 def call_tool(params):
     name = _clean(params.get("name")) if isinstance(params, dict) else None
     args = params.get("arguments") if isinstance(params, dict) else None
@@ -1828,6 +1846,8 @@ def call_tool(params):
         elif name == "read_page":
             text = read_page(args.get("url", ""), outcome, args.get("part"))
         elif name == "view_image":
+            if not PICTURES:
+                raise Refused("this chat was started without its picture reader, so it can't be shown pictures")
             text, picture = view_image(args.get("url", ""), outcome)
         elif name == "reverse_image_search":
             text = reverse_image_search(args, outcome)
@@ -1891,7 +1911,7 @@ def handle(message, tools=None, call=None, info=None):
     if method == "ping":
         return _result(mid, {})
     if method == "tools/list":
-        return _result(mid, {"tools": TOOLS if tools is None else tools})
+        return _result(mid, {"tools": tools_offered() if tools is None else tools})
     if method == "tools/call":
         return _result(mid, (call or call_tool)(params))
     return _error(mid, -32601, f"unknown method: {method}")
@@ -1955,4 +1975,8 @@ def main(**server):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--text-only"]:  # the chat has no picture reader (no vision file): no view_image
+        PICTURES = False
+    elif sys.argv[1:]:
+        sys.exit("usage: python3 -I wisp-web-tools-mcp-20261212.py [--text-only]")
     main()

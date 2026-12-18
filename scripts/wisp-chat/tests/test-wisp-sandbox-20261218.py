@@ -165,6 +165,14 @@ class SandboxTests(unittest.TestCase):
         self.assertNotEqual(code, 0)
         self.assertLessEqual(os.path.getsize(os.path.join(self.work, "big")), 1 << 20)
 
+    def test_no_file_grows_without_a_size(self):  # fsize_mb's default, 0, is a limit of 0 bytes, not no limit
+        path = os.path.join(self.work, "one")
+        program = f"import os; os.write(os.open({path!r}, os.O_WRONLY | os.O_CREAT, 0o600), b'x')"
+        code, _, err = self.run_python(program, write=[self.work])
+        self.assertNotEqual(code, 0)
+        self.assertIn("File too large", err)
+        self.assertEqual(os.path.getsize(path), 0)
+
     def test_deadline(self):
         started = time.monotonic()
         with self.assertRaisesRegex(box.SandboxError, "ran past"):

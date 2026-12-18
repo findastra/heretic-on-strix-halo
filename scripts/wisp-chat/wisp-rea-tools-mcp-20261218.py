@@ -250,8 +250,8 @@ def strings_text(fd, until):
         carry, offset = buf[keep:], offset + len(data)
 
 
-def hex_answer(head_lines, fd, size, part, entry):
-    """Part part of the file as hex and text, HEX_BYTES a part."""
+def hex_answer(head_lines, fd, size, part, entry, note=""):
+    """Part part of the file as hex and text, HEX_BYTES a part, with note (if any) under its head."""
     parts = max(1, -(-size // HEX_BYTES))
     entry.update(part=part, parts=parts)
     if part > parts:
@@ -269,6 +269,8 @@ def hex_answer(head_lines, fd, size, part, entry):
     if parts > 1:
         head += "\n" + (f"(Part {part} of {parts:,}: read on with part {part + 1}.)" if part < parts
                         else f"(Part {part} of {parts:,}: the last part.)")
+    if note:
+        head += "\n" + note
     return head + "\n\n" + ("\n".join(lines) if lines else "(The file is empty.)")
 
 
@@ -341,6 +343,27 @@ def rea_text(name, command, until, entry):
     return text or "(REA found nothing to say in this view.)"
 
 
+FIRST_PARTS = {}  # (file, view): what the file was when part 1 of that view was read, the newest 256
+
+
+def _check_part_1(name, view, part, identity):
+    """Remembers what the file is (identity) when part 1 of a view is read. For a later part, refuses when it isn't
+    that file any more (replaced, or changed in place), until part 1 is read again. False when there is no part 1
+    to compare with (the tools were restarted since), else True."""
+    key = (name, view)
+    if part == 1:
+        FIRST_PARTS.pop(key, None)
+        FIRST_PARTS[key] = identity
+        while len(FIRST_PARTS) > 256:
+            FIRST_PARTS.pop(next(iter(FIRST_PARTS)))
+        return True
+    first = FIRST_PARTS.get(key)
+    if first is not None and first != identity:
+        raise Refused("the file changed since its part 1 was read, so its parts no longer line up: read it again "
+                      "from part 1")
+    return first is not None
+
+
 def look(args, entry):
     """One view of one inbox file (see VIEWS)."""
     until = time.monotonic() + CALL_BUDGET_S
@@ -356,13 +379,17 @@ def look(args, entry):
     try:
         info = os.fstat(fd)
         size, name = info.st_size, args["file"]
-        key = ("rea_look", name, view, info.st_dev, info.st_ino, size, info.st_mtime_ns)  # parts of one reading
+        identity = (info.st_dev, info.st_ino, size, info.st_mtime_ns)
+        key = ("rea_look", name, view) + identity  # parts of one reading
+        checked = _check_part_1(name, view, part, identity)
         head = [UNTRUSTED_FILE, f"File: {name} ({size:,} bytes; its first bytes say it is "
                                 f"{web.file_kind(os.pread(fd, 512, 0))})"]
         command, words = VIEWS[view]
         entry["bytes"] = size
         if view == "hex":
-            return hex_answer(head + [f"View: hex ({words})"], fd, size, part, entry)
+            note = "" if checked else ("(Part 1 wasn't read since the tools last started, so this part can't be "
+                                       "checked against it: if the file changed since, the parts may not line up.)")
+            return hex_answer(head + [f"View: hex ({words})"], fd, size, part, entry, note)
         if view == "strings":
             text, note, _ = web.READINGS.reading(key, part, lambda: strings_text(fd, until))
             return _answer(head + [f"View: strings ({words})"], text, part, entry, note)

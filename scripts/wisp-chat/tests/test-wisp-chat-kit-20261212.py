@@ -62,22 +62,30 @@ class ServerCommandTests(unittest.TestCase):
             self.assertNotIn(never, command)
 
     def test_configured_command_speaks_mcp(self):
-        """The exact command llama-server would run answers an MCP handshake and lists the six tools."""
+        """The exact command llama-server would run answers an MCP handshake and lists the six tools, or five
+        (no view_image) in a chat without its vision file."""
+        six = ["search", "image_search", "read_page", "view_image", "reverse_image_search", "download"]
+        for mmproj, names in (("/v.gguf", six), (None, [name for name in six if name != "view_image"])):
+            command = chat.server_command("/m.gguf", mmproj, web=True)
+            web = json.loads(command[command.index("--mcp-servers-json") + 1])["mcpServers"]["web"]
+            lines = [{"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                      "params": {"protocolVersion": "2024-11-05", "capabilities": {},
+                                 "clientInfo": {"name": "llama.cpp", "version": "1.0"}}},
+                     {"jsonrpc": "2.0", "method": "notifications/initialized"},
+                     {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}]
+            with tempfile.TemporaryDirectory() as home:
+                done = subprocess.run([web["command"], *web["args"]], capture_output=True, text=True, timeout=60,
+                                      input="\n".join(json.dumps(m) for m in lines) + "\n",
+                                      env=dict(os.environ, HOME=home, USERPROFILE=home))
+            replies = [json.loads(line) for line in done.stdout.splitlines()]
+            self.assertEqual(replies[0]["result"]["protocolVersion"], "2024-11-05")  # llama.cpp b12600's version
+            self.assertEqual([t["name"] for t in replies[1]["result"]["tools"]], names, mmproj)
+
+    def test_without_a_vision_file_the_web_tools_leave_out_pictures(self):
         command = chat.server_command("/m.gguf", None, web=True)
         web = json.loads(command[command.index("--mcp-servers-json") + 1])["mcpServers"]["web"]
-        lines = [{"jsonrpc": "2.0", "id": 1, "method": "initialize",
-                  "params": {"protocolVersion": "2024-11-05", "capabilities": {},
-                             "clientInfo": {"name": "llama.cpp", "version": "1.0"}}},
-                 {"jsonrpc": "2.0", "method": "notifications/initialized"},
-                 {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}]
-        with tempfile.TemporaryDirectory() as home:
-            done = subprocess.run([web["command"], *web["args"]], capture_output=True, text=True, timeout=60,
-                                  input="\n".join(json.dumps(m) for m in lines) + "\n",
-                                  env=dict(os.environ, HOME=home, USERPROFILE=home))
-        replies = [json.loads(line) for line in done.stdout.splitlines()]
-        self.assertEqual(replies[0]["result"]["protocolVersion"], "2024-11-05")  # llama.cpp b12600's version
-        self.assertEqual([t["name"] for t in replies[1]["result"]["tools"]],
-                         ["search", "image_search", "read_page", "view_image", "reverse_image_search", "download"])
+        self.assertEqual(web["args"], ["-I", chat.WEB_TOOLS, "--text-only"])
+        self.assertNotIn("--mmproj", command)
 
     def test_configured_rea_command_speaks_mcp(self):
         command = chat.server_command("/m.gguf", None, web=True)

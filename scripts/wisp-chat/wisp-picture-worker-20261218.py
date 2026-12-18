@@ -45,7 +45,9 @@ def decode(kind, side):
     image = Image.open(io.BytesIO(data), formats=[FORMATS[kind]])
     facts = {"format": kind, "width": image.width, "height": image.height,
              "animated": bool(getattr(image, "is_animated", False))}
-    image.seek(0)
+    # An animated PNG may carry a still picture of its own (its default image) for programs that can't animate;
+    # Pillow makes it frame 0, so the animation's first frame is frame 1.
+    image.seek(1 if facts["animated"] and image.info.get("default_image") else 0)
     if image.format == "JPEG":
         image.draft("RGB", (side, side))  # a big JPEG is read at a smaller scale straight away
     image = ImageOps.exif_transpose(image)

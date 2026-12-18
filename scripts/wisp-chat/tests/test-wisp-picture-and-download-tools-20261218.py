@@ -118,6 +118,12 @@ elif kind == "webp":
     Image.new("RGB", (w, h), (10, 10, 200)).save(out, "WEBP")
 elif kind == "bmp":
     Image.new("RGB", (w, h), (90, 90, 90)).save(out, "BMP")
+elif kind == "avif":
+    Image.new("RGB", (w, h), (200, 30, 30)).save(out, "AVIF")
+elif kind == "apng":  # a still picture of its own (red), then two frames: blue, then green
+    frames = [Image.new("RGB", (w, h), c) for c in ((0, 0, 255), (0, 255, 0))]
+    Image.new("RGB", (w, h), (255, 0, 0)).save(out, "PNG", save_all=True, append_images=frames,
+                                              default_image=True, duration=100, loop=0)
 elif kind == "pixel":  # stdin: a JPEG; stdout: the colour of its middle pixel
     image = Image.open(io.BytesIO(sys.stdin.buffer.read())).convert("RGB")
     out.write(bytes(image.getpixel((image.width // 2, image.height // 2))))
@@ -152,6 +158,19 @@ def pdf(pages):
     return bytes(out)
 
 
+DOWNLOAD_CHILD = r'''
+import importlib.util, socket, sys
+spec = importlib.util.spec_from_file_location("web", sys.argv[1])
+web = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(web)
+web.INBOX, web.LOG, web.OFF_SWITCH, port = sys.argv[2], sys.argv[3], sys.argv[4], int(sys.argv[5])
+web.RESOLVE = lambda host, p, type=0: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", p))]
+web.PORTS, web.NEAR = {"http": port, "https": 443}, lambda address, p, clock: "far"
+web.address_is_public = lambda address: True
+web.download(sys.argv[6], {})
+'''
+
+
 class FakeSite(http.server.BaseHTTPRequestHandler):
     """Answers each path from routes: (status, content type, body[, extra headers]), or a function of the query."""
     routes = {}
@@ -174,7 +193,11 @@ class FakeSite(http.server.BaseHTTPRequestHandler):
         for key, value in (extra[0] if extra else ()):
             self.send_header(key, value)
         self.end_headers()
-        self.wfile.write(body)
+        if callable(body):  # a body sent bit by bit: the route writes it, and the connection ends with it
+            self.close_connection = True
+            body(self.wfile)
+        else:
+            self.wfile.write(body)
 
 
 SAVED = ("RESOLVE", "PORTS", "address_is_public", "NEAR", "INBOX", "MAX_DOWNLOAD_BYTES", "MAX_INBOX_BYTES",
@@ -417,7 +440,7 @@ class RedrawCheckTests(unittest.TestCase):
     def test_answers_that_dont_add_up_are_refused(self):
         for decode in ((0, facts_line() + b"\x01" * 23, ""),                       # one byte short
                        (0, facts_line(format="jpeg") + b"\x01" * 24, ""),          # another reader
-                       (0, facts_line(shown_width=2000) + b"\x01" * 24, ""),       # over the side
+                       (0, facts_line(shown_width=2000) + b"\x01" * (2000 * 2 * 3), ""),  # over the side alone
                        (0, b"not json\n" + b"\x01" * 24, ""),
                        (0, facts_line(shown_width="4; rm") + b"\x01" * 24, ""),
                        (2, b"", "wisp-picture-worker: DecompressionBombError")):
@@ -486,11 +509,18 @@ class ViewImageTests(WebCase):
 
     def test_other_kinds(self):
         for kind, ctype in (("jpeg", "image/jpeg"), ("webp", "image/webp"), ("bmp", "image/bmp"),
-                            ("gif", "image/gif")):
+                            ("avif", "image/avif"), ("gif", "image/gif")):
             text, _, entry = self.view(f"/p.{kind}", ctype, make_picture(kind))
             self.assertIn(f"Picture: {kind.upper()}, 40 x 30 pixels", text)
             self.assertEqual(entry["picture"], kind)
         self.assertIn("moving (its first frame)", text)  # the GIF has two frames
+
+    def test_an_animated_png_shows_its_first_frame_not_its_still_picture(self):
+        text, jpeg, _ = self.view("/moving.png", "image/png", make_picture("apng"))
+        self.assertIn("moving (its first frame)", text)
+        red, green, blue = make_picture("pixel", data=jpeg)
+        self.assertGreater(blue, 200, (red, green, blue))  # the first frame is blue; the still picture is red
+        self.assertLess(red, 60, (red, green, blue))
 
     def test_the_first_bytes_decide_not_the_server(self):
         text, _, _ = self.view("/bytes", "application/octet-stream", png(20, 20))
@@ -694,6 +724,26 @@ class DownloadTests(WebCase):
         self.assertIn("isn't a plain folder", str(caught.exception))
         self.assertEqual(os.listdir(real), [])
 
+    def test_a_download_stopped_part_way_leaves_nothing(self):  # even when the tools themselves are stopped
+        started, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+
+        def slowly(out):  # half the file, then nothing more until the test is done
+            out.write(b"x" * 5000)
+            started.set()
+            release.wait(30)
+        FakeSite.routes["/slow.bin"] = (200, "application/octet-stream", slowly, [("Content-Length", "10000")])
+        child = subprocess.Popen([sys.executable, "-I", "-c", DOWNLOAD_CHILD, web.__file__, web.INBOX, web.LOG,
+                                  web.OFF_SWITCH, str(self.port), self.url("/slow.bin")],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        reached = started.wait(30)
+        time.sleep(0.3)  # the first half is in its file by now
+        child.kill()  # as when llama-server stops the tools part way
+        _, err = child.communicate(timeout=30)
+        release.set()
+        self.assertTrue(reached, err.decode("utf-8", "replace")[-2000:])
+        self.assertEqual(os.listdir(web.INBOX), [])  # the unfinished file never had a name
+
     def test_private_addresses_are_refused(self):
         with self.assertRaises(web.Refused):
             web.download("http://private.test/f.bin", {})
@@ -707,12 +757,13 @@ class DownloadTests(WebCase):
 
         def counted(*arguments):  # a download's second count of the inbox comes just before it puts its file there
             seen.counts = getattr(seen, "counts", 0) + 1
+            rows = real(*arguments)
             if seen.counts == 2:
-                try:
-                    meeting.wait(1)  # both downloads count at once, unless the inbox's lock keeps one waiting
+                try:  # both downloads have counted before either goes on, unless the inbox's lock keeps one waiting
+                    meeting.wait(1)
                 except threading.BrokenBarrierError:
                     pass
-            return real(*arguments)
+            return rows
         web.inbox_files = counted
 
         def fetch(path):
@@ -865,7 +916,7 @@ class ReverseSearchTests(WebCase):
         self.key()
         os.makedirs(os.path.dirname(web.SERPAPI_COUNT_FILE), exist_ok=True)
         month = time.strftime("%Y-%m")
-        for damaged in ("", "{", "[1]", "{}", json.dumps({month: -1}), json.dumps({month: "2"}),
+        for damaged in ("", "{", "[1]", "{}", "null", json.dumps({month: -1}), json.dumps({month: "2"}),
                         json.dumps({month: True}), json.dumps({month: 2.0}), json.dumps({"2026-13": 1}),
                         json.dumps({"total": 1}), json.dumps({"2999-01": 1})):
             pathlib.Path(web.SERPAPI_COUNT_FILE).write_text(damaged)
@@ -874,6 +925,19 @@ class ReverseSearchTests(WebCase):
             self.assertIn("count of reverse picture searches can't be read", str(caught.exception))
             self.assertEqual(pathlib.Path(web.SERPAPI_COUNT_FILE).read_text(), damaged)  # never reset
         self.assertEqual(FakeSite.seen, [])
+
+    def test_a_count_that_cant_be_written_stops_the_search(self):
+        self.key()
+        os.makedirs(os.path.dirname(web.SERPAPI_COUNT_FILE), exist_ok=True)
+        before = json.dumps({time.strftime("%Y-%m"): 7})
+        for step in ("fsync", "replace"):  # the disk full as the new count is saved, or as it is put in place
+            pathlib.Path(web.SERPAPI_COUNT_FILE).write_text(before)
+            with unittest.mock.patch.object(web.os, step, side_effect=OSError(28, "No space left on device")):
+                with self.assertRaises(web.Failed, msg=step) as caught:
+                    web.reverse_image_search({"url": "https://pics.test/cat.png"}, {})
+            self.assertIn("couldn't be written (No space left on device), so none is made", str(caught.exception))
+            self.assertEqual(pathlib.Path(web.SERPAPI_COUNT_FILE).read_text(), before)  # as it was
+        self.assertEqual(FakeSite.seen, [])  # and nothing was sent to SerpApi
 
     def test_a_search_waits_for_the_count_only_so_long(self):
         import fcntl
@@ -954,6 +1018,21 @@ class ToolListTests(WebCase):
         self.assertEqual([e["outcome"] for e in log if e["event"] == "done"], ["ok"] * 6)
 
 
+class TextOnlyTests(WebCase):
+    def test_a_chat_without_its_picture_reader_has_no_view_image(self):
+        self.addCleanup(setattr, web, "PICTURES", web.PICTURES)
+        web.PICTURES = False  # as with --text-only
+        listed = web.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})["result"]["tools"]
+        self.assertEqual([tool["name"] for tool in listed],
+                         ["search", "image_search", "read_page", "reverse_image_search", "download"])
+        text, is_error = self.call("view_image", url="https://a.test/p.png")
+        self.assertTrue(is_error)
+        self.assertIn("started without its picture reader", text)
+        log = [json.loads(line) for line in pathlib.Path(web.LOG).read_text("utf-8").splitlines()]
+        self.assertEqual([(e["event"], e["tool"]) for e in log], [("call", "view_image"), ("done", "view_image")])
+        self.assertEqual(FakeSite.seen, [])
+
+
 class EndedEarlyTests(WebCase):
     """A body that stops before its end is never passed on as if it were whole."""
 
@@ -972,6 +1051,17 @@ class EndedEarlyTests(WebCase):
         self.assertIn("stopped sending before the end", str(caught.exception))
         FakeSite.routes["/whole.html"] = (200, "text/html", whole, [("Content-Encoding", "gzip")])
         self.assertIn("words words", web.read_page(self.url("/whole.html"), {}))
+
+    def test_an_empty_compressed_body(self):  # a compressed body ends with a whole member, and nothing isn't one
+        FakeSite.routes["/empty.html"] = (200, "text/html", b"", [("Content-Encoding", "gzip")])
+        with self.assertRaises(web.Failed) as caught:
+            web.read_page(self.url("/empty.html"), {})
+        self.assertIn("stopped sending before the end", str(caught.exception))
+        if UNIX:
+            text, is_error = self.call("download", url=self.url("/empty.html"))
+            self.assertTrue(is_error)
+            self.assertIn("stopped sending before the end", text)
+            self.assertEqual(os.listdir(web.INBOX), [])
 
     def test_a_chunked_body_cut_short(self):
         FakeSite.routes["/chunks.html"] = (200, "text/html", b"a\r\n<p>0123456", [("Transfer-Encoding", "chunked")])
