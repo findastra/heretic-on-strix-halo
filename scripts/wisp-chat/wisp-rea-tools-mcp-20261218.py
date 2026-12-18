@@ -193,10 +193,11 @@ def inbox(entry):
     return UNTRUSTED_NAMES + "\n" + head + "\n\n" + "\n".join(lines)
 
 
-def _answer(head_lines, text, part, entry):
-    """head_lines, then part of text (parts of at most MAX_CHARS in all), with a line saying which part it is."""
+def _answer(head_lines, text, part, entry, note=""):
+    """head_lines, then part of text (parts of at most MAX_CHARS in all), with a line saying which part it is, and
+    note (from web.READINGS: how this part was read) when there is one."""
     head = "\n".join(head_lines)
-    room = max(1000, MAX_CHARS - len(head) - 100)
+    room = max(1000, MAX_CHARS - len(head) - 300)  # 300: the lines saying which part this is and how it was read
     bounds = web._parts(text, room, room)
     entry.update(part=part, parts=len(bounds))
     if part > len(bounds):
@@ -204,6 +205,8 @@ def _answer(head_lines, text, part, entry):
     if len(bounds) > 1:
         head += "\n" + (f"(Part {part} of {len(bounds)}: read on with part {part + 1}.)" if part < len(bounds)
                         else f"(Part {part} of {len(bounds)}: the last part.)")
+    if note:
+        head += "\n" + note
     start, end = bounds[part - 1]
     return head + "\n\n" + text[start:end]
 
@@ -332,8 +335,9 @@ def look(args, entry):
     finally:
         os.close(folder)
     try:
-        size = os.fstat(fd).st_size
-        name = args["file"]
+        info = os.fstat(fd)
+        size, name = info.st_size, args["file"]
+        key = ("rea_look", name, view, info.st_dev, info.st_ino, size, info.st_mtime_ns)  # parts of one reading
         head = [UNTRUSTED_FILE, f"File: {name} ({size:,} bytes; its first bytes say it is "
                                 f"{web.file_kind(os.pread(fd, 512, 0))})"]
         command, words = VIEWS[view]
@@ -341,11 +345,14 @@ def look(args, entry):
         if view == "hex":
             return hex_answer(head + [f"View: hex ({words})"], fd, size, part, entry)
         if view == "strings":
-            return _answer(head + [f"View: strings ({words})"], strings_text(fd, until), part, entry)
+            text, note, _ = web.READINGS.reading(key, part, lambda: strings_text(fd, until))
+            return _answer(head + [f"View: strings ({words})"], text, part, entry, note)
     finally:
         os.close(fd)
-    return _answer(head + [f"View: {view} (REA {REA_VERSION}, {command}: {words})"],
-                   rea_text(name, command, until, entry), part, entry)
+    text, note, kept = web.READINGS.reading(key, part, lambda: rea_text(name, command, until, entry))
+    if kept:
+        entry["reading"] = "kept"
+    return _answer(head + [f"View: {view} (REA {REA_VERSION}, {command}: {words})"], text, part, entry, note)
 
 
 def log(entry):

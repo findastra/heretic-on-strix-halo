@@ -784,6 +784,9 @@ def _connect(scheme, host, port, addresses, clock):
     raise Failed(f"couldn't connect to {host} ({reason})")
 
 
+ENDED_EARLY = "the server stopped sending before the end, so what came isn't used"
+
+
 def _read_capped(response, clock, limit=MAX_BYTES, sink=None):
     """The body (decompressed when the server compressed it anyway), at most limit bytes, and whether it was cut.
     With a sink, the body goes to sink.write instead and b"" comes back. read1 makes one system call at a time, so
@@ -793,12 +796,18 @@ def _read_capped(response, clock, limit=MAX_BYTES, sink=None):
         how = _said(encoding, KNOWN_ENCODINGS, "an unusual one")
         raise Refused(f"the page is compressed in a way these tools don't read ({how})")
     inflate = zlib.decompressobj(47) if encoding != "identity" else None  # 47: gzip or zlib header, found by itself
-    out, size, cut = [], 0, False
+    out, size, cut, sent = [], 0, False, 0
     while True:
         _set_timeout(response, clock.left())
-        chunk = response.read1(65536)
+        try:
+            chunk = response.read1(65536)
+        except http.client.HTTPException:  # IncompleteRead: a chunked body that stops before its last chunk
+            if clock.over():
+                raise clock.too_slow() from None
+            raise Failed(ENDED_EARLY) from None
         if not chunk:
             break
+        sent += len(chunk)
         if inflate is not None:
             try:
                 chunk = inflate.decompress(chunk, limit + 1 - size)
@@ -814,6 +823,12 @@ def _read_capped(response, clock, limit=MAX_BYTES, sink=None):
             break
     if clock.over():  # the clock shut the socket: what came is only part of the page
         raise clock.too_slow()
+    if not cut:  # read1 ends quietly when the server hangs up early: what came is checked against what was promised
+        left = getattr(response, "length", None)  # http.client counts a stated length down as the body arrives
+        if isinstance(left, int) and left > 0:
+            raise Failed(ENDED_EARLY)
+        if inflate is not None and sent and not inflate.eof:
+            raise Failed(ENDED_EARLY)
     return b"".join(out)[:limit], cut
 
 
@@ -1031,8 +1046,56 @@ def _parts(text, first, rest):
         start = end
 
 
-def read_page(url, entry, part=1):
-    part = _whole(part, 1, 1_000_000, 1, "part")
+class _Readings:
+    """Texts answered in parts, kept for a while, so that part 2 comes from the same reading as part 1 even when what
+    they come from changes between two calls; and a fingerprint of each reading, kept longer, to tell when a new
+    reading differs from the one the earlier parts came from. One per server process (its calls come one at a time)."""
+
+    def __init__(self, texts=6, seconds=1800, prints=256, print_seconds=86400, most_chars=12_000_000):
+        self.texts, self.prints = {}, {}  # dicts keep their order: the oldest first
+        self.limits = texts, seconds, prints, print_seconds, most_chars
+
+    @staticmethod
+    def _keep(store, key, value, most):
+        store.pop(key, None)
+        store[key] = value
+        while len(store) > most:
+            store.pop(next(iter(store)))
+
+    def reading(self, key, part, read):
+        """(reading, note, kept) for that part of what key names; read() makes a new reading (a value json can
+        write). Part 1 is always read anew; a later part comes from the kept reading while it is fresh (kept is then
+        True). Raises Refused when a new reading differs from the one the earlier parts came from, and notes it when
+        there is no earlier one to compare with."""
+        texts, seconds, prints, print_seconds, most = self.limits
+        now = time.monotonic()
+        if part > 1:
+            kept = self.texts.get(key)
+            if kept is not None and now - kept[0] <= seconds:
+                return kept[1], "", True
+        value = read()
+        blob = json.dumps(value, ensure_ascii=False)
+        mark = hashlib.sha256(blob.encode("utf-8", "surrogatepass")).hexdigest()
+        before = self.prints.get(key)
+        before = before[1] if before is not None and now - before[0] <= print_seconds else None
+        self._keep(self.prints, key, (now, mark), prints)
+        if len(blob) <= most:
+            self._keep(self.texts, key, (now, value), texts)
+        else:
+            self.texts.pop(key, None)
+        if part > 1 and before is not None and before != mark:
+            raise Refused("it changed since its earlier parts were read, so its parts no longer line up: read it "
+                          "again from part 1")
+        note = "" if part == 1 or before == mark else ("(This part comes from a new reading: if what it comes from "
+                                                       "changed since the earlier parts, they may not line up.)")
+        return value, note, False
+
+
+READINGS = _Readings()
+
+
+def _read_whole(url, entry):
+    """(final address, title, links, text, cut) of the page or PDF at url, read now (see read_page)."""
     until = time.monotonic() + CALL_BUDGET_S
     clock = _Clock(DEADLINE_S)
     try:
@@ -1056,6 +1119,15 @@ def read_page(url, entry, part=1):
             text, title, links = tidy("".join(parser.parts)), tidy(parser.title)[:MAX_TITLE_CHARS], parser.links
         else:
             text = tidy(text)
+    return final, title, [list(link) for link in links], text, cut
+
+
+def read_page(url, entry, part=1):
+    part = _whole(part, 1, 1_000_000, 1, "part")
+    key = ("read_page", url.strip() if isinstance(url, str) else repr(url))
+    (final, title, links, text, cut), note, kept = READINGS.reading(key, part, lambda: _read_whole(url, entry))
+    if kept:
+        entry.update(final_url=final[:MAX_URL_CHARS], reading="kept")
     head = [UNTRUSTED, f"Address: {final}"] + ([f"Title: {title}"] if title else [])
     if cut:
         head.append(f"(The page is over {MAX_BYTES // 1_000_000} MB; only its start was read.)")
@@ -1069,7 +1141,7 @@ def read_page(url, entry, part=1):
                 break
             tail.append(line)
             used += len(line) + 1
-    room = MAX_CHARS - len("\n".join(head)) - 100  # 100: the line saying which part this is
+    room = MAX_CHARS - len("\n".join(head)) - 300  # 300: the lines saying which part this is and how it was read
     bounds = _parts(text, max(1000, room - len("\n".join(tail))), max(1000, room))
     entry.update(part=part, parts=len(bounds))
     if part > len(bounds):
@@ -1078,6 +1150,8 @@ def read_page(url, entry, part=1):
     if len(bounds) > 1:
         head.append(f"(Part {part} of {len(bounds)}: " + (f"read on with part {part + 1}.)" if part < len(bounds)
                                                            else "the last part.)"))
+    if note:
+        head.append(note)
     answer = "\n".join(head + ["", text[start:end].strip() or "(The page has no readable text.)"]
                        + (tail if part == 1 else []))
     if len(answer) > MAX_CHARS:  # a last stop, whatever the parts above add up to
@@ -1117,14 +1191,20 @@ def _run_sandboxed(argv, data, what, until, most, **limits):
 
 
 def pdf_text(body, until):
-    """A PDF's text, page by page, from pdftotext in the sandbox (its first PDF_PAGES pages)."""
-    code, out, _ = _run_sandboxed([PDFTOTEXT, "-q", "-enc", "UTF-8", "-l", str(PDF_PAGES), "-", "-"], body,
+    """A PDF's text, page by page, from pdftotext in the sandbox (its first PDF_PAGES pages, and a line saying so
+    when it has more)."""
+    code, out, _ = _run_sandboxed([PDFTOTEXT, "-q", "-enc", "UTF-8", "-l", str(PDF_PAGES + 1), "-", "-"], body,
                                   "the PDF", until, 20, as_mb=2048, max_out=MAX_PDF_TEXT_BYTES)
     if code != 0:
         raise Failed("the PDF couldn't be read (it may be damaged, or locked with a password)")
     pages = out.decode("utf-8", "replace").split("\f")
+    more = len(pages) > PDF_PAGES + 1  # pdftotext ends every page with a form feed, so n pages make n + 1 pieces
+    pages = pages[:PDF_PAGES]
     text = "\n\n".join(f"[Page {number}]\n{tidy(page)}" for number, page in enumerate(pages, 1) if page.strip())
-    return text or "(The PDF has no text: it may hold only scanned pictures.)"
+    text = text or "(The PDF has no text: it may hold only scanned pictures.)"
+    if more:
+        text += f"\n\n[The PDF goes on past page {PDF_PAGES}: only its first {PDF_PAGES} pages are read.]"
+    return text
 
 
 def picture_kind(head):
@@ -1301,6 +1381,15 @@ def inbox_files(fd=None):
             os.close(fd)
 
 
+def _lock(fd):
+    """An exclusive lock on fd's file (here the inbox folder), held until fd is closed. Unix only; elsewhere none."""
+    try:
+        import fcntl
+    except ImportError:
+        return
+    fcntl.flock(fd, fcntl.LOCK_EX)
+
+
 def download(url, entry):
     """Saves the file at url in the inbox (see the top of this file) and says what it is."""
     folder = _open_inbox()
@@ -1327,6 +1416,10 @@ def download(url, entry):
                               if room == MAX_DOWNLOAD_BYTES else
                               f"the file would fill Wisp's inbox past {_size_words(MAX_INBOX_BYTES)}, so it isn't kept")
             os.fsync(fd)
+            _lock(folder)  # held until the folder is closed: two downloads never both take the last of the room
+            if sum(size for _, size, _ in inbox_files(folder)) + sink.size > MAX_INBOX_BYTES:
+                raise Refused(f"the file would fill Wisp's inbox past {_size_words(MAX_INBOX_BYTES)}, so it isn't "
+                              "kept")
             for name in _inbox_names(final):
                 try:
                     os.link(part, name, src_dir_fd=folder, dst_dir_fd=folder, follow_symlinks=False)
@@ -1383,23 +1476,40 @@ def _count_search():
     Returns the count with this search."""
     import fcntl  # Unix only, like the rest of reverse_image_search
     os.makedirs(os.path.dirname(SERPAPI_COUNT_FILE), mode=0o700, exist_ok=True)
-    fd = os.open(SERPAPI_COUNT_FILE, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
-    with os.fdopen(fd, "r+", encoding="utf-8") as f:
-        fcntl.flock(f, fcntl.LOCK_EX)
+    nofollow = getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    lock = os.open(SERPAPI_COUNT_FILE + ".lock", os.O_RDWR | os.O_CREAT | nofollow, 0o600)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)  # one search at a time reads and writes the count
+        damaged = Refused("this month's count of reverse picture searches can't be read, so none is made (Astra can "
+                          f"look at {SERPAPI_COUNT_FILE.replace(os.path.expanduser('~'), '~')} on the mini PC)")
         try:
-            counts = json.loads(f.read(4096) or "{}")
-        except ValueError:
+            fd = os.open(SERPAPI_COUNT_FILE, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | nofollow)
+        except FileNotFoundError:
             counts = {}
+        except OSError:
+            raise damaged from None
+        else:
+            with os.fdopen(fd, "rb") as f:
+                try:
+                    counts = json.loads(f.read(4097).decode("utf-8"))
+                except (ValueError, UnicodeDecodeError):
+                    raise damaged from None
         month = time.strftime("%Y-%m")
-        used = counts.get(month) if isinstance(counts, dict) else None
-        used = used if isinstance(used, int) and used >= 0 else 0
+        used = counts.get(month, 0) if isinstance(counts, dict) else None
+        if not isinstance(used, int) or isinstance(used, bool) or used < 0:
+            raise damaged
         if used >= SERPAPI_MONTHLY_CAP:
             raise Refused(f"this month's {SERPAPI_MONTHLY_CAP} reverse picture searches are used up (SerpApi's "
                           "free plan has 250); they come back on the 1st")
-        f.seek(0)
-        f.truncate()
-        f.write(json.dumps({month: used + 1}))
-        f.flush()
+        new = SERPAPI_COUNT_FILE + ".new"  # written whole, then put in place: the count is never half written
+        fd = os.open(new, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | nofollow, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(json.dumps({month: used + 1}))
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(new, SERPAPI_COUNT_FILE)
+    finally:
+        os.close(lock)
     return used + 1
 
 
@@ -1409,8 +1519,8 @@ def _match_lines(number, item):
     lines = [f"{number}. {title}" + (f" ({source})" if source else "")]
     for label, key in (("Page", "link"), ("Picture", "image"), ("Small picture", "thumbnail")):
         value = item.get(key)
-        if isinstance(value, str) and value.lower().startswith(("http://", "https://")):
-            lines.append(f"   {label}: {value[:500]}")
+        if _web_address(value):
+            lines.append(f"   {label}: {value}")
             if key == "image":
                 break  # the picture itself is enough; its small copy only when there is no other
     return lines
@@ -1462,24 +1572,23 @@ def reverse_image_search(args, entry):
             raise Failed("SerpApi answered with an error (the mini PC's log has it)")
     lines = [UNTRUSTED, f"Reverse picture search (Google Lens, through SerpApi) for: {url.strip()}",
              f"Searches used this month: {used} of {SERPAPI_MONTHLY_CAP}.", ""]
-    shown = 0
+    blocks, left = [], count  # count is the number of matches in all, the closest kinds first
     for name, label in (("exact_matches", "Exact matches"), ("visual_matches", "Pictures that look like it"),
                         ("organic_results", "Pages")):
-        items = [item for item in payload.get(name) or [] if isinstance(item, dict)][:count]
-        if items:
-            lines.append(f"{label}:")
-            for number, item in enumerate(items, 1):
-                lines += _match_lines(number, item)
-            lines.append("")
-            shown += len(items)
+        items = [item for item in payload.get(name) or [] if isinstance(item, dict)][:left]
+        for number, item in enumerate(items, 1):
+            blocks.append(([f"{label}:"] if number == 1 else []) + _match_lines(number, item)
+                          + ([""] if number == len(items) else []))
+        left -= len(items)
+    tail = []
     related = [item for item in payload.get("related_content") or [] if isinstance(item, dict) and item.get("query")]
     if related:
-        lines.append("Related searches: " + "; ".join(" ".join(str(item["query"]).split())[:100]
-                                                      for item in related[:8]))
-    if not shown:
-        lines.append("No matches.")
-    entry["results"] = shown
-    return "\n".join(lines).strip()[:MAX_CHARS]
+        tail.append("Related searches: " + "; ".join(" ".join(str(item["query"]).split())[:100]
+                                                     for item in related[:8]))
+    if not blocks:
+        tail.append("No matches.")
+    entry["results"] = len(blocks)
+    return _within(lines, blocks, tail, "matches").strip()
 
 
 def listener_uid(port):
@@ -1545,29 +1654,53 @@ def _searxng(query, entry, category=None):
     return payload
 
 
+WEB_ADDRESS = re.compile(r"https?://[^\s\x00-\x1f\x7f]+", re.IGNORECASE)
+
+
 def _web_address(value):
-    return value[:500] if isinstance(value, str) and value.lower().startswith(("http://", "https://")) else None
+    """value when it is a whole http or https address that the other tools take (at most MAX_URL_CHARS), else None:
+    a shortened address would lead nowhere."""
+    return value if isinstance(value, str) and len(value) <= MAX_URL_CHARS and WEB_ADDRESS.fullmatch(value) else None
+
+
+def _within(head, blocks, tail=(), what="results"):
+    """head, then as many whole blocks (lists of lines: one result each) as fit in MAX_CHARS with tail, then tail,
+    and a line saying how many were left out. A result is never cut in two, so no address is."""
+    lines, used = list(head), len("\n".join(head))
+    room = MAX_CHARS - len("\n".join(tail)) - 100
+    shown = 0
+    for block in blocks:
+        size = len("\n".join(block)) + 1
+        if used + size > room:
+            break
+        lines += block
+        used += size
+        shown += 1
+    if shown < len(blocks):
+        lines.append(f"({len(blocks) - shown} more {what} left out: the answer would be too long.)")
+    return "\n".join(lines + list(tail))
 
 
 def search(query, count, entry):
     query = _search_words(query)
     count = _count(count, 5)
     payload = _searxng(query, entry)
-    results = [r for r in payload.get("results") or [] if isinstance(r, dict) and r.get("url")]
+    results = [r for r in payload.get("results") or [] if isinstance(r, dict) and _web_address(r.get("url"))]
     entry["results"] = len(results)
     lines = [UNTRUSTED, f"Search: {query}", ""]
     for answer in (payload.get("answers") or [])[:2]:
         words = answer.get("answer") or answer.get("text") if isinstance(answer, dict) else answer
         if words:
             lines.append("Answer: " + " ".join(str(words).split())[:500])
+    blocks = []
     for number, item in enumerate(results[:count], 1):
         title = " ".join(str(item.get("title") or "").split())[:200] or "(no title)"
         snippet = " ".join(str(item.get("content") or "").split())[:400]
-        lines += [f"{number}. {title}", f"   {str(item['url'])[:500]}"] + ([f"   {snippet}"] if snippet else [])
+        blocks.append([f"{number}. {title}", f"   {item['url']}"] + ([f"   {snippet}"] if snippet else []))
     if not results:
         engines = payload.get("unresponsive_engines") or []
         lines.append("No results." + (f" Search engines that didn't answer: {len(engines)}." if engines else ""))
-    return "\n".join(lines)[:MAX_CHARS]
+    return _within(lines, blocks)
 
 
 def image_search(query, count, entry):
@@ -1577,24 +1710,25 @@ def image_search(query, count, entry):
     results = [r for r in payload.get("results") or []
                if isinstance(r, dict) and (_web_address(r.get("img_src")) or _web_address(r.get("thumbnail_src")))]
     entry["results"] = len(results)
-    lines = [UNTRUSTED, f"Picture search: {query}", ""]
+    lines, blocks, tail = [UNTRUSTED, f"Picture search: {query}", ""], [], []
     for number, item in enumerate(results[:count], 1):
         title = " ".join(str(item.get("title") or "").split())[:200] or "(no title)"
         picture = _web_address(item.get("img_src")) or _web_address(item.get("thumbnail_src"))
-        lines += [f"{number}. {title}", f"   Picture: {picture}"]
+        block = [f"{number}. {title}", f"   Picture: {picture}"]
         page = _web_address(item.get("url"))
         if page:
-            lines.append(f"   Page: {page}")
+            block.append(f"   Page: {page}")
         size = " ".join(str(item.get("resolution") or "").split())[:40]
         kind = " ".join(str(item.get("img_format") or "").split())[:20]
         if size or kind:
-            lines.append("   Size: " + ", ".join(part for part in (size, kind) if part))
+            block.append("   Size: " + ", ".join(part for part in (size, kind) if part))
+        blocks.append(block)
     if results:
-        lines += ["", "Look at one with web_view_image."]
+        tail = ["", "Look at one with web_view_image."]
     else:
         engines = payload.get("unresponsive_engines") or []
         lines.append("No pictures found." + (f" Search engines that didn't answer: {len(engines)}." if engines else ""))
-    return "\n".join(lines)[:MAX_CHARS]
+    return _within(lines, blocks, tail, "pictures")
 
 
 def log(entry):

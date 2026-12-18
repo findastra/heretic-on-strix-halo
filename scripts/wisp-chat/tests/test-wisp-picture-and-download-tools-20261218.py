@@ -16,6 +16,7 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import socket
 import struct
 import subprocess
@@ -80,6 +81,17 @@ def png(width, height, color=(200, 30, 30), alpha=None):
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
     head = struct.pack(">IIBBBBB", width, height, 8, 6 if alpha is not None else 2, 0, 0, 0)
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", head) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+
+
+def keyed_png(width, height, gray=False):
+    """A black PNG with no alpha channel whose black is marked see-through by a tRNS chunk (RGB or grey)."""
+    raw = b"".join(b"\x00" + (b"\x00" if gray else b"\x00\x00\x00") * width for _ in range(height))
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    head = struct.pack(">IIBBBBB", width, height, 8, 0 if gray else 2, 0, 0, 0)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", head) + chunk(b"tRNS", b"\x00\x00" * (1 if gray else 3))
+            + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
 
 
 def bomb_png():
@@ -156,7 +168,8 @@ class FakeSite(http.server.BaseHTTPRequestHandler):
         status, ctype, body, *extra = route or (404, "text/plain", b"nope")
         self.send_response(status)
         self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(len(body)))
+        if not {key.lower() for key, _ in (extra[0] if extra else ())} & {"content-length", "transfer-encoding"}:
+            self.send_header("Content-Length", str(len(body)))  # a route may state its own (a body cut short)
         for key, value in (extra[0] if extra else ()):
             self.send_header(key, value)
         self.end_headers()
@@ -165,7 +178,8 @@ class FakeSite(http.server.BaseHTTPRequestHandler):
 
 SAVED = ("RESOLVE", "PORTS", "address_is_public", "NEAR", "INBOX", "MAX_DOWNLOAD_BYTES", "MAX_INBOX_BYTES",
          "MAX_PDF_BYTES", "MAX_PICTURE_BYTES", "SERPAPI_BASE", "SERPAPI_KEY_FILE", "SERPAPI_COUNT_FILE",
-         "PICTURE_PYTHON", "PICTURE_VENV", "_run_sandboxed", "SEARXNG_PORT", "LOG", "OFF_SWITCH", "time")
+         "PICTURE_PYTHON", "PICTURE_VENV", "_run_sandboxed", "SEARXNG_PORT", "LOG", "OFF_SWITCH", "time", "READINGS",
+         "PDF_PAGES")
 
 
 class WebCase(unittest.TestCase):
@@ -197,8 +211,9 @@ class WebCase(unittest.TestCase):
         web.PORTS = {"http": self.port, "https": 443}  # the fake site's port stands in for 80
         web.address_is_public = lambda a: a == "127.0.0.1" or real(a)
         web.NEAR = lambda address, port, clock: "far"
+        web.READINGS = web._Readings()
         self.home = tempfile.mkdtemp(prefix="wisp-tools-test-")
-        self.addCleanup(lambda: subprocess.run(["rm", "-rf", self.home]) if UNIX else None)
+        self.addCleanup(shutil.rmtree, self.home, True)
         web.LOG = os.path.join(self.home, "logs", "wisp-web-tools-test.log")
         web.OFF_SWITCH = os.path.join(self.home, "off")
         web.INBOX = os.path.join(self.home, "rea-inbox")
@@ -338,6 +353,19 @@ class ReadPageTests(WebCase):
         self.assertEqual(entry["parts"], 1)
 
     @unittest.skipUnless(SANDBOX and os.path.exists(web.PDFTOTEXT), "needs the sandbox and pdftotext")
+    def test_a_pdf_past_the_page_limit_says_so(self):
+        web.PDF_PAGES = 2
+        FakeSite.routes["/three.pdf"] = (200, "application/pdf", pdf(["Page one", "Page two", "Page three"]))
+        text = web.read_page(self.url("/three.pdf"), {})
+        self.assertIn("[Page 2]\nPage two", text)
+        self.assertNotIn("Page three", text)
+        self.assertIn("The PDF goes on past page 2: only its first 2 pages are read.", text)
+        FakeSite.routes["/two.pdf"] = (200, "application/pdf", pdf(["Page one", "Page two"]))
+        text = web.read_page(self.url("/two.pdf"), {})
+        self.assertIn("[Page 2]\nPage two", text)
+        self.assertNotIn("goes on past", text)
+
+    @unittest.skipUnless(SANDBOX and os.path.exists(web.PDFTOTEXT), "needs the sandbox and pdftotext")
     def test_a_damaged_pdf_fails(self):
         FakeSite.routes["/bad.pdf"] = (200, "application/pdf", b"%PDF-1.4\nthis is not a PDF at all\n")
         with self.assertRaises(web.Failed) as caught:
@@ -446,6 +474,11 @@ class ViewImageTests(WebCase):
         _, jpeg, _ = self.view("/clear.png", "image/png", png(64, 64, (0, 0, 0), alpha=0))
         self.assertGreater(min(make_picture("pixel", data=jpeg)), 240)
 
+    def test_a_see_through_colour_goes_on_white_too(self):  # tRNS in an RGB or a grey PNG, with no alpha channel
+        for gray in (False, True):
+            _, jpeg, _ = self.view(f"/keyed-{gray}.png", "image/png", keyed_png(64, 64, gray))
+            self.assertGreater(min(make_picture("pixel", data=jpeg)), 240, gray)
+
     def test_a_big_picture_is_shown_smaller(self):
         text, _, _ = self.view("/wide.png", "image/png", png(3000, 1000))
         self.assertIn("3000 x 1000 pixels; shown at 1280 x 427.", text)
@@ -506,6 +539,8 @@ class ViewImageTests(WebCase):
 
 
 class FakeSearxImages(http.server.BaseHTTPRequestHandler):
+    extra = []  # more results, for one test
+
     def log_message(self, *args):
         pass
 
@@ -518,7 +553,7 @@ class FakeSearxImages(http.server.BaseHTTPRequestHandler):
             {"title": "Thumb only", "url": "https://dogs.test/", "img_src": "javascript:alert(1)",
              "thumbnail_src": "https://dogs.test/t.png"},
             {"title": "data:image/gif;base64,R0lGODlh", "img_src": "https://birds.test/b.gif"},
-        ]
+        ] + FakeSearxImages.extra
         body = json.dumps({"query": "q", "results": results, "unresponsive_engines": []}).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -555,6 +590,23 @@ class ImageSearchTests(unittest.TestCase):
 
     def test_count(self):
         self.assertNotIn("2. ", web.image_search("cat", 1, {}))
+
+    def test_long_addresses_whole_or_left_out(self):
+        self.addCleanup(setattr, FakeSearxImages, "extra", [])
+        whole = "https://cdn.test/" + "a" * 1500 + ".jpg"
+        FakeSearxImages.extra = [{"title": "Long", "img_src": whole},
+                                 {"title": "Too long", "img_src": "https://cdn.test/" + "b" * 3000 + ".jpg"}]
+        text = web.image_search("cat", 10, {})
+        self.assertIn(f"Picture: {whole}\n", text + "\n")
+        self.assertNotIn("Too long", text)
+        FakeSearxImages.extra = [{"title": f"Big {i}", "img_src": f"https://cdn.test/{i}/" + "c" * 2000 + ".jpg",
+                                  "url": f"https://cdn.test/{i}/" + "d" * 2000} for i in range(10)]
+        text = web.image_search("cat", 10, {})
+        self.assertLessEqual(len(text), web.MAX_CHARS)
+        self.assertRegex(text, r"\(\d+ more pictures left out: the answer would be too long\.\)")
+        for line in text.splitlines():
+            if line.startswith("   Picture: "):
+                self.assertTrue(line.endswith((".jpg", ".png", ".gif")), line[-20:])  # every address shown is whole
 
 
 @unittest.skipUnless(UNIX, "downloads use folder handles (Unix)")
@@ -737,7 +789,7 @@ class ReverseSearchTests(WebCase):
                       "   Small picture: https://serpapi.test/t1.jpg", text)
         self.assertIn("Pictures that look like it:\n1. Cat 1 (Pics)\n   Page: https://pics.test/1\n"
                       "   Picture: https://pics.test/1.jpg\n2. Cat 2", text)
-        self.assertNotIn("4. Cat 4", text)
+        self.assertNotIn("3. Cat 3", text)  # count=3 is three matches in all: one exact, two that look like it
         self.assertIn("Related searches: orange cat; tabby", text)
         self.assertNotIn(KEY, text)
         self.assertNotIn(KEY, pathlib.Path(web.LOG).read_text("utf-8"))
@@ -754,6 +806,18 @@ class ReverseSearchTests(WebCase):
         pathlib.Path(web.SERPAPI_COUNT_FILE).write_text(json.dumps({"2026-01": 240}))  # last month's don't count
         web.reverse_image_search({"url": "https://pics.test/cat.png"}, {})
         self.assertEqual(self.count(), {time.strftime("%Y-%m"): 1})
+        self.assertFalse(os.path.exists(web.SERPAPI_COUNT_FILE + ".new"))
+
+    def test_a_damaged_count_stops_searches(self):
+        self.key()
+        os.makedirs(os.path.dirname(web.SERPAPI_COUNT_FILE), exist_ok=True)
+        for damaged in ("", "{", "[1]", json.dumps({time.strftime("%Y-%m"): -1}), json.dumps({time.strftime("%Y-%m"): "2"})):
+            pathlib.Path(web.SERPAPI_COUNT_FILE).write_text(damaged)
+            with self.assertRaises(web.Refused, msg=damaged) as caught:
+                web.reverse_image_search({"url": "https://pics.test/cat.png"}, {})
+            self.assertIn("count of reverse picture searches can't be read", str(caught.exception))
+            self.assertEqual(pathlib.Path(web.SERPAPI_COUNT_FILE).read_text(), damaged)  # never reset
+        self.assertEqual(FakeSite.seen, [])
 
     def test_pictures_at_home_are_never_sent(self):
         self.key()
@@ -782,13 +846,107 @@ class ReverseSearchTests(WebCase):
         self.assertEqual(FakeSite.seen, [])
 
 
-class ToolListTests(unittest.TestCase):
+class ToolListTests(WebCase):
     def test_six_tools_each_logged_by_its_address_or_words(self):
-        self.assertEqual([tool["name"] for tool in web.TOOLS],
-                         ["search", "image_search", "read_page", "view_image", "reverse_image_search", "download"])
+        names = ["search", "image_search", "read_page", "view_image", "reverse_image_search", "download"]
+        self.assertEqual([tool["name"] for tool in web.TOOLS], names)
         for tool in web.TOOLS:
             self.assertEqual(tool["inputSchema"]["type"], "object")
             self.assertTrue(set(tool["inputSchema"]["required"]) <= set(tool["inputSchema"]["properties"]))
+        for name in names:  # each tool stands in by a stub: this test is about what call_tool logs first
+            self.addCleanup(setattr, web, name, getattr(web, name))
+        web.search = web.image_search = lambda query, count, entry: "found"
+        web.read_page = lambda url, entry, part=None: "read"
+        web.view_image = lambda url, entry: ("seen", None)
+        web.reverse_image_search = lambda args, entry: "matched"
+        web.download = lambda url, entry: "saved"
+        calls = [("search", {"query": "  orange   cat "}), ("image_search", {"query": "tabby"}),
+                 ("read_page", {"url": "https://a.test/page"}), ("view_image", {"url": "https://a.test/p.png"}),
+                 ("reverse_image_search", {"url": "https://a.test/q.png"}), ("download", {"url": "https://a.test/f.zip"})]
+        for name, arguments in calls:
+            text, is_error = self.call(name, **arguments)
+            self.assertFalse(is_error, text)
+        log = [json.loads(line) for line in pathlib.Path(web.LOG).read_text("utf-8").splitlines()]
+        self.assertEqual([(e["tool"], e.get("query") or e.get("url")) for e in log if e["event"] == "call"],
+                         [("search", "orange cat"), ("image_search", "tabby"), ("read_page", "https://a.test/page"),
+                          ("view_image", "https://a.test/p.png"), ("reverse_image_search", "https://a.test/q.png"),
+                          ("download", "https://a.test/f.zip")])
+        self.assertEqual([e["outcome"] for e in log if e["event"] == "done"], ["ok"] * 6)
+
+
+class EndedEarlyTests(WebCase):
+    """A body that stops before its end is never passed on as if it were whole."""
+
+    def test_a_page_shorter_than_it_said(self):
+        FakeSite.routes["/short.html"] = (200, "text/html", b"<p>only the start</p>", [("Content-Length", "5000")])
+        with self.assertRaises(web.Failed) as caught:
+            web.read_page(self.url("/short.html"), {})
+        self.assertIn("stopped sending before the end", str(caught.exception))
+
+    def test_compressed_data_cut_short(self):
+        import gzip
+        whole = gzip.compress(b"<p>" + b"words " * 2000 + b"</p>")
+        FakeSite.routes["/cut.html"] = (200, "text/html", whole[:len(whole) // 2], [("Content-Encoding", "gzip")])
+        with self.assertRaises(web.Failed) as caught:
+            web.read_page(self.url("/cut.html"), {})
+        self.assertIn("stopped sending before the end", str(caught.exception))
+        FakeSite.routes["/whole.html"] = (200, "text/html", whole, [("Content-Encoding", "gzip")])
+        self.assertIn("words words", web.read_page(self.url("/whole.html"), {}))
+
+    def test_a_chunked_body_cut_short(self):
+        FakeSite.routes["/chunks.html"] = (200, "text/html", b"a\r\n<p>0123456", [("Transfer-Encoding", "chunked")])
+        with self.assertRaises(web.Failed) as caught:
+            web.read_page(self.url("/chunks.html"), {})
+        self.assertIn("stopped sending before the end", str(caught.exception))
+
+    @unittest.skipUnless(UNIX, "downloads use folder handles (Unix)")
+    def test_a_download_cut_short_is_not_kept(self):
+        FakeSite.routes["/cut.bin"] = (200, "application/octet-stream", b"x" * 100, [("Content-Length", "5000")])
+        text, is_error = self.call("download", url=self.url("/cut.bin"))
+        self.assertTrue(is_error)
+        self.assertIn("stopped sending before the end", text)
+        self.assertEqual(os.listdir(web.INBOX), [])
+
+
+class ReadingTests(WebCase):
+    """Parts of a long page come from one reading, even when the page changes between two calls."""
+
+    def setUp(self):
+        super().setUp()
+        self.version = 0
+
+        def page(query):
+            self.version += 1
+            words = "\n".join(f"Version {self.version} line {i} " + "x" * 60 for i in range(800))
+            return 200, "text/plain", words.encode()
+        FakeSite.routes["/long.txt"] = page
+
+    def part(self, number):
+        return web.read_page(self.url("/long.txt"), {}, number)
+
+    def test_part_two_follows_part_one(self):
+        first = self.part(1)
+        self.assertIn("Version 1 line 0 ", first)
+        second = self.part(2)
+        self.assertIn("Version 1 line", second)  # the kept reading: the server's version 2 is never asked for
+        self.assertEqual(self.version, 1)
+        self.assertNotIn("new reading", second)
+        last_line = first.rstrip().splitlines()[-1]
+        number = int(re.search(r"line (\d+)", last_line).group(1))
+        self.assertIn(f"Version 1 line {number + 1} ", second.split("\n\n", 1)[1][:200])
+
+    def test_a_changed_page_is_refused_after_the_kept_reading_goes(self):
+        self.part(1)
+        web.READINGS.texts.clear()  # as after half an hour: the fingerprint stays, the text goes
+        with self.assertRaises(web.Refused) as caught:
+            self.part(2)
+        self.assertIn("changed since its earlier parts were read", str(caught.exception))
+        self.assertIn("Version 2", self.part(2))  # the new reading is kept now, so its parts line up
+
+    def test_with_nothing_kept_a_later_part_says_how_it_was_read(self):
+        self.part(1)
+        web.READINGS = web._Readings()  # as after a restart
+        self.assertIn("(This part comes from a new reading", self.part(2))
 
 
 if __name__ == "__main__":

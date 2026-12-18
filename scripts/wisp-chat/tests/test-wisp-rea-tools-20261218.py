@@ -57,8 +57,10 @@ class Case(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.home, True)
         saved = {(web, "INBOX"): web.INBOX, (web, "OFF_SWITCH"): web.OFF_SWITCH, (rea, "LOG"): rea.LOG,
                  (rea, "SCRATCH_ROOT"): rea.SCRATCH_ROOT, (rea, "_run_rea"): rea._run_rea, (rea, "CHUNK"): rea.CHUNK,
-                 (rea, "NODE"): rea.NODE, (rea, "REA"): rea.REA, (rea, "MAX_LISTED"): rea.MAX_LISTED}
+                 (rea, "NODE"): rea.NODE, (rea, "REA"): rea.REA, (rea, "MAX_LISTED"): rea.MAX_LISTED,
+                 (web, "READINGS"): web.READINGS}
         self.addCleanup(lambda: [setattr(owner, name, value) for (owner, name), value in saved.items()])
+        web.READINGS = web._Readings()
         web.INBOX = os.path.join(self.home, "rea-inbox")
         web.OFF_SWITCH = os.path.join(self.home, "off")
         rea.LOG = os.path.join(self.home, "logs", "rea.log")
@@ -320,6 +322,27 @@ class LookTests(Case):
         for text in texts:
             self.assertLessEqual(len(text), rea.MAX_CHARS)
             self.assertTrue(text.startswith(rea.UNTRUSTED_FILE))
+
+    def test_parts_come_from_one_reading(self):
+        self.put("big.bin", b"\x00" * 10)
+        runs = []
+
+        def changing(argv, until, **limits):  # an REA whose answer differs every time it runs
+            runs.append(argv)
+            return 0, "".join(f"  run {len(runs)} row {i:05d}\n" for i in range(5000)).encode(), ""
+        rea._run_rea = changing
+        first, _ = self.call("look", file="big.bin", view="entropy")
+        second, is_error = self.call("look", file="big.bin", view="entropy", part=2)
+        self.assertFalse(is_error, second)
+        self.assertEqual(len(runs), 1)  # part 2 comes from the reading part 1 came from
+        self.assertIn("run 1 row", second)
+        self.assertNotIn("run 2", second)
+        web.READINGS.texts.clear()  # as after half an hour: the fingerprint stays, the text goes
+        text, is_error = self.call("look", file="big.bin", view="entropy", part=2)
+        self.assertTrue(is_error)
+        self.assertIn("changed since its earlier parts were read", text)
+        text, is_error = self.call("look", file="big.bin", view="strings", part=1)
+        self.assertFalse(is_error, text)  # the other views go on as before
 
     def test_rea_failing(self):
         self.put("x.bin", b"\x00" * 10)

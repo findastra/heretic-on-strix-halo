@@ -49,7 +49,7 @@ def decode(kind, side):
     if image.format == "JPEG":
         image.draft("RGB", (side, side))  # a big JPEG is read at a smaller scale straight away
     image = ImageOps.exif_transpose(image)
-    if image.mode in ("RGBA", "LA", "PA") or (image.mode == "P" and "transparency" in image.info):
+    if image.mode in ("RGBA", "LA", "PA") or "transparency" in image.info:  # alpha, or a see-through colour (tRNS)
         image = image.convert("RGBA")
         white = Image.new("RGBA", image.size, (255, 255, 255, 255))
         image = Image.alpha_composite(white, image)
