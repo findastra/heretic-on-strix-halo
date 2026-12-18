@@ -79,6 +79,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
     server_version = "wisp-look"
     sys_version = ""
 
+    def end_headers(self):
+        """Every response carries the policy (CSP): the chat's pages, the add-on's files, the refusals, and the error
+        pages Python writes by itself (send_error: a request line or headers too long, a method it doesn't know). A
+        policy the chat server sends is passed on as well, and a browser obeys both."""
+        self.send_header("Content-Security-Policy", CSP)
+        super().end_headers()
+
     def log_message(self, fmt, *args):  # errors only (log_error); never the requests themselves
         pass
 
@@ -203,8 +210,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if low == "content-length" and chunked:
                     continue
                 self.send_header(key, value)
-            if (reply.getheader("Content-Type") or "").strip().lower().startswith("text/html"):
-                self.send_header("Content-Security-Policy", CSP)  # any other page of the chat's, too
             self.send_header("Connection", "close")
             self.end_headers()
             if self.command == "HEAD":
@@ -244,7 +249,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 continue
             self.send_header(key, value)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Content-Security-Policy", CSP)
         self.send_header("Connection", "close")
         self.end_headers()
         self.wfile.write(body)
