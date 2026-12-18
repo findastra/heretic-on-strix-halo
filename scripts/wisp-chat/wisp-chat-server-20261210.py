@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Wisp's chat: llama.cpp's own chat server and chat page, on this computer only (http://127.0.0.1:9931/).
 
-Usage: python3 wisp-chat-server-20261210.py start [--text-only] [GGUF] | stop | status
+Usage: python3 wisp-chat-server-20261210.py start [--text-only] [GGUF] | stop | status | web-off | web-on
 
 start   Starts llama-server for GGUF and waits until the model is loaded. GGUF defaults to the link
         wisp-current.gguf beside the GGUF files, so a newer Wisp only needs that link moved. Pictures
@@ -11,9 +11,19 @@ start   Starts llama-server for GGUF and waits until the model is loaded. GGUF d
         can't be read or has other bytes (a damaged copy, say), the chat starts for text only and says
         why; --text-only leaves it out on purpose. It doesn't start while a Heretic run is going, while another program holds the
         GPU lock or port 9931, or when free memory or free GPU memory looks short; nothing retries
-        later, so start it again then.
-stop    Stops this account's llama-server on port 9931, and nothing else.
-status  Says whether the chat is ready and, once it is, whether pictures are on.
+        later, so start it again then. Unless the web tools are switched off, it hands llama-server
+        Wisp's two web tools (WEB_TOOLS: web_search and web_read_page, which Llama Chat asks Astra
+        about before each call) and, once the model is ready, starts the search service (SEARCH).
+        Once ready, it also starts the Look page (LOOK, http://127.0.0.1:9932/: the same chat in
+        Astra's look, with her wisp behind it); the chat on port 9931 works without it.
+stop    Stops this account's llama-server on port 9931, then the search service and the Look page, and
+        nothing else.
+status  Says whether the chat is ready and, once it is, whether pictures and the web tools are on, and
+        how the search service and the Look page are doing.
+web-off Switches the web tools off at once: they refuse every call from then on, mid-chat included,
+        the search service stops, and the chat's next start leaves them out, until web-on. Exit 1 when
+        the switch is on but the search service didn't stop (it says how to stop it).
+web-on  Switches them back on from the chat's next start (stop and start the chat to have them now).
 
 Exit codes: 0 ready (for stop: stopped or not running), 1 failed or not running, 2 wrong arguments,
 3 still loading, 75 another program holds the GPU lock.
@@ -22,7 +32,9 @@ The chat and Heretic never hold the GPU's memory at the same time: both start un
 lock file (GPU_LOCK; the README's run commands use it too). A run started without the lock is caught by the
 process check instead, but only at the chat's start. The chat counts as ready only while every socket
 listening on port 9931 belongs to the server this script started. Anyone with an account on this computer
-can open the chat page (or, while the chat is off, listen on its port); nothing outside it can.
+can open the chat page (or, while the chat is off, listen on its port); nothing outside it can, and pages from
+other websites can't use it: the server always runs with --cors-origins localhost (llama.cpp's own default
+lets any website a browser on this computer has open use it).
 
 By Astra.
 """
@@ -69,6 +81,12 @@ CONTEXT = 262144
 HEADROOM_GIB = 16  # the context cache (5 GiB), compute buffers and the rest, on top of the GGUF and vision files' size
 LOAD_TIMEOUT_S = 300
 LOCK_BUSY = 75
+KIT = os.path.dirname(os.path.realpath(__file__))
+WEB_TOOLS = os.path.join(KIT, "wisp-web-tools-mcp-20261212.py")  # an MCP server; llama-server runs it per call
+SEARCH = os.path.join(KIT, "wisp-search-20261212.py")  # SearXNG on 127.0.0.1:8888, for web_search
+LOOK = os.path.join(KIT, "wisp-look-proxy-20261212.py")  # the Look page on 127.0.0.1:9932
+WEB_OFF = os.path.join(BASE, "chat", "web-tools-off-20261212")  # the off switch; the web tools look for it too
+WEB_TOOLS_TIMEOUT_MS = 40000  # the web tools give up after 25 s; llama-server waits a little longer
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -206,15 +224,44 @@ def log_tail(lines=8):
         return f"(no log: {error})"
 
 
-def server_command(gguf, mmproj):
-    """What start() runs: llama-server under the GPU lock, with the chat page's starting settings (UI_CONFIG) and the
-    vision file when there is one."""
+def server_command(gguf, mmproj, web=False):
+    """What start() runs: llama-server under the GPU lock, with the chat page's starting settings (UI_CONFIG), the
+    vision file when there is one, and the web tools when web is true. llama-server starts the web tools' program
+    itself, as this account, for each use."""
     command = ["flock", "-n", "-E", str(LOCK_BUSY), GPU_LOCK, SERVER, "-m", gguf,
-               "--host", "127.0.0.1", "--port", str(PORT), "-ngl", "999", "-c", str(CONTEXT),
-               "-np", "1", "--jinja", "--alias", "wisp", "--ui-config", UI_CONFIG]
+               "--host", "127.0.0.1", "--port", str(PORT), "--cors-origins", "localhost",
+               "-ngl", "999", "-c", str(CONTEXT), "-np", "1", "--jinja", "--alias", "wisp", "--ui-config", UI_CONFIG]
     if mmproj:
         command += ["--mmproj", mmproj, "--image-min-tokens", str(IMAGE_MIN_TOKENS)]
+    if web:
+        servers = {"mcpServers": {"web": {"command": sys.executable, "args": ["-I", WEB_TOOLS],
+                                          "timeout_ms": WEB_TOOLS_TIMEOUT_MS}}}
+        command += ["--mcp-servers-json", json.dumps(servers, separators=(",", ":"))]
     return command
+
+
+def web_wanted():
+    """(True, None) when the chat should start with the web tools, else (False, why not)."""
+    if os.path.lexists(WEB_OFF):
+        return False, "switched off (web-on turns them on)"
+    if not os.path.isfile(WEB_TOOLS):
+        return False, f"their program is missing: {WEB_TOOLS}"
+    return True, None
+
+
+def helper(script, action):
+    """Runs a helper's own script (SEARCH or LOOK) with start, stop or status: its exit code and its last line, or
+    (None, why) when it can't run. Never fatal for the chat."""
+    name = os.path.basename(script)
+    if not os.path.isfile(script):
+        return None, f"{name} is missing"
+    try:
+        done = subprocess.run([sys.executable, "-I", script, action], stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True, timeout=150)  # a stop may wait ~105 s for a start
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return None, f"{name} {action} didn't finish ({type(error).__name__})"
+    lines = (done.stdout + done.stderr).strip().splitlines()
+    return done.returncode, (lines[-1] if lines else f"{name} {action}: exit {done.returncode}")
 
 
 def vision_file():
@@ -249,8 +296,9 @@ def vision_file():
 
 
 def pictures(pids):
-    """'pictures on' or 'text only' for the server holding the chat's port, read from its command line;
-    'pictures unknown' when that one server can't be found or read."""
+    """'pictures on' or 'text only', then 'web tools on' or 'web tools off', for the server holding the chat's port,
+    read from its command line (and the off switch); 'pictures unknown' when that one server can't be found or
+    read."""
     listening, owners = listening_inodes(), []
     for pid in pids:
         try:
@@ -261,9 +309,11 @@ def pictures(pids):
     if len(owners) != 1:
         return "pictures unknown"
     try:
-        return "pictures on" if b"--mmproj" in _cmdline(owners[0]) else "text only"
+        args = _cmdline(owners[0])
     except OSError:
         return "pictures unknown"
+    web = "web tools on" if b"--mcp-servers-json" in args and not os.path.lexists(WEB_OFF) else "web tools off"
+    return ("pictures on" if b"--mmproj" in args else "text only") + ", " + web
 
 
 def start(gguf, text_only=False):
@@ -287,6 +337,7 @@ def start(gguf, text_only=False):
     else:
         mmproj_size, no_pictures = vision_file()
     mmproj = MMPROJ if mmproj_size is not None else None
+    web, no_web = web_wanted()
     try:
         gguf_size = os.stat(gguf).st_size
     except OSError as error:
@@ -304,10 +355,12 @@ def start(gguf, text_only=False):
     os.makedirs(os.path.dirname(LOG), exist_ok=True)
     with open(LOG, "ab") as log:
         vision = f"vision file {mmproj}" if mmproj else f"text only ({no_pictures})"
-        log.write(f"=== start {time.strftime('%Y-%m-%d %H:%M:%S')}: {os.path.realpath(gguf)}, {vision}\n".encode())
+        tools = "web tools on" if web else f"web tools off ({no_web})"
+        log.write(f"=== start {time.strftime('%Y-%m-%d %H:%M:%S')}: {os.path.realpath(gguf)}, {vision}, {tools}\n"
+                  .encode())
         log.flush()
-        proc = subprocess.Popen(server_command(gguf, mmproj), stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-                                start_new_session=True, close_fds=True)
+        proc = subprocess.Popen(server_command(gguf, mmproj, web), stdin=subprocess.DEVNULL, stdout=log,
+                                stderr=subprocess.STDOUT, start_new_session=True, close_fds=True)
     deadline = time.monotonic() + LOAD_TIMEOUT_S
     while time.monotonic() < deadline:
         time.sleep(1)
@@ -329,7 +382,13 @@ def start(gguf, text_only=False):
             except (OSError, ValueError, IndexError):
                 pass
         if mine and port_held_by(mine) and health() == "ready" and proc.poll() is None and port_held_by(mine):
-            print(f"ready: {URL} (" + ("pictures on" if mmproj else f"text only: {no_pictures}") + ")")
+            print(f"ready: {URL} (" + ("pictures on" if mmproj else f"text only: {no_pictures}") + ", "
+                  + ("web tools on" if web else f"web tools off: {no_web}") + ")")
+            if web and web_wanted()[0]:  # looked at again: web-off may have run while the model loaded
+                code, said = helper(SEARCH, "start")
+                print(said if code == 0 else f"web search is off for now: {said}")
+            code, said = helper(LOOK, "start")
+            print(said if code == 0 else f"no Look page for now (the chat works without it): {said}")
             return 0
     print(f"still loading after {LOAD_TIMEOUT_S} s; it keeps going. Check again with: status")
     return 3
@@ -342,6 +401,14 @@ def _wait_exit(pidfd, seconds):
 
 
 def stop():
+    code = stop_chat()
+    for script in (SEARCH, LOOK):  # neither changes the chat's exit code
+        if os.path.isfile(script):
+            print(helper(script, "stop")[1])
+    return code
+
+
+def stop_chat():
     pids = server_pids()
     if not pids:
         print("not running")
@@ -397,6 +464,9 @@ def status():
         return 1
     if state == "ready":
         print(f"ready (pid {shown}): {URL} ({vision})")
+        if vision.endswith("web tools on"):
+            print(helper(SEARCH, "status")[1])
+        print(helper(LOOK, "status")[1])
         return 0
     if state == "loading":
         print(f"loading (pid {shown})")
@@ -405,16 +475,47 @@ def status():
     return 1
 
 
+def web_off():
+    """The off switch: the web tools refuse every call from now on (they look for WEB_OFF at each call), and the
+    search service stops. Lasts until web_on()."""
+    os.makedirs(os.path.dirname(WEB_OFF), exist_ok=True)
+    try:
+        os.close(os.open(WEB_OFF, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+    except FileExistsError:
+        pass
+    print("web tools switched off: they refuse every call from now on, mid-chat included, until web-on")
+    if os.path.isfile(SEARCH):
+        code, said = helper(SEARCH, "stop")
+        print(said)
+        if code != 0:
+            print(f"the search service may still be running; stop it with: python3 -I {SEARCH} stop")
+            return 1
+    return 0
+
+
+def web_on():
+    try:
+        os.unlink(WEB_OFF)
+    except FileNotFoundError:
+        print("web tools were already on")
+        return 0
+    print("web tools switched on: they come back at the chat's next start (stop and start it to have them now)")
+    return 0
+
+
 def main():
     args = sys.argv[1:]
     text_only = bool(args) and args[0] == "start" and "--text-only" in args[1:]
     if text_only:
         args = args[:1] + [a for a in args[1:] if a != "--text-only"]
-    if not args or args[0] not in ("start", "stop", "status") or len(args) > (2 if args[0] == "start" else 1):
+    commands = ("start", "stop", "status", "web-off", "web-on")
+    if not args or args[0] not in commands or len(args) > (2 if args[0] == "start" else 1):
         print(__doc__.split("\n\n")[1])
         return 2
     if args[0] == "status":
         return status()
+    if args[0] == "web-off":
+        return web_off()  # never waits for the control lock: switching off works even while a start runs
     os.makedirs(os.path.dirname(CONTROL_LOCK), exist_ok=True)
     control = os.open(CONTROL_LOCK, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
     try:
@@ -422,6 +523,8 @@ def main():
     except BlockingIOError:
         print("another start or stop is running")
         return 1
+    if args[0] == "web-on":
+        return web_on()
     return start(args[1] if len(args) > 1 else GGUF_DEFAULT, text_only) if args[0] == "start" else stop()
 
 
