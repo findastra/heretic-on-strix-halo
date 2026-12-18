@@ -51,6 +51,11 @@ INJECT = (b'<link rel="stylesheet" href="./wisp-look/wisp-look-20261212.css">'
 LOG = os.path.join(os.path.expanduser("~"), "astra-wisp", "logs", "wisp-look-proxy-20261212.log")
 HOP = {"connection", "keep-alive", "proxy-connection", "proxy-authenticate", "proxy-authorization", "te",
        "trailer", "trailers", "transfer-encoding", "upgrade", "host", "origin", "content-length"}
+# The chat page's pictures, sounds and fonts come only from the chat itself, and from the data: and blob: addresses it
+# makes for attachments (a Content Security Policy). A reply of Wisp's can name a picture on any site, and the browser
+# would fetch it with no question asked, so the picture's address could carry the chat out; a web page Wisp reads can
+# ask it to write exactly that. Scripts, styles and the page's own requests are left as they are.
+CSP = "img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data:"
 MAX_PAGE = 5_000_000         # the chat page is about 14 kB; anything this big isn't it
 READ_TIMEOUT_S = 900         # a reply may take minutes to start while the model reads a long chat
 START_TIMEOUT_S = 20
@@ -198,6 +203,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if low == "content-length" and chunked:
                     continue
                 self.send_header(key, value)
+            if (reply.getheader("Content-Type") or "").strip().lower().startswith("text/html"):
+                self.send_header("Content-Security-Policy", CSP)  # any other page of the chat's, too
             self.send_header("Connection", "close")
             self.end_headers()
             if self.command == "HEAD":
@@ -237,6 +244,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 continue
             self.send_header(key, value)
         self.send_header("Content-Length", str(len(body)))
+        self.send_header("Content-Security-Policy", CSP)
         self.send_header("Connection", "close")
         self.end_headers()
         self.wfile.write(body)

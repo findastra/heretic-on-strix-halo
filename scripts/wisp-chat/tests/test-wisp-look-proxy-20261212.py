@@ -56,6 +56,8 @@ class FakeChat(http.server.BaseHTTPRequestHandler):
                 time.sleep(0.3)
             self.wfile.write(b"0\r\n\r\n")
             return
+        if self.path == "/other-page":
+            return self._send(200, b"<html><body>another page</body></html>", " Text/HTML; charset=utf-8")
         if self.path == "/v1/models":
             return self._send(200, b'{"models":[]}', "application/json")
         return self._send(404, b"nope", "text/plain")
@@ -127,10 +129,19 @@ class ProxyTests(unittest.TestCase):
         self.assertIsNone(reply.getheader("Access-Control-Allow-Origin"))
         self.assertEqual(reply.getheader("Cross-Origin-Embedder-Policy"), "require-corp")
         self.assertEqual(int(reply.getheader("Content-Length")), len(body))
+        self.assertEqual(reply.getheader("Content-Security-Policy"),
+                         "img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data:")
         sent = FakeChat.seen[-1]["headers"]
         self.assertEqual(sent["Accept-Encoding"], "gzip")
         self.assertNotIn("If-None-Match", sent)
         self.assertEqual(sent["Host"], f"127.0.0.1:{look.UPSTREAM[1]}")
+
+    def test_every_chat_page_limits_pictures_to_the_chat(self):
+        reply, body = self.request("GET", "/other-page")
+        self.assertEqual(reply.status, 200)
+        self.assertEqual(reply.getheader("Content-Security-Policy"), look.CSP)
+        reply, body = self.request("GET", "/v1/models")
+        self.assertIsNone(reply.getheader("Content-Security-Policy"))  # data, not a page
 
     def test_addon_files_and_health(self):
         for path, ctype in (("/wisp-look/wisp-look-20261212.css", "text/css"),
