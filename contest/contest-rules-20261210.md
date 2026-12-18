@@ -140,13 +140,21 @@ It adds no setting: a proposal uses the same keys as before. **ARA** runs start 
 
 Astra's chat with Wisp wins the GPU. The chat and the runs share one lock, `~/astra-wisp/gpu-20261210.lock`, taken with `flock -n -E 75`: exit 75 means busy, and nothing starts. A run never starts while the chat has the lock. If Astra wants the chat during a run, the referee stops the run and starts it again later; Heretic carries on from its checkpoint and loses at most the trial in progress.
 
-The house run went first, in the run folder `~/astra-wisp/runs/wisp-mpoa-moe-20261210`. Every run gets a new, empty folder holding only its `config.toml`, and starts through the job supervisor, `scripts/heretic-job-supervisor-20261210.py`:
+**Runs go at night** (Astra, 2026-12-12: "write it as a reoccuring task every night"). The night shift, [contest-night-20261212.py](contest-night-20261212.py), runs on the GEEKOM from the wisp account's crontab every 15 minutes. From 22:00 to 07:00 America/Denver it carries on the run it stopped earlier, or else starts the next config in `~/astra-wisp/contest-queue/`, while at least an hour of the night is left. Her chat still wins: nothing starts while the chat has answered anything in the last 30 minutes. After that, the night shift stops the chat for the night's runs and starts it again, with the same model and pictures setting, once they are done, or at 07:00, when it stops its own run; the chat stays owed until it answers (if it doesn't by 09:00, the night shift stops trying and says so). Heretic carries on from its checkpoint the next night. The night shift writes down what it owes before it acts (the chat before stopping it, a run before starting it), so a tick cut short is finished by the next one and no run loses its place. It knows its own job by a mark it gives each start and by the start time of the job's first process, never by a process number alone, so it never stops a run it didn't start. The mark goes with everything the start runs: the run script writes it into the new run folder before anything runs there, and the job supervisor writes it into the job's record. A record or a folder without the start's mark is never taken for the night shift's own, and a job of the start whose supervisor stopped before writing its record is still known by the mark, so 07:00 stops it like any night's run. A night's run whose job supervisor is gone, so that nothing watches its memory, is stopped at the next tick; it carries on another night, and nothing more starts that night. It never starts a chat that was off already, and starts nothing, not even the chat, while another Heretic job or llama-server runs on the GEEKOM, whoever started it and from whatever folder (each is known by what it is, never by its file paths), or while model servers of the chat are still running after the chat kit has stopped it. To have the chat back at night:
+
+```
+python3 -I ~/heretic-on-strix-halo/contest/contest-night-20261212.py chat-now
+```
+
+That stops the night's run and starts the chat; the run carries on once the chat has been idle for 30 minutes. In place of `chat-now`: `pause` stops the night's run and starts nothing more until 07:00 (by day, it skips the coming night), `unpause` lifts that, and `status` shows where the night stands, with a line for each thing that needs her.
+
+The house run went first, in the run folder `~/astra-wisp/runs/wisp-mpoa-moe-20261210`. Every run gets a new, empty folder holding only its `config.toml` (and, for a run the night shift starts, that start's mark, `night-shift-mark-20261212.txt`), and starts through the job supervisor, `scripts/heretic-job-supervisor-20261210.py`:
 
 ```
 bash ~/heretic-on-strix-halo/scripts/start-heretic-job-20261210.sh FOLDER LOG RUNNER
 ```
 
-The supervisor takes the lock before it starts anything (busy: exit 75, nothing starts) and refuses while Wisp's chat or another Heretic job is running. It runs Heretic in a process group of its own, stops that whole group if the box's free memory falls under 3 GiB, and writes a job record, `FOLDER/jobs/JOB.json`, with how the job ended. It lets the lock go last.
+The supervisor takes the lock before it starts anything (busy: exit 75, nothing starts) and refuses while Wisp's chat or another Heretic job is running. It runs Heretic in a process group of its own, stops that whole group if the box's free memory falls under 3 GiB, and writes a job record, `FOLDER/jobs/JOB.json`, with how the job ended (and, for a job the night shift started, that start's mark). It lets the lock go last.
 
 ## How a turn works
 
@@ -154,15 +162,14 @@ The supervisor takes the lock before it starts anything (busy: exit 75, nothing 
 2. The referee starts that seat's session in its own worktree of this repo and points it at [seat-turn-trick-20261210.md](seat-turn-trick-20261210.md).
 3. The seat reads every run's numbers, writes its notebook and ONE proposal in `contest/round-N/SEAT/`, and runs the checker until it says PASS. It never touches the GEEKOM.
 4. The referee checks the proposal again and adds it to the queue: `submitted`, then `queued`, with its run name, `wisp-SEAT-rN-YYYYMMDD` (the date it is queued). A bounced proposal is `bounced`, and the seat keeps its turn.
-5. When the GPU is free and the run before it has ended, the referee writes the run's config on the PC, copies it to the GEEKOM, and starts it there:
+5. The referee writes the run's config on the PC and copies it into the night shift's queue on the GEEKOM, as `~/astra-wisp/contest-queue/NN-RUN.toml`, with NN one more than any config there before (in `started/` and `refused/` too):
 
    ```
    python -I contest/check-proposal-20261210.py contest/round-N/SEAT/proposal-SEAT-round-N-YYYYMMDD.md --emit-config RUN > config-RUN.toml
-   bash ~/heretic-on-strix-halo/contest/run-proposal-20261210.sh config-RUN.toml RUN
    ```
 
-   The run script checks the config again, refuses if `~/astra-wisp/runs/RUN` exists, picks the runner from the method (the MoE experiments for Abliteration), starts the run through the job supervisor, and logs to `~/astra-wisp/logs/RUN-YYYYMMDD.log`. Exit 75 is "GPU busy (Wisp's chat or another run), not started": the referee tries again later. The proposal is then `running`.
-6. While it runs and when it ends, the referee exports its numbers and rewrites the leaderboard (see [Publishing](#publishing)). At the end the proposal is `done`.
+   The night shift starts it with `run-proposal-20261210.sh`, which checks the config again, refuses if `~/astra-wisp/runs/RUN` exists, picks the runner from the method (the MoE experiments for Abliteration), starts the run through the job supervisor, and logs to `~/astra-wisp/logs/RUN-YYYYMMDD.log`. A config it refuses moves to `contest-queue/refused/`. By day the referee may still start a run by hand, `bash ~/heretic-on-strix-halo/contest/run-proposal-20261210.sh config-RUN.toml RUN`; exit 75 is "GPU busy (Wisp's chat or another run), not started". The proposal is then `running`.
+6. Every morning the referee exports the night's runs and rewrites the leaderboard (see [Publishing](#publishing)), following [referee-nightly-trick-20261212.md](referee-nightly-trick-20261212.md). At the end the proposal is `done`. A run whose outcome in the night shift's status is `failed` or `refused` is `failed`, with a note saying what happened: the seat has had its turn, and whether the run goes again is Astra's call. A run that carries on keeps its place and stays `running`, even when carrying it on was refused once or twice; only after three refusals in a row is it given up, and its outcome then says `failed`.
 
 ## Publishing
 
@@ -172,7 +179,7 @@ Numbers only, never the model's answers. For each run, `export-results-20261210.
 - `scoreboard-RUN-YYYYMMDD.md`: the run's best trial in the one table, and a row for every time its best went up
 - `summary-RUN-YYYYMMDD.json`: the numbers `leaderboard-20261210.py` reads to rewrite [leaderboard-20261210.md](leaderboard-20261210.md)
 
-The date is the America/Denver date of the run's first trial, so every export of a run rewrites the same three files. The plan is to publish every 15 minutes while a run is going; until that is scheduled, the referee exports by hand.
+The date is the America/Denver date of the run's first trial, so every export of a run rewrites the same three files. The referee exports every morning, after the night's runs; publishing every 15 minutes while a run is going is still only planned.
 
 ## Reviews
 
@@ -184,7 +191,7 @@ The date is the America/Denver date of the run's first trial, so every export of
 
 ## The owner
 
-The contest belongs to the pet **Astra Wisp** (#7), pet program The Astral Plane (repo `the-astral-plane`). Its tools are a run queue (`queue-20261210.json`, `next-seat-20261210.py` and `run-proposal-20261210.sh`), a proposal checker (`check-proposal-20261210.py`) and a results exporter (`export-results-20261210.py` and `leaderboard-20261210.py`). Its trick is what a model does on its turn: [seat-turn-trick-20261210.md](seat-turn-trick-20261210.md).
+The contest belongs to the pet **Astra Wisp** (#7), pet program The Astral Plane (repo `the-astral-plane`). Its tools are a run queue (`queue-20261210.json`, `next-seat-20261210.py` and `run-proposal-20261210.sh`), the night shift (`contest-night-20261212.py`, a timed tool on the GEEKOM, every 15 minutes), a proposal checker (`check-proposal-20261210.py`) and a results exporter (`export-results-20261210.py` and `leaderboard-20261210.py`). Its tricks are what a model does on its turn, [seat-turn-trick-20261210.md](seat-turn-trick-20261210.md), and the referee's morning round, [referee-nightly-trick-20261212.md](referee-nightly-trick-20261212.md) (every day, 07:30 America/Denver).
 
 ## Decisions
 
@@ -211,6 +218,8 @@ Astra's answer to the 8-question deck (2026-12-10), final:
 
 And from her answer: a seat that is unavailable is skipped for the next available one, and when a seat needs more money, the referee tells her.
 
+Later (2026-12-12): "write it as a reoccuring task every night". Runs go at night through the night shift, and her chat still wins whenever she uses it (see [The GPU](#the-gpu)).
+
 ## Files
 
 - `contest-rules-20261210.md`: this page
@@ -219,6 +228,8 @@ And from her answer: a seat that is unavailable is skipped for the next availabl
 - `check-proposal-20261210.py`: the proposal checker; `--emit-config RUN` writes the run's whole `config.toml`
 - `queue-20261210.json` and `next-seat-20261210.py`: the queue, and whose turn is next
 - `run-proposal-20261210.sh`: starts a run on the GEEKOM through the job supervisor (the referee's)
+- `contest-night-20261212.py`: the night shift, on the GEEKOM: runs the queue from 22:00 to 07:00 and gives the chat back by day
+- `referee-nightly-trick-20261212.md`: the referee's morning round: the night's results, the report and the next night's queue
 - `export-results-20261210.py`: exports a run's numbers (on the GEEKOM)
 - `leaderboard-20261210.py` and `leaderboard-20261210.md`: every seat's best run
 - `tests/test-contest-20261210.py`: the tests, `python -I contest/tests/test-contest-20261210.py`

@@ -356,6 +356,12 @@ class NextSeatTests(TempFolder):
         self.assertEqual(turn["next"], "claude")
         self.assertTrue(any("bounced" in note for note in turn["notes"]))
 
+    def test_a_failed_run_has_had_its_turn(self):
+        turn = seats.next_turn(self.with_proposal(queue_before_claude(), "claude", "failed", "wisp-claude-r1-20261210"))
+        self.assertIsNone(turn["next"])
+        self.assertIn("Round 1 is over", seats.report(self.with_proposal(queue_before_claude(), "claude", "failed",
+                                                                         "wisp-claude-r1-20261210"), turn))
+
     def test_key_check_asks_for_names_only(self):
         queue = self.with_proposal(queue_before_claude(), "claude", "done", "wisp-claude-r1-20261210")
         asked = []

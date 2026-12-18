@@ -12,13 +12,16 @@ FOLDER holds the job's config.toml; the job is the venv's python running WRAPPER
 
 Before it returns, the supervisor already holds the GPU lock and has started the job. It prints "job <id>" and
 exits 0, and keeps watching from the background (--foreground keeps it in front instead, and its exit status is the
-job's). Exit 75: the GPU lock is busy, nothing started, nothing changed. Exit 1: refused (no config.toml, another
-Heretic job or Wisp's chat is running, or the job failed to start). Exit 2: usage.
+job's). Exit 75: the GPU is busy (its lock is held, or another Heretic job or a llama-server is running), nothing
+started, nothing changed. Exit 1: refused (no config.toml, no wrapper, or the job failed to start). Exit 2: usage.
 
 Each job has an id, <YYYYMMDD-HHMMSS>-<supervisor pid>. Its record, FOLDER/jobs/<id>.json, says "running" while it
 runs, "stopping" while processes of its group outlive KILL (stuck in the kernel; the GPU lock stays held until they
 are gone), and "finished" with its exit status once every process of its group is gone, so a caller waits for that
 one record, never for a line an older job left in an append-only log. LOG's "start" and "exit N at" lines carry the id.
+A job the contest's night shift starts (contest/contest-night-20261212.py) has that start's mark in the environment,
+WISP_NIGHT_SHIFT=MARK; its record keeps the mark as "night_shift", so the night shift knows its own jobs by their
+records, never by when a record appeared.
 
 The lock: the supervisor takes it with flock(2) (as flock -n -E 75 does) before starting anything, and the job
 inherits it, so it stays held while any process of the job lives, even if the supervisor itself were killed.
@@ -45,6 +48,7 @@ WRAPPER = os.path.join(HOME, "heretic-on-strix-halo", "scripts", "heretic_headle
 LOCK = os.path.join(HOME, "astra-wisp", "gpu-20261210.lock")
 BUSY = 75
 GRACE = 20  # seconds between TERM and KILL
+NIGHT_MARK = "WISP_NIGHT_SHIFT"  # the night shift's mark for the start that runs this supervisor, if any
 HERETIC = (r"^[^ ]*python[0-9.]* [^ ]*"
            r"(heretic_headless|heretic-moe-experiments-[0-9]+|heretic-thinking-block-[0-9]+|heretic-qwen4-[0-9]+)\.py")
 
@@ -187,11 +191,11 @@ def main():
         return 1
     # Only a python running a wrapper counts; this supervisor's own command line names the wrapper too.
     if running(HERETIC):
-        print("refused: a Heretic process is still running", file=sys.stderr)
-        return 1
+        print("busy: a Heretic process is still running; nothing started", file=sys.stderr)
+        return BUSY
     if running("llama-server"):
-        print("refused: Wisp's chat (llama-server) is running; it has the GPU", file=sys.stderr)
-        return 1
+        print("busy: a llama-server (Wisp's chat or a test) is running; it has the GPU; nothing started", file=sys.stderr)
+        return BUSY
 
     lock = os.open(args.lock, os.O_RDWR | os.O_CREAT, 0o644)
     try:
@@ -205,6 +209,7 @@ def main():
     os.makedirs(jobs, exist_ok=True)
     record_path = os.path.join(jobs, f"{job_id}.json")
     log = open(log_path, "a", buffering=1, encoding="utf-8")
+    mark = {"night_shift": os.environ[NIGHT_MARK]} if os.environ.get(NIGHT_MARK) else {}
 
     def start_job():
         print(f"=== {os.path.basename(folder)}, {time.strftime('%Y-%m-%d %H:%M:%S')}", file=log, flush=True)
@@ -216,10 +221,10 @@ def main():
                                    stderr=subprocess.STDOUT, env=env, start_new_session=True, pass_fds=(lock,))
         except OSError as error:
             print(f"exit 127 at {stamp()} (job {job_id}): did not start: {error}", file=log, flush=True)
-            write_record(record_path, {"job": job_id, "state": "finished", "exit": 127, "error": str(error)})
+            write_record(record_path, {"job": job_id, "state": "finished", "exit": 127, "error": str(error), **mark})
             raise
         record = {"job": job_id, "state": "running", "folder": folder, "wrapper": wrapper, "log": log_path,
-                  "process_group": job.pid, "started": time.strftime("%Y-%m-%d %H:%M:%S")}
+                  "process_group": job.pid, "started": time.strftime("%Y-%m-%d %H:%M:%S"), **mark}
         write_record(record_path, record)
         return job, record
 
