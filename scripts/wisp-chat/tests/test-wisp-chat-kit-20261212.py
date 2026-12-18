@@ -48,8 +48,11 @@ class ServerCommandTests(unittest.TestCase):
     def test_with_web(self):
         command = chat.server_command("/m.gguf", "/v.gguf", web=True)
         config = json.loads(command[command.index("--mcp-servers-json") + 1])
-        self.assertEqual(list(config["mcpServers"]), ["web"])
-        web = config["mcpServers"]["web"]
+        self.assertEqual(list(config["mcpServers"]), ["web", "rea"])
+        web, rea = config["mcpServers"]["web"], config["mcpServers"]["rea"]
+        self.assertEqual(rea["command"], sys.executable)
+        self.assertEqual(rea["args"], ["-I", chat.REA_TOOLS])
+        self.assertEqual(rea["timeout_ms"], web["timeout_ms"])
         self.assertEqual(web["command"], sys.executable)
         self.assertEqual(web["args"], ["-I", chat.WEB_TOOLS])
         self.assertTrue(os.path.isabs(chat.WEB_TOOLS) and os.path.isfile(chat.WEB_TOOLS))
@@ -59,21 +62,105 @@ class ServerCommandTests(unittest.TestCase):
             self.assertNotIn(never, command)
 
     def test_configured_command_speaks_mcp(self):
-        """The exact command llama-server would run answers an MCP handshake and lists the two tools."""
+        """The exact command llama-server would run answers an MCP handshake and lists the six tools, or five
+        (no view_image) in a chat without its vision file."""
+        six = ["search", "image_search", "read_page", "view_image", "reverse_image_search", "download"]
+        for mmproj, names in (("/v.gguf", six), (None, [name for name in six if name != "view_image"])):
+            command = chat.server_command("/m.gguf", mmproj, web=True)
+            web = json.loads(command[command.index("--mcp-servers-json") + 1])["mcpServers"]["web"]
+            lines = [{"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                      "params": {"protocolVersion": "2024-11-05", "capabilities": {},
+                                 "clientInfo": {"name": "llama.cpp", "version": "1.0"}}},
+                     {"jsonrpc": "2.0", "method": "notifications/initialized"},
+                     {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}]
+            with tempfile.TemporaryDirectory() as home:
+                done = subprocess.run([web["command"], *web["args"]], capture_output=True, text=True, timeout=60,
+                                      input="\n".join(json.dumps(m) for m in lines) + "\n",
+                                      env=dict(os.environ, HOME=home, USERPROFILE=home))
+            replies = [json.loads(line) for line in done.stdout.splitlines()]
+            self.assertEqual(replies[0]["result"]["protocolVersion"], "2024-11-05")  # llama.cpp b12600's version
+            self.assertEqual([t["name"] for t in replies[1]["result"]["tools"]], names, mmproj)
+
+    def test_without_a_vision_file_the_web_tools_leave_out_pictures(self):
         command = chat.server_command("/m.gguf", None, web=True)
         web = json.loads(command[command.index("--mcp-servers-json") + 1])["mcpServers"]["web"]
-        lines = [{"jsonrpc": "2.0", "id": 1, "method": "initialize",
-                  "params": {"protocolVersion": "2024-11-05", "capabilities": {},
-                             "clientInfo": {"name": "llama.cpp", "version": "1.0"}}},
-                 {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        self.assertEqual(web["args"], ["-I", chat.WEB_TOOLS, "--text-only"])
+        self.assertNotIn("--mmproj", command)
+
+    def test_configured_rea_command_speaks_mcp(self):
+        command = chat.server_command("/m.gguf", None, web=True)
+        rea = json.loads(command[command.index("--mcp-servers-json") + 1])["mcpServers"]["rea"]
+        lines = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05"}},
                  {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}]
         with tempfile.TemporaryDirectory() as home:
-            done = subprocess.run([web["command"], *web["args"]], capture_output=True, text=True, timeout=60,
+            done = subprocess.run([rea["command"], *rea["args"]], capture_output=True, text=True, timeout=60,
                                   input="\n".join(json.dumps(m) for m in lines) + "\n",
                                   env=dict(os.environ, HOME=home, USERPROFILE=home))
         replies = [json.loads(line) for line in done.stdout.splitlines()]
-        self.assertEqual(replies[0]["result"]["protocolVersion"], "2024-11-05")  # llama.cpp b12600's version
-        self.assertEqual([t["name"] for t in replies[1]["result"]["tools"]], ["search", "read_page"])
+        self.assertEqual(replies[0]["result"]["serverInfo"]["name"], "wisp-rea-tools")
+        self.assertEqual([t["name"] for t in replies[1]["result"]["tools"]], ["inbox", "look"])
+
+    def test_without_the_rea_program(self):
+        saved = chat.REA_TOOLS
+        chat.REA_TOOLS = str(KIT / "no-such-program.py")
+        try:
+            command = chat.server_command("/m.gguf", None, web=True)
+        finally:
+            chat.REA_TOOLS = saved
+        self.assertEqual(list(json.loads(command[command.index("--mcp-servers-json") + 1])["mcpServers"]), ["web"])
+
+
+@unittest.skipUnless(os.name == "posix", "the key file's mode is a Unix one")
+class SerpApiKeyTests(unittest.TestCase):
+    KEY = "FakeSerpApiKeyOnlyForTheseTests0123456789"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        saved = (chat.SERPAPI_KEY_FILE, chat.getpass.getpass)
+        self.addCleanup(lambda: (setattr(chat, "SERPAPI_KEY_FILE", saved[0]),
+                                 setattr(chat.getpass, "getpass", saved[1])))
+        self.real_key_file = saved[0]
+        chat.SERPAPI_KEY_FILE = os.path.join(self.tmp.name, "chat", "keys", "serpapi.txt")
+
+    def run_with(self, typed):
+        def ask(prompt):
+            if isinstance(typed, BaseException):
+                raise typed
+            return typed
+        chat.getpass.getpass = ask
+        out = []
+        saved_print = chat.__dict__.get("print")
+        chat.print = lambda *words, **kw: out.append(" ".join(map(str, words)))
+        try:
+            return chat.serpapi_key(), "\n".join(out)
+        finally:
+            if saved_print is None:
+                del chat.print
+            else:
+                chat.print = saved_print
+
+    def test_the_same_file_the_tools_read(self):
+        tools = load("wisp_web_tools_for_key", "wisp-web-tools-mcp-20261212.py")
+        self.assertEqual(tools.SERPAPI_KEY_FILE, self.real_key_file)
+
+    def test_saved_for_this_account_alone_and_never_shown(self):
+        code, said = self.run_with("  " + self.KEY + " ")
+        self.assertEqual(code, 0)
+        self.assertNotIn(self.KEY, said)
+        self.assertEqual(pathlib.Path(chat.SERPAPI_KEY_FILE).read_text(), self.KEY + "\n")
+        self.assertEqual(os.stat(chat.SERPAPI_KEY_FILE).st_mode & 0o777, 0o600)
+        self.assertEqual(os.stat(os.path.dirname(chat.SERPAPI_KEY_FILE)).st_mode & 0o777, 0o700)
+        code, _ = self.run_with("Another" + self.KEY)  # a new key takes the old one's place
+        self.assertEqual(pathlib.Path(chat.SERPAPI_KEY_FILE).read_text(), "Another" + self.KEY + "\n")
+        self.assertEqual(os.listdir(os.path.dirname(chat.SERPAPI_KEY_FILE)), ["serpapi.txt"])  # no temp left
+
+    def test_not_a_key(self):
+        for typed in ("", "short", "has spaces in it really", "sk-" + "x" * 30, EOFError(), KeyboardInterrupt()):
+            code, said = self.run_with(typed)
+            self.assertEqual(code, 1, typed)
+            self.assertIn("nothing changed", said)
+            self.assertFalse(os.path.exists(chat.SERPAPI_KEY_FILE))
 
 
 class OffSwitchTests(unittest.TestCase):

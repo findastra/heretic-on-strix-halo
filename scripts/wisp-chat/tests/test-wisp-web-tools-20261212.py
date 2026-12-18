@@ -921,7 +921,8 @@ class ProtocolTests(unittest.TestCase):
             self.assertEqual(len(replies), 8)  # the two notifications get no reply
             self.assertEqual(by_id[1]["result"]["protocolVersion"], "2025-06-18")
             self.assertEqual(by_id[1]["result"]["serverInfo"]["name"], "wisp-web-tools")
-            self.assertEqual([t["name"] for t in by_id[2]["result"]["tools"]], ["search", "read_page"])
+            self.assertEqual([t["name"] for t in by_id[2]["result"]["tools"]],
+                             ["search", "image_search", "read_page", "view_image", "reverse_image_search", "download"])
             for i in (3, 4, 5):
                 self.assertTrue(by_id[i]["result"]["isError"], i)
                 self.assertTrue(by_id[i]["result"]["content"][0]["text"].startswith("Not done:"), i)

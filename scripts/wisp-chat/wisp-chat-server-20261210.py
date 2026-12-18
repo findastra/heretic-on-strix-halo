@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Wisp's chat: llama.cpp's own chat server and chat page, on this computer only (http://127.0.0.1:9931/).
 
-Usage: python3 wisp-chat-server-20261210.py start [--text-only] [GGUF] | stop | status | web-off | web-on
+Usage: python3 wisp-chat-server-20261210.py start [--text-only] [GGUF] | stop | status | web-off | web-on |
+       serpapi-key
 
 start   Starts llama-server for GGUF and waits until the model is loaded. GGUF defaults to the link
         wisp-current.gguf beside the GGUF files, so a newer Wisp only needs that link moved. Pictures
@@ -12,18 +13,25 @@ start   Starts llama-server for GGUF and waits until the model is loaded. GGUF d
         why; --text-only leaves it out on purpose. It doesn't start while a Heretic run is going, while another program holds the
         GPU lock or port 9931, or when free memory or free GPU memory looks short; nothing retries
         later, so start it again then. Unless the web tools are switched off, it hands llama-server
-        Wisp's two web tools (WEB_TOOLS: web_search and web_read_page, which Llama Chat asks Astra
-        about before each call) and, once the model is ready, starts the search service (SEARCH).
+        Wisp's web tools (WEB_TOOLS: web_search, web_image_search, web_read_page, web_view_image,
+        web_reverse_image_search and web_download) and rea tools (REA_TOOLS: rea_inbox and rea_look,
+        which look inside downloads without running them), which Llama Chat asks Astra about before
+        each call, and, once the model is ready, starts the search service (SEARCH).
         Once ready, it also starts the Look page (LOOK, http://127.0.0.1:9932/: the same chat in
         Astra's look, with her wisp behind it); the chat on port 9931 works without it.
 stop    Stops this account's llama-server on port 9931, then the search service and the Look page, and
         nothing else.
 status  Says whether the chat is ready and, once it is, whether pictures and the web tools are on, and
         how the search service and the Look page are doing.
-web-off Switches the web tools off at once: they refuse every call from then on, mid-chat included,
-        the search service stops, and the chat's next start leaves them out, until web-on. Exit 1 when
-        the switch is on but the search service didn't stop (it says how to stop it).
+web-off Switches Wisp's tools off at once, the web tools and the rea tools: they refuse every call from
+        then on, mid-chat included, the search service stops, and the chat's next start leaves them out,
+        until web-on. Exit 1 when the switch is on but the search service didn't stop (it says how to
+        stop it).
 web-on  Switches them back on from the chat's next start (stop and start the chat to have them now).
+serpapi-key  Asks for Astra's SerpApi key without showing it (run it over ssh -t, or at the mini PC)
+        and saves it for web_reverse_image_search in SERPAPI_KEY_FILE, readable by this account alone,
+        in place of any key before it. It never prints the key. Deleting that file turns reverse
+        picture search off again.
 
 Exit codes: 0 ready (for stop: stopped or not running), 1 failed or not running, 2 wrong arguments,
 3 still loading, 75 another program holds the GPU lock.
@@ -39,6 +47,7 @@ lets any website a browser on this computer has open use it).
 By Astra.
 """
 import fcntl
+import getpass
 import glob
 import hashlib
 import json
@@ -49,6 +58,7 @@ import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -82,11 +92,13 @@ HEADROOM_GIB = 16  # the context cache (5 GiB), compute buffers and the rest, on
 LOAD_TIMEOUT_S = 300
 LOCK_BUSY = 75
 KIT = os.path.dirname(os.path.realpath(__file__))
-WEB_TOOLS = os.path.join(KIT, "wisp-web-tools-mcp-20261212.py")  # an MCP server; llama-server runs it per call
+WEB_TOOLS = os.path.join(KIT, "wisp-web-tools-mcp-20261212.py")  # an MCP server, kept running by llama-server
+REA_TOOLS = os.path.join(KIT, "wisp-rea-tools-mcp-20261218.py")  # the same, for looking inside downloads
 SEARCH = os.path.join(KIT, "wisp-search-20261212.py")  # SearXNG on 127.0.0.1:8888, for web_search
 LOOK = os.path.join(KIT, "wisp-look-proxy-20261212.py")  # the Look page on 127.0.0.1:9932
 WEB_OFF = os.path.join(BASE, "chat", "web-tools-off-20261212")  # the off switch; the web tools look for it too
-WEB_TOOLS_TIMEOUT_MS = 40000  # the web tools give up after 25 s; llama-server waits a little longer
+WEB_TOOLS_TIMEOUT_MS = 40000  # the tools give up after 36 s at most; llama-server waits a little longer
+SERPAPI_KEY_FILE = os.path.join(BASE, "chat", "keys", "wisp-serpapi-api-key-20261218.txt")  # the web tools read it
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -226,17 +238,20 @@ def log_tail(lines=8):
 
 def server_command(gguf, mmproj, web=False):
     """What start() runs: llama-server under the GPU lock, with the chat page's starting settings (UI_CONFIG), the
-    vision file when there is one, and the web tools when web is true. llama-server starts the web tools' program
-    itself, as this account, for each use."""
+    vision file when there is one, and the web tools (and the rea tools, when their program is there) when web is
+    true; without a vision file the web tools leave out view_image, whose pictures the model couldn't take.
+    llama-server starts the tools' programs itself, as this account, and keeps them running between calls."""
     command = ["flock", "-n", "-E", str(LOCK_BUSY), GPU_LOCK, SERVER, "-m", gguf,
                "--host", "127.0.0.1", "--port", str(PORT), "--cors-origins", "localhost",
                "-ngl", "999", "-c", str(CONTEXT), "-np", "1", "--jinja", "--alias", "wisp", "--ui-config", UI_CONFIG]
     if mmproj:
         command += ["--mmproj", mmproj, "--image-min-tokens", str(IMAGE_MIN_TOKENS)]
     if web:
-        servers = {"mcpServers": {"web": {"command": sys.executable, "args": ["-I", WEB_TOOLS],
-                                          "timeout_ms": WEB_TOOLS_TIMEOUT_MS}}}
-        command += ["--mcp-servers-json", json.dumps(servers, separators=(",", ":"))]
+        web_args = ["-I", WEB_TOOLS] + ([] if mmproj else ["--text-only"])  # no picture reader: no view_image
+        servers = {"web": {"command": sys.executable, "args": web_args, "timeout_ms": WEB_TOOLS_TIMEOUT_MS}}
+        if os.path.isfile(REA_TOOLS):
+            servers["rea"] = {"command": sys.executable, "args": ["-I", REA_TOOLS], "timeout_ms": WEB_TOOLS_TIMEOUT_MS}
+        command += ["--mcp-servers-json", json.dumps({"mcpServers": servers}, separators=(",", ":"))]
     return command
 
 
@@ -483,7 +498,7 @@ def web_off():
         os.close(os.open(WEB_OFF, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
     except FileExistsError:
         pass
-    print("web tools switched off: they refuse every call from now on, mid-chat included, until web-on")
+    print("web and rea tools switched off: they refuse every call from now on, mid-chat included, until web-on")
     if os.path.isfile(SEARCH):
         code, said = helper(SEARCH, "stop")
         print(said)
@@ -497,9 +512,41 @@ def web_on():
     try:
         os.unlink(WEB_OFF)
     except FileNotFoundError:
-        print("web tools were already on")
+        print("web and rea tools were already on")
         return 0
-    print("web tools switched on: they come back at the chat's next start (stop and start it to have them now)")
+    print("web and rea tools switched on: they come back at the chat's next start (stop and start it to have them "
+          "now)")
+    return 0
+
+
+def serpapi_key():
+    """Saves Astra's SerpApi key for web_reverse_image_search (see serpapi-key at the top). Never prints it."""
+    try:
+        key = getpass.getpass("SerpApi key (it isn't shown as you paste it, then press Enter): ").strip()
+    except (EOFError, KeyboardInterrupt):
+        print("\nno key given; nothing changed")
+        return 1
+    if not re.fullmatch(r"[A-Za-z0-9]{16,128}", key):
+        print("that doesn't look like a SerpApi key (16 to 128 letters and digits); nothing changed")
+        return 1
+    folder = os.path.dirname(SERPAPI_KEY_FILE)
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    os.chmod(folder, 0o700)
+    fd, temp = tempfile.mkstemp(prefix=".serpapi-key-", dir=folder)  # made readable by this account alone
+    try:
+        with os.fdopen(fd, "w", encoding="ascii") as f:
+            f.write(key + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(temp, SERPAPI_KEY_FILE)
+    except BaseException:
+        try:
+            os.unlink(temp)
+        except FileNotFoundError:
+            pass
+        raise
+    print(f"saved in {SERPAPI_KEY_FILE} (this account alone can read it): web_reverse_image_search uses it from "
+          "its next call")
     return 0
 
 
@@ -508,7 +555,7 @@ def main():
     text_only = bool(args) and args[0] == "start" and "--text-only" in args[1:]
     if text_only:
         args = args[:1] + [a for a in args[1:] if a != "--text-only"]
-    commands = ("start", "stop", "status", "web-off", "web-on")
+    commands = ("start", "stop", "status", "web-off", "web-on", "serpapi-key")
     if not args or args[0] not in commands or len(args) > (2 if args[0] == "start" else 1):
         print(__doc__.split("\n\n")[1])
         return 2
@@ -516,6 +563,8 @@ def main():
         return status()
     if args[0] == "web-off":
         return web_off()  # never waits for the control lock: switching off works even while a start runs
+    if args[0] == "serpapi-key":
+        return serpapi_key()
     os.makedirs(os.path.dirname(CONTROL_LOCK), exist_ok=True)
     control = os.open(CONTROL_LOCK, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
     try:
