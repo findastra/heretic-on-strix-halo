@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Wisp's Look: Llama Chat in Astra's look (the wisp behind it, a small DARK switch), at http://127.0.0.1:9932/.
+"""Wisp's Look: Llama Chat in Astra's look (the wisp, a small DARK switch, the Eye), at http://127.0.0.1:9932/.
 
 Usage: python3 wisp-look-proxy-20261212.py start | stop | status | serve [--port N] [--upstream HOST:PORT]
 
@@ -9,7 +9,8 @@ A small proxy in front of Wisp's chat server (127.0.0.1:9931). It passes every r
   wisp-look-background-20261213.png, all beside this file) and /wisp-look/health.
 The chat on port 9931 keeps working without it. The look is fixed (Astra's gray with the neon blue accent, the wisp
 on black); a visitor's one choice is the DARK switch (top right: all black, no wisp), which their browser keeps
-(localStorage). Nothing is uploaded, to the mini PC or anywhere else.
+(localStorage). The Eye (bottom right) shows measurements of Wisp's weights and the model's facts from the chat
+server; its Show Wisp only fills the message box. The add-on itself uploads nothing, to the mini PC or anywhere else.
 
 start    Starts the proxy in the background and waits until it answers. The chat's start runs this.
 stop     Stops this account's proxy, and nothing else. The chat's stop runs this.
