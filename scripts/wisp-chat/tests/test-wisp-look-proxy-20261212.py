@@ -278,6 +278,61 @@ class ProxyTests(unittest.TestCase):
         self.assertIn("must be on this computer", done.stdout)
 
 
+class Answer(http.server.BaseHTTPRequestHandler):
+    """Answers any GET with "ok" and closes the connection (HTTP/1.0): the server's side closes first, as a stop
+    closes the proxy's connections, so the port is the side left waiting (TIME_WAIT)."""
+
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-Length", "2")
+        self.end_headers()
+        self.wfile.write(b"ok")
+
+
+class RestartTests(unittest.TestCase):
+    """The proxy's server starting again right after a stop, and never beside another program on its port. On
+    2026-12-18 the chat's restart left the Look page off: "Address already in use", with nothing listening there."""
+
+    @unittest.skipUnless(look.sys.platform.startswith("linux"), "Linux's case (the mini PC): closed connections wait")
+    def test_starts_again_right_after_a_stop(self):
+        server = look.Server(("127.0.0.1", 0), Answer)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=10) as s:
+                s.sendall(b"GET / HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n")
+                while s.recv(65536):  # to the end: the server closed its side first
+                    pass
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(10)
+        try:
+            again = look.Server(("127.0.0.1", port), Answer)
+        except OSError as error:
+            self.fail(f"the proxy's server couldn't start again right after a stop: {error}")
+        again.server_close()
+
+    def test_never_beside_another_program_on_its_port(self):
+        """Another program listening on the port, with SO_REUSEADDR (Python's own http.server sets it) or without:
+        the proxy's server is refused."""
+        plain = socket.socket()
+        other = http.server.HTTPServer(("127.0.0.1", 0), Answer)
+        try:
+            plain.bind(("127.0.0.1", 0))
+            plain.listen()
+            for port in (plain.getsockname()[1], other.server_address[1]):
+                with self.assertRaises(OSError, msg=f"port {port}"):
+                    look.Server(("127.0.0.1", port), Answer).server_close()
+        finally:
+            plain.close()
+            other.server_close()
+
+
 if __name__ == "__main__":
     if not hasattr(look.os, "getuid"):
         look.os.getuid = lambda: 1000  # Windows: no accounts by number; the proxy skips that check there anyway

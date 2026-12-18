@@ -260,7 +260,13 @@ def _stop_serving(signum, frame):
 
 class Server(http.server.ThreadingHTTPServer):
     daemon_threads = True
-    allow_reuse_address = False  # never share the port with another program
+    # On Linux, SO_REUSEADDR lets a new start take the port while the connections a stopped proxy served are still
+    # closing (TIME_WAIT, about a minute). Without it, a restart right after the page was used failed with "Address
+    # already in use" (2026-12-18). It never lets a second program listen on the port: Linux refuses that all the same,
+    # and SO_REUSEPORT, which would allow it, stays off. On Windows SO_REUSEADDR would let another program take a port
+    # in use, so it stays off there.
+    allow_reuse_address = sys.platform.startswith("linux")
+    allow_reuse_port = False
 
 
 def serve(port, upstream):
