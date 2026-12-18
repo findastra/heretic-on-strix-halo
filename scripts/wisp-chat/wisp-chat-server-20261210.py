@@ -3,23 +3,26 @@
 
 Usage: python3 wisp-chat-server-20261210.py start [--text-only] [GGUF] | stop | status | web-off | web-on
 
-start   Starts llama-server for GGUF and waits until the model is loaded. GGUF defaults to the link
-        wisp-current.gguf beside the GGUF files, so a newer Wisp only needs that link moved. Pictures
+start   Starts llama-server in router mode with Wisp (GGUF) and its speech model (VOICE_NAME, which Llama
+        Chat's microphone button uses for speech to text), and waits until both are loaded. GGUF defaults
+        to the link wisp-current.gguf beside the GGUF files, so a newer Wisp only needs that link moved. Pictures
         work when the stock model's vision file (MMPROJ) is beside them too: Heretic leaves the vision
         part alone, so the stock file fits every Wisp copy (each passed the final test's vision check
         with it). Only that exact file is used, checked by its size and SHA-256: when it is missing,
         can't be read or has other bytes (a damaged copy, say), the chat starts for text only and says
-        why; --text-only leaves it out on purpose. It doesn't start while a Heretic run is going, while another program holds the
+        why; --text-only leaves it out on purpose. Speech to text works when the speech model's two files
+        (VOICE_FILES) are there, checked the same way; when they are missing or differ, or free memory is
+        short for them too, the chat starts without it and says why. It doesn't start while a Heretic run is going, while another program holds the
         GPU lock or port 9931, or when free memory or free GPU memory looks short; nothing retries
         later, so start it again then. Unless the web tools are switched off, it hands llama-server
         Wisp's two web tools (WEB_TOOLS: web_search and web_read_page, which Llama Chat asks Astra
         about before each call) and, once the model is ready, starts the search service (SEARCH).
         Once ready, it also starts the Look page (LOOK, http://127.0.0.1:9932/: the same chat in
         Astra's look, with her wisp behind it); the chat on port 9931 works without it.
-stop    Stops this account's llama-server on port 9931, then the search service and the Look page, and
-        nothing else.
-status  Says whether the chat is ready and, once it is, whether pictures and the web tools are on, and
-        how the search service and the Look page are doing.
+stop    Stops this account's llama-server on port 9931 and the model servers it started, then the search
+        service and the Look page, and nothing else.
+status  Says whether the chat is ready and, once it is, whether pictures, speech to text and the web tools
+        are on, and how the search service and the Look page are doing.
 web-off Switches the web tools off at once: they refuse every call from then on, mid-chat included,
         the search service stops, and the chat's next start leaves them out, until web-on. Exit 1 when
         the switch is on but the search service didn't stop (it says how to stop it).
@@ -27,6 +30,15 @@ web-on  Switches them back on from the chat's next start (stop and start the cha
 
 Exit codes: 0 ready (for stop: stopped or not running), 1 failed or not running, 2 wrong arguments,
 3 still loading, 75 another program holds the GPU lock.
+
+Router mode: one llama-server (the router) answers on port 9931 and serves the chat page. It starts one llama-server
+per model on a free port of 127.0.0.1 (each one's environment says LLAMA_SERVER_ROUTER_PORT=9931) and passes each
+request to the model it names. The models come from a preset file this script writes at each start (PRESET). The
+router's download address (NO_DOWNLOADS) has nothing behind it, so it can't download a model, and it deletes only
+downloaded models (none). The router also offers, and loads on request, every model it finds in its own model folder
+(CACHE), so the chat starts only while that folder is empty and is stopped again when the router offers a model the
+preset didn't name; `status` says so too. The models' settings (SETTINGS) are written beside the preset for the night
+shift, which restarts the chat as it was.
 
 The chat and Heretic never hold the GPU's memory at the same time: both start under `flock -n` on the same
 lock file (GPU_LOCK; the README's run commands use it too). A run started without the lock is caught by the
@@ -68,13 +80,13 @@ CONTROL_LOCK = os.path.join(BASE, "chat", "wisp-chat-control-20261210.lock")
 LOG = os.path.join(BASE, "logs", "wisp-chat-server-20261210.log")
 PORT = 9931
 URL = f"http://127.0.0.1:{PORT}/"
-# The chat page's starting settings (llama-server --ui-config). A browser with no saved settings for the page (on its
-# first visit, or Tor Browser, which forgets them every time it closes) gives its new chats this System Message. A browser
-# that saved settings of its own keeps them, and anyone can change the line under Settings > General > System Message.
+# The chat page's starting System Message, one of the page settings server_command() passes with --ui-config. A browser
+# with no saved settings for the page (on its first visit, or Tor Browser, which forgets them every time it closes) gives
+# its new chats this System Message. A browser that saved settings of its own keeps them, and anyone can change the line
+# under Settings > General > System Message.
 # Astra, 2026-12-14: asked about itself, Wisp had made up how it works inside and ended on a dramatic sign-off.
 SYSTEM_MESSAGE = ("Answer plainly. If you don't know how you work inside, say so instead of guessing. "
                   "Don't end with questions back to me or dramatic sign-offs.")
-UI_CONFIG = json.dumps({"systemMessage": SYSTEM_MESSAGE}, separators=(",", ":"))
 # Tokens: Qwen3.6's full trained length (2026-12-13: Astra's chat outgrew 65,536). Only the 10 full-attention layers keep
 # a cache that grows with it, 2 KV heads of 256 numbers each, keys and values, in f16: 20 KiB a token, 5 GiB in all.
 CONTEXT = 262144
@@ -87,6 +99,22 @@ SEARCH = os.path.join(KIT, "wisp-search-20261212.py")  # SearXNG on 127.0.0.1:88
 LOOK = os.path.join(KIT, "wisp-look-proxy-20261212.py")  # the Look page on 127.0.0.1:9932
 WEB_OFF = os.path.join(BASE, "chat", "web-tools-off-20261212")  # the off switch; the web tools look for it too
 WEB_TOOLS_TIMEOUT_MS = 40000  # the web tools give up after 25 s; llama-server waits a little longer
+# Speech to text: ggml-org's Qwen3-ASR-1.7B at Q8_0 and its audio file (Apache-2.0), downloaded on 2026-12-12 from
+# huggingface.co/ggml-org/Qwen3-ASR-1.7B-GGUF at commit 3b2c295 and checked against its SHA-256 values there.
+VOICE_NAME = "wisp-voice-asr"  # "asr" puts it under Speech to text in Llama Chat; it sorts after "wisp", which the
+                               # page then picks to chat with when nothing else says which model
+VOICE_GGUF = os.path.join(BASE, "models", "gguf", "qwen3-asr-1.7b-3b2c295-q8_0-20261212.gguf")
+VOICE_MMPROJ = os.path.join(BASE, "models", "gguf", "mmproj-qwen3-asr-1.7b-3b2c295-q8_0-20261212.gguf")
+VOICE_FILES = ((VOICE_GGUF, 2165035232, "cd5f5ce9d7c9c03ff47d54d7f2726e63a39e61e3001640c5d08b6e4d3aed1e6d"),
+               (VOICE_MMPROJ, 355709376, "24eaf9a96fa94fe36ed0c1de68d44cccdb3f2229ee614e5b1b5bab951bc37883"))
+VOICE_CONTEXT = 16384  # tokens: about 15 minutes of speech (13 audio tokens a second, and its words)
+VOICE_HEADROOM_GIB = 4  # its context cache (about 1.8 GiB) and compute buffers, on top of its two files
+PRESET = os.path.join(BASE, "chat", "wisp-chat-models-20261212.ini")
+SETTINGS = os.path.join(BASE, "chat", "wisp-chat-settings-20261212.json")
+CACHE = os.path.join(BASE, "chat", "llama-cache-20261212")  # LLAMA_CACHE: must be empty (cache_problem)
+NO_DOWNLOADS = "http://127.0.0.1:9/"  # MODEL_ENDPOINT: nothing listens on port 9, so every download fails at once
+PLAIN_PATH = re.compile(r"/[A-Za-z0-9._/+-]+")  # what a model's path may hold in the preset file
+LOADED = ("loaded", "sleeping")  # a router's states for a model that answers
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -108,6 +136,24 @@ def health():
         return "error"
 
 
+def models_state():
+    """{model name: (state, its llama-server's arguments)} from the router's model list, or None when it can't be
+    read. The states are llama.cpp's (loaded, loading, unloaded, sleeping...), or "failed" when it failed to load."""
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect)
+    try:
+        with opener.open(URL + "models", timeout=5) as reply:
+            data = json.loads(reply.read(1 << 20))
+        found = {}
+        for model in data["data"]:
+            state = model.get("status") or {}
+            args = state.get("args") or []
+            found[str(model["id"])] = ("failed" if state.get("failed") else str(state.get("value")),
+                                       [str(a) for a in args] if isinstance(args, list) else [])
+        return found
+    except Exception:  # noqa: BLE001 - anything unreadable is "can't be read"
+        return None
+
+
 def _cmdline(pid):
     with open(f"/proc/{pid}/cmdline", "rb") as f:
         return f.read().split(b"\0")
@@ -126,6 +172,26 @@ def server_pids():
         except OSError:
             continue
         if any(a == b"--port" and b == str(PORT).encode() for a, b in zip(args, args[1:])):
+            found.append(int(entry))
+    return found
+
+
+def model_server_pids():
+    """This account's llama-servers that a router on PORT started, one per model, including any a router left behind:
+    their environment says LLAMA_SERVER_ROUTER_PORT=PORT."""
+    binary, uid, found = os.path.realpath(SERVER), os.getuid(), []
+    marker = f"LLAMA_SERVER_ROUTER_PORT={PORT}".encode()
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        try:
+            if os.stat(f"/proc/{entry}").st_uid != uid or os.readlink(f"/proc/{entry}/exe") != binary:
+                continue
+            with open(f"/proc/{entry}/environ", "rb") as f:
+                environment = f.read().split(b"\0")
+        except OSError:
+            continue
+        if marker in environment:
             found.append(int(entry))
     return found
 
@@ -224,20 +290,71 @@ def log_tail(lines=8):
         return f"(no log: {error})"
 
 
-def server_command(gguf, mmproj, web=False):
-    """What start() runs: llama-server under the GPU lock, with the chat page's starting settings (UI_CONFIG), the
-    vision file when there is one, and the web tools when web is true. llama-server starts the web tools' program
-    itself, as this account, for each use."""
-    command = ["flock", "-n", "-E", str(LOCK_BUSY), GPU_LOCK, SERVER, "-m", gguf,
-               "--host", "127.0.0.1", "--port", str(PORT), "--cors-origins", "localhost",
-               "-ngl", "999", "-c", str(CONTEXT), "-np", "1", "--jinja", "--alias", "wisp", "--ui-config", UI_CONFIG]
-    if mmproj:
-        command += ["--mmproj", mmproj, "--image-min-tokens", str(IMAGE_MIN_TOKENS)]
+def server_command(web=False, voice=False):
+    """What start() runs: llama-server in router mode under the GPU lock, with the models of PRESET; Llama Chat's
+    defaults for this chat (the starting System Message, SYSTEM_MESSAGE; no model manager or model discovery; and the
+    speech model for the microphone when voice is true); and the web tools when web is true. llama-server starts the
+    web tools' program itself, as this account, for each use. Each model's llama-server takes this command line too,
+    minus the router's own options."""
+    ui = {"systemMessage": SYSTEM_MESSAGE, "showModelsManager": False, "enableDiscoverModels": False}
+    if voice:
+        ui["voiceTranscriptionModel"] = VOICE_NAME
+    command = ["flock", "-n", "-E", str(LOCK_BUSY), GPU_LOCK, SERVER, "--models-preset", PRESET,
+               "--models-max", "2", "--host", "127.0.0.1", "--port", str(PORT), "--cors-origins", "localhost",
+               "--ui-config", json.dumps(ui, separators=(",", ":"))]
     if web:
         servers = {"mcpServers": {"web": {"command": sys.executable, "args": ["-I", WEB_TOOLS],
                                           "timeout_ms": WEB_TOOLS_TIMEOUT_MS}}}
         command += ["--mcp-servers-json", json.dumps(servers, separators=(",", ":"))]
     return command
+
+
+def preset_text(gguf, mmproj, voice):
+    """The preset file: Wisp, with its vision file when mmproj is set, and the speech model when voice is true. Both
+    load as the router starts. Every path must match PLAIN_PATH (ValueError otherwise)."""
+    for path in (gguf, mmproj) + ((VOICE_GGUF, VOICE_MMPROJ) if voice else ()):
+        if path is not None and not PLAIN_PATH.fullmatch(path):
+            raise ValueError(f"a path the preset file can't hold: {path}")
+    lines = ["version = 1", "", "[*]", "n-gpu-layers = 999", "parallel = 1", "jinja = true", "",
+             "[wisp]", f"model = {gguf}", f"ctx-size = {CONTEXT}"]
+    if mmproj:
+        lines += [f"mmproj = {mmproj}", f"image-min-tokens = {IMAGE_MIN_TOKENS}"]
+    lines.append("load-on-startup = true")
+    if voice:
+        lines += ["", f"[{VOICE_NAME}]", f"model = {VOICE_GGUF}", f"mmproj = {VOICE_MMPROJ}",
+                  f"ctx-size = {VOICE_CONTEXT}", "load-on-startup = true"]
+    return "\n".join(lines) + "\n"
+
+
+def server_env():
+    """The router's environment, which each model's llama-server inherits: this account's, minus llama.cpp's own
+    settings variables (only this script's command line and preset set up the chat) and Hugging Face tokens, with
+    the empty model folder and the download address that has nothing behind it."""
+    env = {key: value for key, value in os.environ.items()
+           if not key.startswith("LLAMA_") and key not in ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN")}
+    env.update(LLAMA_CACHE=CACHE, MODEL_ENDPOINT=NO_DOWNLOADS, HF_ENDPOINT=NO_DOWNLOADS)
+    return env
+
+
+def write_private(path, text):
+    """Writes text to path for this account only (mode 0600), in one step: a reader sees the old file or the new."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    temp = f"{path}.{os.getpid()}.tmp"
+    try:
+        os.unlink(temp)
+    except FileNotFoundError:
+        pass
+    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(temp, path)
+    except BaseException:
+        try:
+            os.unlink(temp)
+        except OSError:
+            pass
+        raise
 
 
 def web_wanted():
@@ -264,56 +381,159 @@ def helper(script, action):
     return done.returncode, (lines[-1] if lines else f"{name} {action}: exit {done.returncode}")
 
 
-def vision_file():
-    """(size in bytes, None) when MMPROJ is the exact file the vision check used (MMPROJ_BYTES, MMPROJ_SHA256),
-    else (None, why not).
+def exact_file(path, size, sha256, what, which):
+    """(size in bytes, None) when path is a regular file of exactly that size and SHA-256, else (None, why not). what
+    names the file ("vision file"), which the one expected ("the one the vision check used").
 
-    The file is opened once, then measured and hashed through that open file (under a second for 0.9 GB), so
-    what is checked is one file; O_NONBLOCK keeps a pipe at that path from hanging the start. llama-server opens
-    the path again later: if the file changes in between, the server stops while starting and start() says so."""
+    The file is opened once, then measured and hashed through that open file (under a second a GB), so what is
+    checked is one file; O_NONBLOCK keeps a pipe at that path from hanging the start. llama-server opens the path
+    again later: if the file changes in between, its model fails to load and start() says so."""
     try:
-        fd = os.open(MMPROJ, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
     except FileNotFoundError:
-        return None, f"no vision file at {MMPROJ}"
+        return None, f"no {what} at {path}"
     except OSError as error:
-        return None, f"the vision file can't be opened ({error.strerror})"
+        return None, f"the {what} can't be opened ({error.strerror})"
     try:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode):
-            return None, "the vision file isn't a regular file"
-        if info.st_size != MMPROJ_BYTES:
-            return None, "the vision file isn't the one the vision check used (its size differs)"
+            return None, f"the {what} isn't a regular file"
+        if info.st_size != size:
+            return None, f"the {what} isn't {which} (its size differs)"
         digest = hashlib.sha256()
         while chunk := os.read(fd, 1 << 24):
             digest.update(chunk)
-        if digest.hexdigest() != MMPROJ_SHA256:
-            return None, "the vision file isn't the one the vision check used (its SHA-256 differs: damaged?)"
+        if digest.hexdigest() != sha256:
+            return None, f"the {what} isn't {which} (its SHA-256 differs: damaged?)"
         return info.st_size, None
     except OSError as error:
-        return None, f"the vision file can't be read ({error.strerror})"
+        return None, f"the {what} can't be read ({error.strerror})"
     finally:
         os.close(fd)
 
 
-def pictures(pids):
-    """'pictures on' or 'text only', then 'web tools on' or 'web tools off', for the server holding the chat's port,
-    read from its command line (and the off switch); 'pictures unknown' when that one server can't be found or
-    read."""
+def vision_file():
+    """(size in bytes, None) when MMPROJ is the exact file the vision check used (MMPROJ_BYTES, MMPROJ_SHA256), else
+    (None, why not)."""
+    return exact_file(MMPROJ, MMPROJ_BYTES, MMPROJ_SHA256, "vision file", "the one the vision check used")
+
+
+def voice_files():
+    """(their size in bytes, None) when both of the speech model's files are the exact ones downloaded (VOICE_FILES),
+    else (None, why not)."""
+    total = 0
+    for path, size, sha256 in VOICE_FILES:
+        got, why = exact_file(path, size, sha256, "speech model file", "the one downloaded on 2026-12-12")
+        if got is None:
+            return None, why
+        total += got
+    return total, None
+
+
+def router_args(pids):
+    """The command line of the one server among pids holding the chat's port, or None when there isn't exactly one
+    or it can't be read."""
     listening, owners = listening_inodes(), []
     for pid in pids:
         try:
             if _socket_inodes(pid) & listening:
                 owners.append(pid)
         except OSError:
-            return "pictures unknown"
+            return None
     if len(owners) != 1:
-        return "pictures unknown"
+        return None
     try:
-        args = _cmdline(owners[0])
+        return _cmdline(owners[0])
     except OSError:
-        return "pictures unknown"
-    web = "web tools on" if b"--mcp-servers-json" in args and not os.path.lexists(WEB_OFF) else "web tools off"
-    return ("pictures on" if b"--mmproj" in args else "text only") + ", " + web
+        return None
+
+
+def describe(models, args):
+    """'pictures on' or 'text only', then speech to text's state and the web tools', from the router's model list,
+    its command line and the off switch."""
+    wisp = models.get("wisp", ("missing", []))
+    voice = models.get(VOICE_NAME)
+    if voice is None:
+        speech = "speech to text off"
+    elif voice[0] in LOADED:
+        speech = "speech to text on"
+    elif voice[0] == "unloaded":
+        speech = "speech to text on (its model loads when it's used)"
+    elif voice[0] == "failed":
+        speech = f"speech to text off (its model didn't load; {LOG} says why)"
+    else:
+        speech = f"speech to text {voice[0]}"
+    web = b"--mcp-servers-json" in args and not os.path.lexists(WEB_OFF)
+    return ", ".join(["pictures on" if "--mmproj" in wisp[1] else "text only", speech,
+                      "web tools on" if web else "web tools off"])
+
+
+def _ready(models, mmproj, no_pictures, voice, no_voice, web, no_web):
+    """Says the chat is ready and how, then starts the search service (with the web tools) and the Look page."""
+    state = models.get(VOICE_NAME, ("missing", []))[0]
+    if not voice:
+        speech = f"speech to text off: {no_voice}"
+    elif state in LOADED:
+        speech = "speech to text on"
+    elif state == "failed":
+        speech = f"speech to text off: its model didn't load (the end of {LOG} says why)"
+    else:
+        speech = "speech to text still loading"
+    print(f"ready: {URL} (" + ("pictures on" if mmproj else f"text only: {no_pictures}") + f", {speech}, "
+          + ("web tools on" if web else f"web tools off: {no_web}") + ")")
+    if web and web_wanted()[0]:  # looked at again: web-off may have run while the models loaded
+        code, said = helper(SEARCH, "start")
+        print(said if code == 0 else f"web search is off for now: {said}")
+    code, said = helper(LOOK, "start")
+    print(said if code == 0 else f"no Look page for now (the chat works without it): {said}")
+    return 0
+
+
+def cache_problem():
+    """What keeps the chat from starting because of its model folder (CACHE, the router's LLAMA_CACHE), or None when
+    that is an empty folder of its own (made if missing). The router offers every model it finds there next to the
+    preset's, and loads any of them on request (llama.cpp b12600, server-models.cpp load_models), so the chat starts
+    only while the folder holds nothing at all. Nothing fills it while the chat runs: downloads are closed
+    (NO_DOWNLOADS) and the Look page refuses them."""
+    if os.path.islink(CACHE):
+        return f"the chat's model folder {CACHE} is a link to another folder, so the chat isn't started"
+    try:
+        os.makedirs(CACHE, mode=0o700, exist_ok=True)
+        with os.scandir(CACHE) as entries:
+            count = sum(1 for _ in entries)
+    except OSError as error:
+        return f"the chat's model folder {CACHE} can't be read ({error.strerror or error}), so the chat isn't started"
+    if count:
+        return (f"the chat's model folder {CACHE} isn't empty ({count} item{'' if count == 1 else 's'}), so the chat "
+                "isn't started: it would offer every model in it. Move what is there somewhere else, then start")
+    return None
+
+
+def _not_ours(models, voice):
+    """The model names in a router's model list the preset didn't give it, shown safely ("" when there are none)."""
+    extra = sorted(set(models) - ({"wisp", VOICE_NAME} if voice else {"wisp"}))
+    shown = ", ".join(ascii(name)[:80] for name in extra[:3])
+    return shown + (f" and {len(extra) - 3} more" if len(extra) > 3 else "")
+
+
+def _look(proc):
+    """The router's model list, read now, when the router proc started is running, alone holds the chat's port and
+    is healthy, and still holds the port once the list is read; else None."""
+    if proc.poll() is not None:
+        return None
+    mine = []  # flock runs the router as its child; only that router's own listening socket may answer
+    for pid in server_pids():
+        try:
+            if _parent_pid(pid) == proc.pid:
+                mine.append(pid)
+        except (OSError, ValueError, IndexError):
+            pass
+    if not (mine and port_held_by(mine) and health() == "ready"):
+        return None
+    found = models_state()
+    if found is None or proc.poll() is not None or not port_held_by(mine):
+        return None
+    return found
 
 
 def start(gguf, text_only=False):
@@ -323,20 +543,32 @@ def start(gguf, text_only=False):
     if not os.path.isfile(gguf):
         print(f"no GGUF at {gguf}")
         return 1
+    gguf = os.path.abspath(gguf)
+    if not PLAIN_PATH.fullmatch(gguf):
+        print(f"the GGUF's path holds characters the preset file can't take: {gguf}")
+        return 1
     if server_pids():
         print("already running")
         return status()
+    if model_server_pids():
+        print("a model server an earlier chat started is still running (stop ends it), so the chat isn't started")
+        return 1
     if heretic_running():
         print("a Heretic run is going, so the chat isn't started; start it again after the run ends")
         return 1
     if listening_inodes():
         print(f"another program is listening on port {PORT}, so the chat isn't started")
         return 1
+    problem = cache_problem()
+    if problem:
+        print(problem)
+        return 1
     if text_only:
         mmproj_size, no_pictures = None, "--text-only"
     else:
         mmproj_size, no_pictures = vision_file()
     mmproj = MMPROJ if mmproj_size is not None else None
+    voice_size, no_voice = voice_files()
     web, no_web = web_wanted()
     try:
         gguf_size = os.stat(gguf).st_size
@@ -352,52 +584,90 @@ def start(gguf, text_only=False):
     if memory < need or gpu < need:
         print(f"the chat needs about {need:.0f} GiB; free now: {memory:.0f} GiB of memory, {gpu:.0f} GiB for the GPU")
         return 1
+    if voice_size is not None:
+        more = voice_size / 1073741824 + VOICE_HEADROOM_GIB
+        if memory < need + more or gpu < need + more:
+            voice_size, no_voice = None, f"free memory is short for it too (it needs about {more:.0f} GiB more)"
+    voice = voice_size is not None
+    try:
+        write_private(PRESET, preset_text(gguf, mmproj, voice))
+        write_private(SETTINGS, json.dumps({"gguf": gguf, "text_only": mmproj is None, "voice": voice,
+                                            "written": time.strftime("%Y-%m-%d %H:%M:%S")}) + "\n")
+    except (OSError, ValueError) as error:
+        print(f"can't write the chat's model list ({error}); not starting")
+        return 1
     os.makedirs(os.path.dirname(LOG), exist_ok=True)
     with open(LOG, "ab") as log:
         vision = f"vision file {mmproj}" if mmproj else f"text only ({no_pictures})"
+        speech = "speech to text on" if voice else f"speech to text off ({no_voice})"
         tools = "web tools on" if web else f"web tools off ({no_web})"
-        log.write(f"=== start {time.strftime('%Y-%m-%d %H:%M:%S')}: {os.path.realpath(gguf)}, {vision}, {tools}\n"
-                  .encode())
+        log.write(f"=== start {time.strftime('%Y-%m-%d %H:%M:%S')}: {os.path.realpath(gguf)}, {vision}, {speech}, "
+                  f"{tools}\n".encode())
         log.flush()
-        proc = subprocess.Popen(server_command(gguf, mmproj, web), stdin=subprocess.DEVNULL, stdout=log,
-                                stderr=subprocess.STDOUT, start_new_session=True, close_fds=True)
+        proc = subprocess.Popen(server_command(web, voice), stdin=subprocess.DEVNULL, stdout=log,
+                                stderr=subprocess.STDOUT, start_new_session=True, close_fds=True, env=server_env())
     deadline = time.monotonic() + LOAD_TIMEOUT_S
-    while time.monotonic() < deadline:
+    while True:
         time.sleep(1)
+        last = time.monotonic() >= deadline  # the last look: Wisp loaded is enough then (speech takes longer)
         code = proc.poll()
         if code == LOCK_BUSY:
             print("another program holds the GPU lock (a Heretic run?), so the chat isn't started; start it again once that ends")
             return LOCK_BUSY
         if code is not None:
             print(f"llama-server stopped while starting (exit {code}). The end of {LOG}:\n{log_tail()}")
-            if mmproj:
-                print("If the vision file is the cause, start the chat for text only: start --text-only")
             return 1
-        # flock runs the server as its child; only that server's own listening socket may answer.
-        mine = []
-        for pid in server_pids():
-            try:
-                if _parent_pid(pid) == proc.pid:
-                    mine.append(pid)
-            except (OSError, ValueError, IndexError):
-                pass
-        if mine and port_held_by(mine) and health() == "ready" and proc.poll() is None and port_held_by(mine):
-            print(f"ready: {URL} (" + ("pictures on" if mmproj else f"text only: {no_pictures}") + ", "
-                  + ("web tools on" if web else f"web tools off: {no_web}") + ")")
-            if web and web_wanted()[0]:  # looked at again: web-off may have run while the model loaded
-                code, said = helper(SEARCH, "start")
-                print(said if code == 0 else f"web search is off for now: {said}")
-            code, said = helper(LOOK, "start")
-            print(said if code == 0 else f"no Look page for now (the chat works without it): {said}")
-            return 0
-    print(f"still loading after {LOAD_TIMEOUT_S} s; it keeps going. Check again with: status")
-    return 3
+        models = _look(proc)  # every look is a fresh one: an earlier answer may be out of date
+        if models is not None:
+            extra = _not_ours(models, voice)
+            if extra:
+                print(f"the chat offers models it wasn't given ({extra}), so it is stopped again. Move what is in "
+                      f"{CACHE} somewhere else, then start")
+                stop_chat()
+                return 1
+            wisp = models.get("wisp", ("missing", []))[0]
+            if wisp == "failed":
+                print(f"Wisp's model didn't load. The end of {LOG}:\n{log_tail()}")
+                if mmproj:
+                    print("If the vision file is the cause, start the chat for text only: start --text-only")
+                stop_chat()
+                return 1
+            speech = models.get(VOICE_NAME, ("missing", []))[0] if voice else "off"
+            if wisp in LOADED and (last or speech not in ("loading", "unloaded")):
+                return _ready(models, mmproj, no_pictures, voice, no_voice, web, no_web)
+        if last:
+            print(f"still loading after {LOAD_TIMEOUT_S} s; it keeps going. Check again with: status")
+            return 3
 
 
 def _wait_exit(pidfd, seconds):
     poller = select.poll()
     poller.register(pidfd, select.POLLIN)  # a pidfd turns readable when its process exits
     return bool(poller.poll(seconds * 1000))
+
+
+def _end(pid, still_it, grace):
+    """SIGTERM to pid while still_it(pid) says it is the process meant, SIGKILL after grace seconds; True once it is
+    gone (or already was), False when even SIGKILL didn't end it within 10 s."""
+    try:
+        pidfd = os.pidfd_open(pid)
+    except ProcessLookupError:
+        return True
+    try:
+        # The pidfd pins this one process. Check it is still the one meant, then that the pinned process is still
+        # alive: if so, the check read this same process, so the signal can't hit another.
+        if not still_it(pid):
+            return True
+        signal.pidfd_send_signal(pidfd, 0)
+        signal.pidfd_send_signal(pidfd, signal.SIGTERM)
+        if _wait_exit(pidfd, grace):
+            return True
+        signal.pidfd_send_signal(pidfd, signal.SIGKILL)
+        return _wait_exit(pidfd, 10)
+    except ProcessLookupError:
+        return True  # it ended by itself in between
+    finally:
+        os.close(pidfd)
 
 
 def stop():
@@ -409,35 +679,16 @@ def stop():
 
 
 def stop_chat():
-    pids = server_pids()
-    if not pids:
+    routers, models = server_pids(), model_server_pids()
+    if not routers and not models:
         print("not running")
         return 0
     failed = False
-    for pid in pids:
-        try:
-            pidfd = os.pidfd_open(pid)
-        except ProcessLookupError:
-            continue
-        try:
-            # The pidfd pins this one process. Check it is still the chat server, then that the pinned process
-            # is still alive: if so, the check above read this same process, so the signal can't hit another.
-            if pid not in server_pids():
-                continue
-            try:
-                signal.pidfd_send_signal(pidfd, 0)
-            except ProcessLookupError:
-                continue
-            signal.pidfd_send_signal(pidfd, signal.SIGTERM)
-            if not _wait_exit(pidfd, 30):
-                signal.pidfd_send_signal(pidfd, signal.SIGKILL)
-                if not _wait_exit(pidfd, 10):
-                    failed = True
-        except ProcessLookupError:
-            pass  # it ended by itself in between
-        finally:
-            os.close(pidfd)
-    if failed or server_pids():
+    for pid in routers:
+        failed |= not _end(pid, lambda p: p in server_pids(), 30)
+    for pid in model_server_pids():  # the router ends its model servers as it stops; any it left go now
+        failed |= not _end(pid, lambda p: p in model_server_pids(), 10)
+    if failed or server_pids() or model_server_pids():
         print("could not stop it")
         return 1
     print("stopped")
@@ -447,10 +698,12 @@ def stop_chat():
 def status():
     pids = server_pids()
     if not pids:
-        print("not running")
+        left = model_server_pids()
+        print("not running" + (f" (model servers an earlier chat started still run, pid {', '.join(map(str, left))}:"
+                               " stop ends them)" if left else ""))
         return 1
     shown = ", ".join(map(str, pids))
-    # Only a health answer from the server's own listening socket counts: check before and after asking.
+    # Only answers from the router's own listening socket count: check before and after asking.
     if not port_held_by(pids):
         if listening_inodes():
             print(f"running (pid {shown}), but another program is listening on port {PORT}")
@@ -458,21 +711,41 @@ def status():
         print(f"starting (pid {shown}): not listening on port {PORT} yet")
         return 3
     state = health()
-    vision = pictures(pids)  # read before the last check below, so that check covers this read too
+    models = models_state() if state == "ready" else None
+    args = router_args(pids)  # read before the last check below, so that check covers these reads too
     if sorted(server_pids()) != sorted(pids) or not port_held_by(pids):
         print(f"running (pid {shown}), but port {PORT} changed hands while it was checked; not ready")
         return 1
-    if state == "ready":
-        print(f"ready (pid {shown}): {URL} ({vision})")
-        if vision.endswith("web tools on"):
-            print(helper(SEARCH, "status")[1])
-        print(helper(LOOK, "status")[1])
-        return 0
     if state == "loading":
         print(f"loading (pid {shown})")
         return 3
-    print(f"running (pid {shown}) but not answering properly at {URL}health ({state})")
-    return 1
+    if state != "ready":
+        print(f"running (pid {shown}) but not answering properly at {URL}health ({state})")
+        return 1
+    if models is None or args is None:
+        print(f"running (pid {shown}) but its model list can't be read at {URL}models")
+        return 1
+    extra = _not_ours(models, voice=True)
+    if extra:
+        print(f"running (pid {shown}), but it offers models the chat didn't give it ({extra}): stop it, move what is"
+              f" in {CACHE} somewhere else, then start")
+        return 1
+    wisp = models.get("wisp", ("missing", []))[0]
+    if wisp == "loading":
+        print(f"loading (pid {shown})")
+        return 3
+    if wisp == "failed":
+        print(f"running (pid {shown}), but Wisp's model failed to load (the end of {LOG} says why); stop, then start")
+        return 1
+    if wisp not in LOADED + ("unloaded",):
+        print(f"running (pid {shown}), but Wisp isn't ready in its model list ({wisp})")
+        return 1
+    notes = (["Wisp loads again at its next message"] if wisp == "unloaded" else []) + [describe(models, args)]
+    print(f"ready (pid {shown}): {URL} ({'; '.join(notes)})")
+    if b"--mcp-servers-json" in args and not os.path.lexists(WEB_OFF):
+        print(helper(SEARCH, "status")[1])
+    print(helper(LOOK, "status")[1])
+    return 0
 
 
 def web_off():
