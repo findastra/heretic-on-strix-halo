@@ -238,7 +238,7 @@ class SearchScriptTests(unittest.TestCase):
         self.assertIn("--only-binary=:all:", wheels)
         self.assertTrue(all("==" in t for t in search.BUILD_TOOLS))
         own = next(c for c in ran if "-e" in c)
-        for flag in ("--no-deps", "--no-index", "--no-build-isolation"):
+        for flag in ("--no-deps", "--no-index", "--no-build-isolation", "--use-pep517"):
             self.assertIn(flag, own)
         self.assertEqual(len(search.COMMIT), 40)
 
