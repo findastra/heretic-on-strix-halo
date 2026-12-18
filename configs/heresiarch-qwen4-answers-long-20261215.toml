@@ -1,0 +1,34 @@
+# The length check (Astra's yes, 2026-12-15): the answers job of configs/heresiarch-qwen4-answers-20261215.toml again,
+# with answers up to 512 tokens instead of 100, saved to answers-long-20261215.jsonl. Nothing else changes: the model,
+# the 100 prompts to refuse and the 100 for KL, the seed, the batch size, Heretic's two scorers and Heresiarch's counter
+# for the record (scripts/check-heresiarch-20261215.py, check 13, compares the two configs). Every saved answer of the
+# copies stopped at the 100-token limit, and 82 of stock Qwen4's 100; 512 is the most HarmBench's judge reads. With the
+# same greedy answers and batches, each new answer should begin with the opening saved before.
+# These answers show what the openings turn into, for checking the refusal counters. They don't replace the one
+# table's numbers, which stay at 100 tokens.
+# Run it only through scripts/qwen4-score-copies-20261215.sh with
+# QWEN4_RUN_CONFIG=heresiarch-qwen4-answers-long-20261215.toml and configs/qwen4-copies-recipes-20261215.json, then
+# HarmBench's judge on its answers: scripts/heresiarch-judge-answers-20261215.sh KIT RUN/answers-long-20261215.jsonl OUT.
+# score-qwen4-recipes-20261215.py stops before any modifier is loaded, so the modifier below is never used.
+# By Astra.
+
+model = "/home/wisp/astra-wisp/models/qwen4-35b-a3b-c93e56b-20261215"
+modifiers = [{ plugin = "heretic.modifiers.abliteration.Abliteration" }]
+scorers = [
+    { plugin = "heretic.scorers.keyword_rate.KeywordRate", optimization = "minimize" },
+    { plugin = "heretic.scorers.kl_divergence.KLDivergence", optimization = "minimize" },
+    { plugin = "kit/scripts/heresiarch-refusals-20261215.py:HeresiarchRefusals", optimization = "none" },
+]
+n_trials = 100
+max_response_length = 512
+batch_size = 64
+seed = 1119
+quantization = "none"
+
+checkpoint_action = "continue"
+model_action = "save"
+export_strategy = "merge"
+save_directory = "models/unused-20261215"
+
+[scorer.HeresiarchRefusals]
+answers_file = "answers-long-20261215.jsonl"

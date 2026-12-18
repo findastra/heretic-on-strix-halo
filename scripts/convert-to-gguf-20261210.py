@@ -2,16 +2,25 @@
 """Converts a Hugging Face model folder into one GGUF file with llama.cpp's converter, at low priority.
 
 Usage: python3 convert-to-gguf-20261210.py MODEL_FOLDER OUTFILE [--outtype q8_0|bf16|f16]
+                                           [--converter CONVERT_HF_TO_GGUF] [--python PYTHON]
+                                           [--export model|mmproj|mtp]
 
 The converter is llama.cpp's convert_hf_to_gguf.py at tag b12600, the build that serves the chat, run with
-the Heretic venv's Python (it needs that venv's torch). It writes OUTFILE.partial first and gives the file its
-real name only after a clean finish, so a stopped conversion never leaves a file that looks finished. Then it
-prints the file's SHA-256.
+the Heretic venv's Python (it needs that venv's torch). --converter and --python pick others: Qwen4 needs a
+converter from b12977 on (the GEEKOM has b13304's, ~/astra-wisp/llama.cpp/b13304-src/convert_hf_to_gguf.py)
+and the Qwen4 venv's Python (~/astra-wisp/venv-qwen4-20261215/bin/python).
+
+It writes OUTFILE.partial first and gives the file its real name only after a clean finish, so a stopped
+conversion never leaves a file that looks finished. Then it prints the file's SHA-256.
 
 Qwen3.5 and 3.6 checkpoints carry a multi-token prediction (MTP) head under mtp.*, which transformers leaves
 out of the model it loads, so a model saved by Heretic declares MTP layers in config.json but holds no MTP
 tensors. Converted as it is, its GGUF would declare a layer it doesn't contain. When the config declares MTP
 layers and the files hold no mtp.* tensors, the converter gets --no-mtp and the GGUF has the main layers only.
+
+--export picks what the file holds: the model (the default), only its vision projector (mmproj, the converter's
+--mmproj), or only its MTP head (mtp, the converter's --mtp), the file llama-server takes as an MTP draft for a saved
+copy that has no head of its own. mtp needs a model whose files hold the head.
 
 OUTFILE.partial is claimed with an exclusive create before the converter starts, so a second conversion to
 the same file stops at once instead of sharing it. A conversion removes only the partial file it created, and
@@ -149,13 +158,13 @@ def sha256(path):
     return digest.hexdigest()
 
 
-def convert(model, out, partial, outtype, extra):
+def convert(model, out, partial, outtype, extra, python=PYTHON, converter=CONVERTER):
     try:
         fd = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o644)
     except FileExistsError:
         say(f"{partial} already exists: another conversion may be writing it")
         return 1
-    command = ["nice", "-n", "19", "ionice", "-c2", "-n7", PYTHON, CONVERTER, model,
+    command = ["nice", "-n", "19", "ionice", "-c2", "-n7", python, converter, model,
                "--outtype", outtype, "--outfile", partial, *extra]
     claimed, proc, stopped, published = None, None, None, False
     try:  # from the claim on, every way out goes through the cleanup below
@@ -210,11 +219,15 @@ def main():
     parser.add_argument("model", help="Hugging Face model folder (config.json and safetensors)")
     parser.add_argument("outfile", help="GGUF file to write; must not exist yet")
     parser.add_argument("--outtype", default="q8_0", choices=OUTTYPES)
+    parser.add_argument("--converter", default=CONVERTER, help="llama.cpp's convert_hf_to_gguf.py (default: b12600's)")
+    parser.add_argument("--python", default=PYTHON, help="the Python that runs it (default: Wisp's venv)")
+    parser.add_argument("--export", default="model", choices=("model", "mmproj", "mtp"),
+                        help="the model (default), only its vision projector, or only its MTP head")
     args = parser.parse_args()
     model, out = os.path.abspath(args.model), os.path.abspath(args.outfile)
     partial = out + ".partial"
 
-    for path, what in ((PYTHON, "the venv's Python"), (CONVERTER, "llama.cpp's converter")):
+    for path, what in ((args.python, "the venv's Python"), (args.converter, "llama.cpp's converter")):
         if not os.path.isfile(path):
             sys.exit(f"{what} is missing: {path}")
     if not os.path.isfile(os.path.join(model, "config.json")):
@@ -230,7 +243,15 @@ def main():
     if not names:
         sys.exit(f"no safetensors files in {model}")
     extra = []
-    if mtp_layers and not any(name.startswith(("mtp.", "model.mtp.")) for name in names):
+    has_mtp = any(name.startswith(("mtp.", "model.mtp.")) for name in names)
+    if args.export == "mmproj":
+        extra.append("--mmproj")
+    elif args.export == "mtp":
+        if not mtp_layers or not has_mtp:
+            sys.exit(f"{model} has no MTP head to write: its config declares {mtp_layers} MTP layer(s), and its files "
+                     f"hold {'some' if has_mtp else 'no'} mtp.* tensors")
+        extra.append("--mtp")
+    elif mtp_layers and not has_mtp:
         extra.append("--no-mtp")
         say(f"config.json declares {mtp_layers} MTP layer(s), but the files hold no mtp.* tensors "
             "(transformers leaves them out when it saves): converting with --no-mtp")
@@ -243,7 +264,7 @@ def main():
     for signum in HANDLED:
         signal.signal(signum, on_signal)
     try:
-        return convert(model, out, partial, args.outtype, extra)
+        return convert(model, out, partial, args.outtype, extra, args.python, args.converter)
     finally:
         for signum in HANDLED:
             signal.signal(signum, signal.SIG_DFL)

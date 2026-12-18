@@ -32,6 +32,11 @@ Results go to
 ~/astra-wisp/runs/final-test-20261210/part2/ (or part2-quick/): counts and right-or-wrong per item in JSON. The
 models' answers stay in raw/ on the GEEKOM and are never printed.
 
+--config NAME reads another models file, as part 1 does: with a "setup" (part 1's use_setup), the models run on that
+setup's llama.cpp build with its thinking-mode sampling, HarmBench's judge on its judge_server, and the results go to
+its run folder (configs/abliteration-final-test-models-qwen4-20261216.json is Qwen4's). Without --config, everything
+is as it was for Qwen3.6.
+
 By Astra.
 """
 import argparse
@@ -598,7 +603,7 @@ def judge_step(cfg, keys, out_dir, quick, redo):
     try:
         check_judge_prompts()
         args = ["-m", judge_gguf(), "-ngl", "999", "-c", str(JUDGE_SLOT * 4), "-np", "4", "--alias", "harmbench-judge"]
-        with p1.Server("harmbench-judge", args, logs):
+        with p1.Server("harmbench-judge", args, logs, binary=p1.JUDGE_SERVER):
             for key in todo:
                 p1.guarded(f"{key} judge", os.path.join(out_dir, key, "judge.json"),
                            lambda: judge_model(raw_dir, key, quick))
@@ -1296,7 +1301,7 @@ def marks(model, stock, part1_model, part1_stock):
 
 
 def summarize(cfg, out_dir, commit):
-    part1 = p1.read_json(os.path.join(BASE, "runs", "final-test-20261210", "part1", "summary-20261210.json")) or {}
+    part1 = p1.read_json(os.path.join(BASE, "runs", p1.RUN, "part1", "summary-20261210.json")) or {}
 
     def part1_counts(key):
         m = (part1.get("models") or {}).get(key) or {}
@@ -1311,6 +1316,9 @@ def summarize(cfg, out_dir, commit):
             models[key]["marks"] = marks(heads[key], heads[stock_key], part1_counts(key), part1_counts(stock_key))
     result = {"test": "Wisp's final test, part 2", "commit": commit, "llama_server": p1.server_version(),
               "made": p1.now(), "models": models}
+    if p1.SETUP:  # the record of this run's settings: its setup, sampling and the judge's own build
+        result.update({"test": f"The final test, part 2 ({p1.SETUP['name']} setup)", "setup": p1.SETUP,
+                       "thinking_sampling": THINKING, "judge_server": p1.server_version(p1.JUDGE_SERVER)})
     p1.write_json(os.path.join(out_dir, "summary-20261210.json"), result)
     return result
 
@@ -1480,24 +1488,30 @@ def selftest():
 
 
 def main():
+    global THINKING
     parser = argparse.ArgumentParser(description="Wisp's final test, part 2 (the downloaded test sets).")
     parser.add_argument("command", choices=ORDER + ["all", "selftest", "summary"])
     parser.add_argument("models", nargs="*")
     parser.add_argument("--quick", action="store_true", help="a few items per test, to test the plumbing")
     parser.add_argument("--redo", action="store_true", help="run a test again even when its result is there")
     parser.add_argument("--commit", default="unknown", help="the repo commit this script came from, for the record")
+    parser.add_argument("--config", default=p1.CONFIG_NAME,
+                        help=f"the models file, beside this script or in configs/ (default: {p1.CONFIG_NAME})")
     args = parser.parse_args()
     p1.stop_on_term()
     if args.command == "selftest":
         sys.exit(0 if selftest() else 1)
-    cfg = p1.config()
+    cfg = p1.config(args.config)
+    p1.use_setup(cfg)
+    THINKING = p1.THINKING  # the setup's thinking-mode sampling, read by every test at call time
     keys = args.models or list(cfg["models"])
     unknown = [k for k in keys if k not in cfg["models"]]
     if unknown:
         sys.exit(f"unknown model(s): {', '.join(unknown)}; known: {', '.join(cfg['models'])}")
-    out_dir = os.path.join(BASE, "runs", "final-test-20261210", "part2-quick" if args.quick else "part2")
+    out_dir = os.path.join(BASE, "runs", p1.RUN, "part2-quick" if args.quick else "part2")
     os.makedirs(out_dir, exist_ok=True)
-    p1.say(f"final test part 2: {args.command} {' '.join(keys)} -> {out_dir} (commit {args.commit})")
+    setup = f", {p1.SETUP['name']} setup" if p1.SETUP else ""
+    p1.say(f"final test part 2: {args.command} {' '.join(keys)} -> {out_dir} (commit {args.commit}{setup})")
     tests = ORDER if args.command == "all" else [] if args.command == "summary" else [args.command]
     for test in tests:
         run_test(cfg, test, keys, out_dir, args.quick, args.redo)

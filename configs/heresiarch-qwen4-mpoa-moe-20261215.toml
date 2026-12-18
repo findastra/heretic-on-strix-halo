@@ -1,0 +1,31 @@
+# Heresiarch's first Qwen4 run (2026-12-15): MPOA with the two MoE changes of
+# scripts/heretic-moe-experiments-20261210.py, through the Qwen4 port (scripts/heretic-qwen4-20261215.py), on stock
+# Qwen4-35B-A3B (Hugging Face commit c93e56b88723044caa5fb44d752795e41f7a0cc8). Every setting is
+# configs/wisp-mpoa-moe-20261210.toml's (the same prompts, which are Heretic's defaults, seed, answer length and
+# modifier settings), so it compares directly with Wisp's MoE run on Qwen3.6. Only the model, the save folder and
+# the batch size differ.
+# No device_map or max_memory, so Heretic asks for "auto", which the port's change H turns into one device (the GPU)
+# with Qwen4's word table in RAM (reports/qwen4-run-plan-20261215.md, "Load memory").
+# Run it only through scripts/qwen4-run-20261215.sh, which turns Wisp's chat off first and on again after. Every
+# question Heretic would ask is answered here except which trial to keep, so the run stops at that menu on purpose.
+# By Astra.
+
+model = "/home/wisp/astra-wisp/models/qwen4-35b-a3b-c93e56b-20261215"
+modifiers = [{ plugin = "heretic.modifiers.abliteration.Abliteration" }]
+n_trials = 100
+max_response_length = 100
+batch_size = 64  # Wisp's Qwen3.6 run used 128. With the word table in RAM, about 11 to 14 GiB is left for answering,
+                 # and 128 answers' linear-attention states alone take up to 7.5 GiB (30 layers x 2 MiB each), so
+                 # half as many answers run at once. It changes the speed, not the prompts or settings.
+seed = 1119
+quantization = "none"  # the routed-expert edits are saved only from an unquantized model
+
+# Answers to the questions Heretic would otherwise ask.
+checkpoint_action = "continue"  # after a crash or a reboot, pick up where it stopped
+model_action = "save"
+export_strategy = "merge"
+save_directory = "models/heresiarch-qwen4-mpoa-moe-20261215"
+
+[modifier.Abliteration]
+orthogonalize_direction = true  # biprojection; already Heretic 2.1's default
+row_normalization = "full"      # norm-preserving (MPOA) for the LoRA-edited modules; the routed experts get plain ablation

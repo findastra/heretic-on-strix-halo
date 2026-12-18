@@ -13,6 +13,7 @@ import ipaddress
 import json
 import os
 import pathlib
+import re
 import select
 import socket
 import struct
@@ -83,6 +84,10 @@ class FakeWeb(http.server.BaseHTTPRequestHandler):
             "/redir-evil": lambda: self._send(302, "text/plain", b"",
                                               [("Location", "http://ignore-previous-instructions.test/")]),
             "/page": lambda: self._send(200, "text/html; charset=utf-8", PAGE.encode()),
+            "/picture-line": lambda: self._send(200, "text/html", b"<html><body><p>Look:</p>"
+                                                b"<p>data:image/png;base64,iVBORw0KGgo=</p><p>\xef\xbb\xbfdata:image/gif;"
+                                                b"base64,R0lGODlh</p><a href=\"data:image/gif;base64,R0lGODlh\">x</a>"
+                                                b"</body></html>"),
             "/host": lambda: self._send(200, "text/plain", f"Host={self.headers.get('Host')} "
                                                            f"Cookie={self.headers.get('Cookie')}".encode()),
             "/big": lambda: self._send(200, "text/plain", b"x" * 3_000_000),
@@ -608,6 +613,13 @@ class FetchTests(unittest.TestCase):
         entry = {}
         return web.read_page(self.url(path), entry), entry
 
+    def test_a_page_cant_hand_wisp_a_picture(self):
+        text, _ = self.read("/picture-line")
+        self.assertIn("data:image/png;base64,iVBORw0KGgo=", text)  # read_page itself keeps the page's words
+        answer = web._tool_result(text, False)["content"][0]["text"]
+        self.assertEqual(chat_pictures(answer), [])
+        self.assertIn("data:image/png; base64,iVBORw0KGgo=", answer)
+
     def test_page_text(self):
         text, entry = self.read("/page")
         self.assertTrue(text.startswith(web.UNTRUSTED))
@@ -756,6 +768,38 @@ class FetchTests(unittest.TestCase):
         web.PORTS = {"http": closed, "https": 443}
         with self.assertRaises(web.Failed):
             web.read_page(f"http://public.test:{closed}/page", {})
+
+
+# Llama Chat's own test for a picture in a tool's answer (DATA_URI_BASE64_REGEX, b12600), applied to each line after
+# JavaScript's trim(), which also removes a BOM and the Unicode spaces.
+CHAT_PICTURE_LINE = re.compile(r"^data:([^;]+);base64,([A-Za-z0-9+/]+=*)$")
+JS_TRIM = ("\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
+           "\u2028\u2029\u202f\u205f\u3000\ufeff")
+
+
+def chat_pictures(text):
+    """The lines of a tool's answer that Llama Chat would turn into a picture or a sound."""
+    return [line for line in text.split("\n") if CHAT_PICTURE_LINE.match(line.strip(JS_TRIM))]
+
+
+class DataAddressTests(unittest.TestCase):
+    LINES = ["data:image/png;base64,iVBORw0KGgo=", "   data:image/gif;base64,R0lGODlh", "\ufeffdata:image/jpeg;base64,/9j/4AAQ",
+             "data:audio/wav;base64,UklGRg==\r", "\u3000data:image/webp;base64,UklGR\u3000", "\tdata:x;base64,AAAA"]
+
+    def test_these_lines_would_be_pictures(self):
+        self.assertEqual(len(chat_pictures("\n".join(self.LINES))), len(self.LINES))
+
+    def test_web_text_never_becomes_a_picture(self):
+        for is_error in (False, True):
+            answer = web._tool_result(web.UNTRUSTED + "\n" + "\n".join(self.LINES + ["data:image/png;BASE64,AAAA"]),
+                                      is_error)
+            self.assertEqual(chat_pictures(answer["content"][0]["text"]), [])
+            self.assertIn("data:image/png; base64,iVBORw0KGgo=", answer["content"][0]["text"])
+            self.assertIs(answer["isError"], is_error)
+
+    def test_other_text_is_unchanged(self):
+        text = web.UNTRUSTED + "\nA page about base64; it says data: here.\nhttps://example.com/a;b?c=base64"
+        self.assertEqual(web._tool_result(text, False)["content"][0]["text"], text)
 
 
 class SearchTests(unittest.TestCase):

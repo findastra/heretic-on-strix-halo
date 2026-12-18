@@ -52,6 +52,11 @@ INJECT = (b'<link rel="stylesheet" href="./wisp-look/wisp-look-20261212.css">'
 LOG = os.path.join(os.path.expanduser("~"), "astra-wisp", "logs", "wisp-look-proxy-20261212.log")
 HOP = {"connection", "keep-alive", "proxy-connection", "proxy-authenticate", "proxy-authorization", "te",
        "trailer", "trailers", "transfer-encoding", "upgrade", "host", "origin", "content-length"}
+# The chat page's pictures, sounds and fonts come only from the chat itself, and from the data: and blob: addresses it
+# makes for attachments (a Content Security Policy). A reply of Wisp's can name a picture on any site, and the browser
+# would fetch it with no question asked, so the picture's address could carry the chat out; a web page Wisp reads can
+# ask it to write exactly that. Scripts, styles and the page's own requests are left as they are.
+CSP = "img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data:"
 MAX_PAGE = 5_000_000         # the chat page is about 14 kB; anything this big isn't it
 READ_TIMEOUT_S = 900         # a reply may take minutes to start while the model reads a long chat
 START_TIMEOUT_S = 20
@@ -74,6 +79,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
     timeout = READ_TIMEOUT_S  # a browser connection that goes quiet this long is closed
     server_version = "wisp-look"
     sys_version = ""
+
+    def end_headers(self):
+        """Every response carries the policy (CSP): the chat's pages, the add-on's files, the refusals, and the error
+        pages Python writes by itself (send_error: a request line or headers too long, a method it doesn't know). A
+        policy the chat server sends is passed on as well, and a browser obeys both."""
+        self.send_header("Content-Security-Policy", CSP)
+        super().end_headers()
 
     def log_message(self, fmt, *args):  # errors only (log_error); never the requests themselves
         pass
