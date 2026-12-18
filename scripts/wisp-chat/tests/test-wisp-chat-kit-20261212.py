@@ -59,7 +59,7 @@ class ServerCommandTests(unittest.TestCase):
             self.assertNotIn(never, command)
 
     def test_configured_command_speaks_mcp(self):
-        """The exact command llama-server would run answers an MCP handshake and lists the two tools."""
+        """The exact command llama-server would run answers an MCP handshake and lists the six tools."""
         command = chat.server_command("/m.gguf", None, web=True)
         web = json.loads(command[command.index("--mcp-servers-json") + 1])["mcpServers"]["web"]
         lines = [{"jsonrpc": "2.0", "id": 1, "method": "initialize",
@@ -73,7 +73,8 @@ class ServerCommandTests(unittest.TestCase):
                                   env=dict(os.environ, HOME=home, USERPROFILE=home))
         replies = [json.loads(line) for line in done.stdout.splitlines()]
         self.assertEqual(replies[0]["result"]["protocolVersion"], "2024-11-05")  # llama.cpp b12600's version
-        self.assertEqual([t["name"] for t in replies[1]["result"]["tools"]], ["search", "read_page"])
+        self.assertEqual([t["name"] for t in replies[1]["result"]["tools"]],
+                         ["search", "image_search", "read_page", "view_image", "reverse_image_search", "download"])
 
 
 class OffSwitchTests(unittest.TestCase):
