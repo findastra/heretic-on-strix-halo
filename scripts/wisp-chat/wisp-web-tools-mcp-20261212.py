@@ -1266,17 +1266,18 @@ def _inbox_names(final):
         yield f"{stem}-{stamp}-{number}{suffix}"
 
 
-def _open_inbox():
-    """The inbox folder, opened (made first when it isn't there): this account's own, and no one else's to read."""
+def _open_inbox(then="nothing is saved in it"):
+    """The inbox folder, opened (made first when it isn't there): this account's own, and no one else's to read.
+    then ends the refusal when it isn't (the rea tools say what they won't do)."""
     os.makedirs(INBOX, mode=0o700, exist_ok=True)
     try:
         fd = os.open(INBOX, os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0))
     except OSError:
-        raise Refused("Wisp's inbox isn't a plain folder, so nothing is saved in it") from None
+        raise Refused(f"Wisp's inbox isn't a plain folder, so {then}") from None
     info = os.fstat(fd)
     if hasattr(os, "getuid") and info.st_uid != os.getuid():
         os.close(fd)
-        raise Refused("Wisp's inbox belongs to another account, so nothing is saved in it")
+        raise Refused(f"Wisp's inbox belongs to another account, so {then}")
     if info.st_mode & 0o077 and hasattr(os, "fchmod"):
         os.fchmod(fd, 0o700)
     return fd
@@ -1358,7 +1359,8 @@ def serpapi_key():
     """The SerpApi key from SERPAPI_KEY_FILE, which must be a plain file of this account's that no one else may
     read. Raises Refused (never with the key in it) when it isn't there or isn't right."""
     try:
-        fd = os.open(SERPAPI_KEY_FILE, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0))
+        fd = os.open(SERPAPI_KEY_FILE, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
+                     | getattr(os, "O_CLOEXEC", 0))  # never waits on a pipe put in its place
     except FileNotFoundError:
         raise Refused("reverse picture search isn't set up yet: Astra hasn't put her SerpApi key on the mini PC") \
             from None
@@ -1702,8 +1704,12 @@ def _no_constant(name):
     raise ValueError(f"{name} isn't JSON")  # Python's reader would take NaN, Infinity and -Infinity
 
 
-def handle(message):
-    """The reply to one JSON-RPC message, or None for a notification."""
+SERVER_INFO = {"name": "wisp-web-tools", "version": "1.0.0"}
+
+
+def handle(message, tools=None, call=None, info=None):
+    """The reply to one JSON-RPC message, or None for a notification. tools, call and info stand in another server's
+    tool list, tool caller and name (wisp-rea-tools-mcp-20261218.py uses this file's plumbing)."""
     if not isinstance(message, dict) or message.get("jsonrpc") != "2.0":
         mid = message.get("id") if isinstance(message, dict) else None
         return _error(mid if _plain_id(mid) else None, -32600, "invalid request")
@@ -1717,14 +1723,14 @@ def handle(message):
         return _result(mid, {
             "protocolVersion": asked if asked in PROTOCOLS else PROTOCOLS[0],
             "capabilities": {"tools": {"listChanged": False}},
-            "serverInfo": {"name": "wisp-web-tools", "version": "1.0.0"},
+            "serverInfo": info or SERVER_INFO,
         })
     if method == "ping":
         return _result(mid, {})
     if method == "tools/list":
-        return _result(mid, {"tools": TOOLS})
+        return _result(mid, {"tools": TOOLS if tools is None else tools})
     if method == "tools/call":
-        return _result(mid, call_tool(params))
+        return _result(mid, (call or call_tool)(params))
     return _error(mid, -32601, f"unknown method: {method}")
 
 
@@ -1751,8 +1757,9 @@ def _messages(stream):
         yield raw
 
 
-def reply_to(raw):
-    """The reply to one line from llama-server (None: no reply). Never raises: a bad message gets an error reply."""
+def reply_to(raw, **server):
+    """The reply to one line from llama-server (None: no reply). Never raises: a bad message gets an error reply.
+    server: handle()'s tools, call and info."""
     if raw is None:
         return _error(None, -32600, f"invalid request: over {MAX_MESSAGE_BYTES} bytes")
     line = raw.strip()
@@ -1763,16 +1770,18 @@ def reply_to(raw):
     except (ValueError, RecursionError):  # RecursionError: nested too deeply
         return _error(None, -32700, "parse error")
     try:
-        return handle(message)
+        return handle(message, **server)
     except Exception as error:  # noqa: BLE001 - one bad message must not end the server
-        print(f"wisp-web-tools: {type(error).__name__}: {error}", file=sys.stderr, flush=True)
+        name = (server.get("info") or SERVER_INFO)["name"]
+        print(f"{name}: {type(error).__name__}: {error}", file=sys.stderr, flush=True)
         return _error(None, -32603, "internal error")
 
 
-def main():
+def main(**server):
+    """Answers llama-server on stdin and stdout until it closes stdin. server: handle()'s tools, call and info."""
     out = sys.stdout.buffer
     for raw in _messages(sys.stdin.buffer):
-        reply = reply_to(raw)
+        reply = reply_to(raw, **server)
         if reply is not None:
             try:
                 text = json.dumps(reply, ensure_ascii=False, allow_nan=False)
