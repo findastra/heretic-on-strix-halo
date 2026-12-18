@@ -332,6 +332,23 @@ class RestartTests(unittest.TestCase):
             plain.close()
             other.server_close()
 
+    @unittest.skipUnless(look.sys.platform.startswith("linux"), "SO_REUSEPORT's sharing, as Linux has it")
+    def test_never_shares_with_a_listener_that_allows_sharing(self):
+        """A listener of this same account that allows sharing (SO_REUSEPORT, and SO_REUSEADDR) gets none: Linux shares
+        a port only when both sides ask, and the proxy's server never does (Codex, round 1 on #54)."""
+        import errno
+        shared = socket.socket()
+        try:
+            shared.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            shared.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+            shared.bind(("127.0.0.1", 0))
+            shared.listen()
+            with self.assertRaises(OSError) as refused:
+                look.Server(("127.0.0.1", shared.getsockname()[1]), Answer).server_close()
+            self.assertEqual(refused.exception.errno, errno.EADDRINUSE)
+        finally:
+            shared.close()
+
 
 if __name__ == "__main__":
     if not hasattr(look.os, "getuid"):
