@@ -180,7 +180,7 @@ class FakeSite(http.server.BaseHTTPRequestHandler):
 SAVED = ("RESOLVE", "PORTS", "address_is_public", "NEAR", "INBOX", "MAX_DOWNLOAD_BYTES", "MAX_INBOX_BYTES",
          "MAX_PDF_BYTES", "MAX_PICTURE_BYTES", "SERPAPI_BASE", "SERPAPI_KEY_FILE", "SERPAPI_COUNT_FILE",
          "PICTURE_PYTHON", "PICTURE_VENV", "_run_sandboxed", "SEARXNG_PORT", "LOG", "OFF_SWITCH", "time", "READINGS",
-         "PDF_PAGES", "CALL_BUDGET_S", "COUNT_WAIT_S", "_lock", "_read_whole")
+         "PDF_PAGES", "CALL_BUDGET_S", "COUNT_WAIT_S", "_read_whole", "inbox_files")
 
 
 class WebCase(unittest.TestCase):
@@ -703,12 +703,17 @@ class DownloadTests(WebCase):
         web.MAX_INBOX_BYTES = 1000  # room for one of the two files, not both
         for path in ("/one.bin", "/two.bin"):
             FakeSite.routes[path] = (200, "application/octet-stream", os.urandom(600))
-        meeting, real, results = threading.Barrier(2, timeout=20), web._lock, []
+        meeting, real, results, seen = threading.Barrier(2), web.inbox_files, [], threading.local()
 
-        def both_ready(fd, until, busy):  # each download has its whole file before either is put in the inbox
-            meeting.wait()
-            return real(fd, until, busy)
-        web._lock = both_ready
+        def counted(*arguments):  # a download's second count of the inbox comes just before it puts its file there
+            seen.counts = getattr(seen, "counts", 0) + 1
+            if seen.counts == 2:
+                try:
+                    meeting.wait(1)  # both downloads count at once, unless the inbox's lock keeps one waiting
+                except threading.BrokenBarrierError:
+                    pass
+            return real(*arguments)
+        web.inbox_files = counted
 
         def fetch(path):
             results.append(self.call("download", url=self.url(path)))
