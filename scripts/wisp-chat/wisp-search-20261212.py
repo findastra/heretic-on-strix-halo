@@ -5,7 +5,7 @@ Usage: python3 wisp-search-20261212.py install | start | stop | status
 
 install  Fetches SearXNG at one pinned commit (COMMIT) from GitHub, and the Python packages that commit pins from
          PyPI as ready-built wheels (so no package's own build code runs; only SearXNG's own setup does), into
-         ~/astra-wisp/searxng: about 50 MB. Then writes its settings: this computer only, the JSON answers the tool
+         ~/astra-wisp/searxng: about 190 MB on disk. Then writes its settings: this computer only, the JSON answers the tool
          reads, no debug mode, its own new secret key. Needs the internet; no sudo. Running it again keeps the
          settings and their key.
 start    Starts it and waits until it answers (seconds). The chat's start runs this, so it isn't needed by hand.
@@ -225,7 +225,12 @@ def install():
             _run([sys.executable, "-m", "venv", VENV])
         pip = [PYTHON, "-m", "pip", "install", "-q"]
         _run(pip + ["--only-binary=:all:", "-r", os.path.join(SRC, "requirements.txt")] + BUILD_TOOLS)
-        _run(pip + ["--no-deps", "--no-index", "--no-build-isolation", "-e", SRC])
+        # --use-pep517, as SearXNG's own install steps have it. SearXNG has a setup.py and no pyproject.toml, so
+        # without it pip falls back to setuptools' old "setup.py develop", and setuptools 84 runs that as a second pip
+        # in a fresh build environment: one with none of SearXNG's packages (the install stopped at "import msgspec",
+        # 2026-12-17), and one that may fetch build tools from PyPI. With it, setuptools builds the editable install
+        # right here, from the pinned BUILD_TOOLS, with nothing fetched.
+        _run(pip + ["--no-deps", "--no-index", "--no-build-isolation", "--use-pep517", "-e", SRC])
     except (OSError, subprocess.CalledProcessError) as error:
         print(f"install failed: {error}")
         return 1

@@ -51,7 +51,7 @@ A broken message from llama-server can't stop the tools either: a message over 1
 
 **The search service**, [`wisp-search-20261212.py`](../scripts/wisp-chat/wisp-search-20261212.py) (`install`, `start`, `stop`, `status`):
 
-- `install` fetches SearXNG at one pinned commit (`24d2ed53d4df`, SearXNG's master on 2026-12-12) from GitHub, and the Python packages that commit pins from PyPI as ready-built wheels, so no package's own build code runs; only SearXNG's own setup does. About 50 MB, into `~/astra-wisp/searxng`. It writes SearXNG's settings with its own new secret key: 127.0.0.1 only, the JSON answers the tool reads, debug mode off, readable by the model account only. The install waits for Astra's OK, like any download.
+- `install` fetches SearXNG at one pinned commit (`24d2ed53d4df`, SearXNG's master on 2026-12-12) from GitHub, and the Python packages that commit pins from PyPI as ready-built wheels, so no package's own build code runs; only SearXNG's own setup does. About 190 MB on disk, in `~/astra-wisp/searxng`. It writes SearXNG's settings with its own new secret key: 127.0.0.1 only, the JSON answers the tool reads, debug mode off, readable by the model account only. The install waits for Astra's OK, like any download.
 - The chat's `start` starts it once the model is ready, and the chat's `stop` stops it. A missing or broken search service never stops the chat; web search just says it's off. It doesn't start while the off switch is on.
 
 ## The Look page
