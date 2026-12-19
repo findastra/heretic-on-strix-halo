@@ -315,15 +315,27 @@ def adapter_state(model):
             {name: m._disable_adapters for name, m in peft.named_modules() if hasattr(m, "_disable_adapters")})
 
 
+def adapters_on(model):
+    """Refuses (BuildError) when any adapter layer is switched off. A merged scoring starts from a build put back with
+    every adapter on, as a search leaves them, and put_back switches them all on again: that restores the state the
+    merge found only because the merge refuses to start from any other."""
+    off = sorted(name for name, m in model.model.named_modules() if getattr(m, "_disable_adapters", False))
+    if off:
+        raise BuildError(f"{len(off)} adapter layer(s) were switched off before the merge (the first: {off[0]}); a "
+                         f"merged scoring starts from a build put back with every adapter on")
+
+
 def merge_in(modifier, model, parameters, stock):
     """Replaces each edited matrix's stock weight with the weight Heresiarch's merge would save for it, computed as
     its merged_with_row_factors and PEFT's merge compute it: W + B A (PEFT's get_delta_weight, added in place in the
     weight's type), then times the row factors in float32, rounded to the weight's type. Then removes the row factors
     and switches every adapter off (PEFT's disable_adapter_layers: each wrapped matrix gives just its base layer's
     output, as in a merged model). Each stock weight goes into STOCK (on the CPU) before it is replaced, so put_back can
-    undo a merge that stopped partway."""
+    undo a merge that stopped partway. Before changing anything it refuses when an adapter is already off
+    (adapters_on)."""
     import torch
 
+    adapters_on(model)
     with torch.no_grad():
         for layer, component, index, module in modifier._places(model, parameters):
             weight = module.base_layer.weight
@@ -340,17 +352,19 @@ def merge_in(modifier, model, parameters, stock):
 
 
 def put_back(model, stock, state):
-    """Undoes merge_in: puts the stock weights back, each checked bit for bit, switches the adapters on again, gives
-    every parameter back the requires_grad it had (switching adapters on sets it for theirs), and checks the result
-    against STATE, adapter_state before the merge. The row factors stay off: the next build put back or fitted starts
-    from a reset model and hooks its own. Returns how many weights came back."""
+    """Undoes merge_in: puts the stock weights back, each checked bit for bit, switches the adapters on again (all of
+    them were on before: merge_in starts from no other state), gives every parameter back the requires_grad it had
+    (switching adapters on sets it for theirs), and checks the result against STATE, adapter_state before the merge.
+    The row factors stay off: the next build put back or fitted starts from a reset model and hooks its own. Returns
+    how many weights came back."""
     import torch
 
     with torch.no_grad():
         for module, saved in stock:
             weight = module.base_layer.weight
             weight.copy_(saved)
-            if not torch.equal(weight.detach().to("cpu").view(torch.uint8), saved.view(torch.uint8)):
+            if not torch.equal(weight.detach().to("cpu").contiguous().view(torch.uint8),
+                               saved.contiguous().view(torch.uint8)):
                 raise BuildError("a stock weight didn't come back bit for bit after the merged scoring")
     model.model.base_model.enable_adapter_layers()
     grads = state[0]
@@ -363,15 +377,21 @@ def put_back(model, stock, state):
 
 
 def fit_build(modifier, ctx, parameters, deterministic):
-    """Fits the setting from a reset model, as a search fits a trial. DETERMINISTIC: under PyTorch's deterministic
-    algorithms (warn only), switched back afterwards. Returns the warnings raised meanwhile, each once (at most 20)."""
+    """Fits the setting from a reset model, as a search fits a trial, with PyTorch's deterministic algorithms set for
+    the fit whatever they were before: on (warn only) for a DETERMINISTIC build, off for an ordinary one; afterwards
+    they are set back as they were. Returns the warnings raised under the deterministic algorithms, each once (at most
+    20); an ordinary fit's warnings are left to show as usual."""
     import torch
 
     modifier.reset_model(ctx)
-    if not deterministic:
-        modifier.modify_model(ctx, parameters)
-        return []
     before = (torch.are_deterministic_algorithms_enabled(), torch.is_deterministic_algorithms_warn_only_enabled())
+    if not deterministic:
+        torch.use_deterministic_algorithms(False)
+        try:
+            modifier.modify_model(ctx, parameters)
+        finally:
+            torch.use_deterministic_algorithms(before[0], warn_only=before[1])
+        return []
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         torch.use_deterministic_algorithms(True, warn_only=True)
@@ -444,6 +464,7 @@ def score_all(evaluator, modifier, settings, model, plan, earlier, folder, heade
             try:
                 for mode, k in steps:
                     if mode == "merged" and merged is None:
+                        adapters_on(model)  # refuses before anything changes, so there is nothing to put back
                         merged = ([], adapter_state(model))
                         merge_in(modifier, model, parameters, merged[0])
                         say(f"* {entry['label']}: {len(merged[0])} matrices merged in; row factors out, adapters off")
@@ -558,7 +579,8 @@ def main():
             problem = (f"the earlier gauge job's model and seed ({earlier.get('model')}, {earlier.get('seed')}) aren't "
                        f"this one's ({settings.model}, {settings.seed})")
         if problem:
-            say(f"heresiarch-gauge: {problem}; nothing was fitted or scored")
+            say(f"heresiarch-gauge: {problem}; no build was fitted or scored (Heretic had already scored stock, as it "
+                f"does first)")
             raise Refused
         score_all(captured["evaluator"], modifier, settings, model, plan, earlier, folder, header)
         raise Done
@@ -572,7 +594,8 @@ def main():
         return 0
     except Refused:
         return 1
-    say("heresiarch-gauge: Heretic stopped before its modifier was set up, so nothing was fitted or scored")
+    say("heresiarch-gauge: Heretic stopped before its modifier was set up, so no build was fitted or scored (stock may "
+        "have been scored already)")
     return 1
 
 

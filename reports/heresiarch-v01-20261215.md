@@ -782,9 +782,10 @@ keeps its own scope, 30 of the 600 answers saved on 2026-12-15, and its own rule
 
 ## Job 13: the gauge study (2026-12-19)
 
-Written before it runs, after job 9's results. Revised the same day, still before it ran, after Codex's review of the
-scripts: the decision rules below now claim only what three builds can show, a study the comparison finds incomplete
-decides nothing, and the comparison checks completeness before it compares.
+Written before it runs, after job 9's results. Revised twice the same day, still before it ran, after Codex's first
+and second reviews of the scripts: the decision rules below claim only the repeatability these measurements show, with
+the choice of the deterministic algorithms provisional; a study the comparison finds incomplete decides nothing; and
+the comparison checks each job against its plan, and the study's completeness, before it compares.
 
 **Why.** Rebuilding one setting gives different results. Job 9 built job 8's trial 93 with changes 1 and 3 three times,
 at seed 1119 every time, and got 6 refused at KL 0.0455, 3 at 0.0522 and 4 at 0.0467: inside both marks once in three.
@@ -819,9 +820,12 @@ again.
 The answers are saved under each scoring's name, on the mini PC only, as in every job. A comparison script,
 [`heresiarch-gauge-report-20261219.py`](../scripts/heresiarch-gauge-report-20261219.py), reads both jobs' records and
 builds on the mini PC and gives counts and checksums only: it reads each answer only to hash it (SHA-256), compares
-the hashes, and prints or writes no answer's text. Before it compares, it checks that each job is complete (every
-planned scoring there, with its six scores and an answer for every prompt), that each build file is the one its job
-listed, and that 13b put back the builds 13a listed.
+the hashes, and prints or writes no answer's text. Before it compares, it checks that each job ran its plan (the same
+plan file, setting, builds and scorings) and is complete: every planned scoring there, in order, each record naming
+the build, job and mode its name says, with its six scores and an answer for every prompt its scores count, on the same
+prompts as the first job's stock. It also checks that each build file is the one its job listed and says so in its own
+metadata, that each build's fit notes are whole, and that 13b put back every build 13a listed. When the study is
+incomplete, it still reports everything, and exits with status 2.
 
 **When.** About 2 hours: about an hour each for 13a and 13b. Each loads the model, scores stock and records the fitting
 prompts in about 15 minutes; a fit takes about 4 minutes and a scoring about 3½ (job 9a's timings). It goes ahead of
@@ -834,9 +838,10 @@ only from a kit of the commit that adds this plan. Wisp's chat goes off for each
 
 **What it reports, written before it runs.**
 
-- **Completeness, first:** whether every planned scoring is there with its six scores and every answer, whether each
-  build file is the one listed, and whether 13b's builds are 13a's. A study found incomplete is still reported, and
-  decides nothing.
+- **Completeness, first:** whether each job ran its plan; whether every planned scoring is there, in order, naming its
+  build, job and mode, with its six scores and every answer; whether each build file is the one listed, with whole fit
+  notes; and whether 13b rescored every build 13a listed. A study found incomplete is still reported, and decides
+  nothing.
 - **Every scoring's six scores:** Heretic's counter, KL and v0.1, on the test and the unseen prompts.
 - **The gauge, scoring repeats:** for each build, whether its scorings as adapters gave the same six scores and the same
   answers word for word, and if not, how many answers differed from its first scoring. 13a's four builds are each
@@ -861,16 +866,21 @@ the report keeps them apart.
 
 - If the comparison finds the study incomplete (a job stopped, a scoring missing, a build file not the one listed),
   what is there is reported and decides nothing: the missing part runs again.
-- If every scoring of a build, in 13a's process and in 13b's, gives the same answers and KL, the gauge repeats, and the
-  spread job 9 saw is the fit's. If not, the report gives how far scorings of one build differ, and the next searches
-  score each setting more than once and use the average.
-- If b1 and b2 already differ, the fit's arithmetic varies within one process. If b1 and b2 are the same bit for bit
+- If every scoring of a build, in 13a's process and in 13b's, gives the same answers and KL, the measuring repeated
+  exactly in these scorings, and the spread job 9 saw is most likely the fit's (a measuring that varies only now and
+  then could still hide in so few repeats). If not, the report gives how far scorings of one build differ, and the next
+  searches score each setting more than once and use the average.
+- If b1 and b2 already differ, the fit's arithmetic varied within one process. If b1 and b2 are the same bit for bit
   but b3 differs, that points to something set once per process; one pair can match by chance, though, so showing it
   would take builds in more processes, in a later job.
-- If b1, b2 and b3 are the same bit for bit, the fit already repeats, and the deterministic algorithms aren't needed,
-  whatever d1 to d3 show. If they differ and d1, d2 and d3 are the same bit for bit, the deterministic algorithms make
-  the fit repeat in these three builds over two processes, and the next searches use them, with the time they cost
-  reported. Otherwise the next searches judge each setting by its average over several builds.
+- If b1, b2 and b3 are the same bit for bit, the fit repeated in these three builds, and the deterministic algorithms
+  aren't needed for now, whatever d1 to d3 show. If they differ and d1, d2 and d3 are the same bit for bit, the fit
+  repeated under the deterministic algorithms in these three builds over two processes, and the next searches use them,
+  provisionally, with the time they cost reported. Three builds in a fixed order can't rule out chance or the order
+  itself: in each process the d builds come after the b builds, so the kind of build and its place in the run go
+  together (an ***order confound***). The choice stands until more builds, each started in a fresh process and in
+  alternating order (***counterbalanced***), confirm it. Otherwise the next searches judge each setting by its average
+  over several builds.
 - Merged against adapters is reported, not judged. It says how far a search's scores can sit from the saved model's;
   the final test already scores the saved model.
 - Job 13 decides no pass: one setting at one seed, and the marks' rule is for searches.
@@ -940,14 +950,14 @@ in. These checks show that the code does what it says; they can't show that a ch
 | 15 | The real screening config's unseen prompts are none of the prompts that the fits, the counters and Heretic's own tests use | 20 harmful and 200 harmless; none among those 1,000 |
 | 16 | The length check's config is the answers config with answers up to 512 tokens, saved to `answers-long-20261215.jsonl`, and nothing else changed | yes |
 | 17 | The port's own checks still pass with the runner choice (`check-qwen4-port-20261215.py`) | 19 of 19 |
-| 18 | Gauge: a build saved and put back is the model that was fitted (Heresiarch's ARA with changes 1 and 3): after a reset changes the logits, putting the saved build back gives the fitted model's logits exactly; a second build, fitted under the deterministic algorithms, is the same bit for bit (the CPU repeats itself); the deterministic switch, watched while each fit runs, is off for the first and on for the second, and off again afterwards; a listing that says another label, or another kind of build, than the file is refused | yes: 16 matrices saved, each with its two factors and row factors; the logits the same after putting the build back; the deterministic build the same, with no warnings; the switch off, then on, then off; 2 of 2 wrong listings refused |
-| 19 | Gauge: two different builds at one setting are each put back as themselves. "Merged" is Heresiarch's own merge: with the build put back, the gauge's merged weights equal, bit for bit, the weights Heresiarch's merge writes (row factors out, PEFT's merge, row factors written in), and the logits are the same both ways; afterwards every parameter of the model is back bit for bit, and so are requires_grad and the adapters' switches; putting the build back again gives the fitted logits | yes: both builds as themselves; 16 of 16 matrices the same; the logits the same; merged against adapters, the largest logit gap was 5.9% of the largest logit (BF16 rounding of the edit, on a tiny random model); every parameter, requires_grad and switch as before |
+| 18 | Gauge: a build saved and put back is the model that was fitted (Heresiarch's ARA with changes 1 and 3): after a reset changes the logits, putting the saved build back gives the fitted model's logits exactly; a second build, fitted under the deterministic algorithms, is the same bit for bit (the CPU repeats itself); the deterministic switch, watched while each fit runs, is off for the first (which comes in with it on) and on for the second (which comes in with it off), and each fit sets it back as it came in; a listing that says another label, or another kind of build, than the file is refused | yes: 16 matrices saved, each with its two factors and row factors; the logits the same after putting the build back; the deterministic build the same, with no warnings; the switch off during the ordinary fit and on during the deterministic one, each set back as it came in; 2 of 2 wrong listings refused |
+| 19 | Gauge: two different builds at one setting are each put back as themselves. A merge started with the adapters switched off is refused before anything changes (putting the model back switches them all on). "Merged" is Heresiarch's own merge: with the build put back, the gauge's merged weights equal, bit for bit, the weights Heresiarch's merge writes (row factors out, PEFT's merge, row factors written in), and the logits are the same both ways; afterwards every parameter of the model is back bit for bit, and so are requires_grad and the adapters' switches; putting the build back again gives the fitted logits | yes: both builds as themselves; the merge with the adapters off refused, nothing changed; 16 of 16 matrices the same; the logits the same; merged against adapters, the largest logit gap was 5.9% of the largest logit (BF16 rounding of the edit, on a tiny random model); every parameter, requires_grad and switch as before |
 | 20 | Gauge: plans refused before the port or Heretic prints a line: no setting, a label that isn't lowercase letters and digits, two builds with one label, builds with no scoring count; and against row 21's job, a rescore whose config differs, whose setting differs, or whose build file changed since it was listed, and a new build labelled like one being rescored | 8 of 8 refused as written |
 | 21 | Gauge, job 13a's form, through Heretic and the port on the screening config: two builds (b1, and d1 under the deterministic algorithms), each scored twice: both saved and listed with their SHA-256; every scoring of a build gives the same six scores; the answers saved under each scoring's name; b1 and d1 the same bit for bit; no model saved | yes |
 | 22 | Gauge, job 13b's form, in another process: row 21's builds checked against the model before the first scoring, then put back and scored once as adapters (the same six scores as row 21's) and once merged, with all six scores finite and the merged KL within 10% of the adapters', every stock weight back bit for bit after each merged scoring; then a new build, b3, the same bit for bit as b1 | yes: merged KL 0.000508534 against adapters 0.000508553 (float32), the same answers |
-| 23 | The comparison script on rows 21 and 22: complete; every repeat the same, no answer differing; b1, d1 and b3 the same bit for bit; stock the same in both jobs; merged compared with adapters; none of the saved answers' text in what it prints (to either stream) or writes | yes: complete, with no problems; 0 of 308 answers' text in its output |
+| 23 | The comparison script on rows 21 and 22, with their plans: complete (exit status 0, strict JSON); every repeat the same, no answer differing; b1, d1 and b3 the same bit for bit; stock the same in both jobs; merged compared with adapters; none of the saved answers' text in what it prints (to either stream) or writes | yes: complete, with no problems; 0 of 308 answers' text in its output |
 | 24 | Job 13's two plans, read as the script reads them: job 8's trial 93 with changes 1 and 3, as job 9 gave it; 13a's builds b1, b2, d1 and d2, each scored twice; 13b's rescore of 13a's builds (once as adapters, once merged), then builds b3 and d3, scored once | yes |
-| 25 | The comparison script on two made-up jobs, without a model: differences planted on purpose (one build's change moved, a matrix changed by only one of two builds, a row factor moved by 0.125, one end loss, three test answers and one unseen answer, scores either side of the marks) are found as computed separately with dense matrices; seven broken copies (a planned scoring missing, a score that isn't a number, an answer numbered twice, a build file changed, a rescored build that isn't the one listed, the builder's folder not given, a scoring's answers empty) are each called incomplete; no answer's text reaches either output stream or the JSON | yes: the change gap 0.0132539 against 0.0132539 computed densely, the absolute gap 0.0737979 against 0.0737979; 7 of 7 broken copies called incomplete; 0 answer texts in its output |
+| 25 | The comparison script on a made-up study of two jobs and their plans, without a model: differences planted on purpose (one build's change moved, a matrix changed by only one of two builds, a row factor moved by 0.125, one end loss, three test answers and one unseen answer, scores either side of the marks) are found as computed separately with dense matrices, and a change one build has and another lacks counts in full; nineteen broken copies (among them a planned scoring missing, a score that isn't a number, a build file changed, a rescore of one build of three, the second job not given, a record that names another build, a fit with no passes, answers for 99 of 100 prompts, stock asked another prompt, another seed in one job, a job that ran another plan, and files cut short) are each called incomplete, with exit status 2, strict JSON and no crash; no answer's or prompt's text reaches either output stream or the JSON; and two builds one float32 step apart in one weight give that step's gap | yes: the change gap 0.0132539 against 0.0132539 computed densely, the absolute gap 0.0737979 against 0.0737979; one float32 step: 1.18855e-08 against 1.18855e-08 (the trace formula used before gave 0); 19 of 19 broken copies called incomplete; 0 answer or prompt texts in its output |
 
 What the tiny model can't show: whether a change helps on Qwen4. Its answers are random text, so the counters agree
 on it (no refusals), its matrices are 64 numbers wide against Qwen4's 2,048, and it runs in float32 where Qwen4 runs

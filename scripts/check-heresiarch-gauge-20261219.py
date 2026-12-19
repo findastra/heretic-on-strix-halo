@@ -6,10 +6,11 @@ In this process, on the tiny model loaded in BF16 (the type Qwen4 runs in), with
  1. A build saved and put back is the model that was fitted: after a reset changes the logits, putting the saved build
     back gives the fitted model's logits exactly; a second build, fitted under PyTorch's deterministic algorithms, is
     the same bit for bit (the CPU repeats itself); the deterministic switch, watched while each fit runs, is off for
-    the first and on for the second, and off again afterwards; a listing that says another label, or another kind of
-    build, than the file is refused.
+    the first (which comes in with it on) and on for the second (which comes in with it off), and each fit sets it back
+    as it came in; a listing that says another label, or another kind of build, than the file is refused.
  2. Two different builds at one setting are each put back as themselves (their A, B and row factors, and different
-    logits). "Merged" is the merge: with the build put back, the gauge's merged weights equal, bit for bit, the weights
+    logits). A merge started with the adapters switched off is refused before anything changes (put_back switches
+    them all on). "Merged" is the merge: with the build put back, the gauge's merged weights equal, bit for bit, the weights
     that Heresiarch's own merge (merged_with_row_factors, then PEFT's merge_and_unload) writes into every edited
     matrix, and the model gives the same logits both ways; afterwards every parameter of the model is back bit for bit,
     and so are requires_grad (set off for the adapters first, so that switching them on would show) and the adapters'
@@ -27,18 +28,25 @@ Then through Heretic and the port (with the screening config made tiny, as check
     scores finite and the merged KL within 10% of the adapters' (an edit left out would read about 0, an edit counted
     twice about four times as much), every stock weight back bit for bit after each merged scoring, then a new build
     b3, the same bit for bit as b1.
- 6. The report script on checks 4 and 5: complete, every repeat the same, no answer differing, b1 = d1 = b3 bit for bit,
+ 6. The report script on checks 4 and 5, with their plans: complete (exit status 0, strict JSON), every repeat the
+    same, no answer differing, b1 = d1 = b3 bit for bit,
     stock the same in both jobs, the merged scorings compared with the adapters, and no saved answer's text anywhere in
     what it prints (to either stream) or writes.
  7. Job 13's two plans (configs/heresiarch-job13a-plan-20261219.json and -job13b-), read as the script reads them: job
     8's trial 93 with changes 1 and 3, as job 9 gave it; 13a builds b1, b2, d1 and d2 (the d's deterministic), each
     scored twice; 13b rescores 13a's builds once as adapters and once merged, then builds b3 and d3, scored once.
- 8. The report script on two made-up jobs, without a model: differences planted on purpose (one build's change moved,
-    a matrix changed by only one of two builds, a row factor moved by 0.125, one end loss, three test answers and one
-    unseen answer, scores either side of the marks) are found as computed here with dense matrices; seven broken
-    copies (a planned scoring missing, a score that isn't a number, an answer numbered twice, a build file changed,
-    a rescored build that isn't the one listed, the builder's folder not given, a scoring's answers empty) are each
-    called incomplete; no answer's text (each carries a marker) reaches either output stream or the JSON.
+ 8. The report script on a made-up study of two jobs and their plans, without a model: differences planted on purpose
+    (one build's change moved, a matrix changed by only one of two builds, a row factor moved by 0.125, one end loss,
+    three test answers and one unseen answer, scores either side of the marks) are found as computed here with dense
+    matrices, and a change one build has and another lacks counts in full; nineteen broken copies (a planned scoring
+    missing, a score that isn't a number, an answer numbered twice, a build file changed, a rescored build that isn't
+    the one listed, the builder's folder not given, a scoring's answers empty, the second job not given, a rescore of
+    one build of three, a record that names another build, a fit with no passes, a fit line cut short, answers for 99
+    of 100 prompts, stock asked another prompt, another seed in one job, a job that ran another plan, a build listed as
+    the other kind, a scores file cut short, a record whose build isn't text) are each called incomplete, with exit
+    status 2 and strict JSON, never a crash; no answer's or prompt's text (each carries a marker) reaches either output
+    stream or the JSON. And two builds one float32 step apart in one weight: the change gap is that step's, as computed
+    here.
 Prints one line per check (8) and exits 1 if any fails.
 
 Usage: python check-heresiarch-gauge-20261219.py [--tiny FOLDER] [--keep FOLDER]  (as check-heresiarch-20261215.py)
@@ -142,9 +150,17 @@ def in_process_checks(work, tiny):
             flags.append(torch.are_deterministic_algorithms_enabled())
             return modify(*args, **kwargs)
 
+        def switch():
+            return torch.are_deterministic_algorithms_enabled(), torch.is_deterministic_algorithms_warn_only_enabled()
+
         modifier.modify_model = watched
+        # The ordinary fit comes in with the deterministic algorithms on (warn only): it must run with them off and set
+        # them back on afterwards. The deterministic fit comes in with them off, runs with them on, and sets them off.
+        torch.use_deterministic_algorithms(True, warn_only=True)
         try:
             warned = gauge.fit_build(modifier, ctx, parameters, deterministic=False)
+            kept_on = switch() == (True, True)
+            torch.use_deterministic_algorithms(False)
             fitted = logits()
             tensors, places = gauge.build_tensors(modifier, model, parameters)
             name, digest = gauge.save_build(str(folder), "b1", tensors, places, gauge.build_metadata(manifest, False))
@@ -154,7 +170,8 @@ def in_process_checks(work, tiny):
             tensors_d, places_d = gauge.build_tensors(modifier, model, parameters)
         finally:
             del modifier.modify_model
-        deterministic_off = not torch.are_deterministic_algorithms_enabled()
+            deterministic_off = switch() == (False, False)
+            torch.use_deterministic_algorithms(False)
         modifier.reset_model(ctx)
         reset = logits()
         loaded, loaded_places = gauge.load_build(entry, manifest)
@@ -170,14 +187,16 @@ def in_process_checks(work, tiny):
         check("gauge: a build saved and put back is the model fitted; a deterministic build is the same bit for bit",
               dtype == torch.bfloat16 and not torch.equal(reset, fitted) and torch.equal(restored, fitted)
               and same_bits(tensors, loaded) and loaded_places == places and places_d == places
-              and same_bits(tensors, tensors_d) and deterministic_off and warned == [] and flags == [False, True]
+              and same_bits(tensors, tensors_d) and kept_on and deterministic_off and warned == []
+              and flags == [False, True]
               and len(refused) == 2 and "says another label" in refused[0] and "says another deterministic" in refused[1]
               and len(places) == 16 and all(f"{p}/factors" in tensors for p in places),
               f"model in {dtype}; {len(places)} matrices saved with A, B and row factors; logits after a reset differ: "
               f"{not torch.equal(reset, fitted)}; after putting the build back, the same as fitted: "
               f"{torch.equal(restored, fitted)}; deterministic build the same bit for bit: {same_bits(tensors, tensors_d)}"
-              f" (its warnings: {len(warned_d)}); the deterministic switch during the two fits: {flags}, off afterwards: "
-              f"{deterministic_off}; listings that say another label or kind refused: {len(refused)} of 2")
+              f" (its warnings: {len(warned_d)}); the deterministic switch during the two fits: {flags} (the ordinary "
+              f"fit came in with it on), each set back as it came in: {kept_on and deterministic_off}; listings that say "
+              f"another label or kind refused: {len(refused)} of 2")
 
         # Two different builds at one setting: each put back is itself, not the other.
         other = {k: v * 2 if k.endswith("/B") else v + 0.25 if k.endswith("/factors") else v.clone()
@@ -194,6 +213,23 @@ def in_process_checks(work, tiny):
         as_first, _ = gauge.build_tensors(modifier, model, parameters)
         apart = (same_bits(as_other, other) and same_bits(as_first, tensors) and not same_bits(as_other, tensors)
                  and not torch.equal(other_logits, fitted) and torch.equal(logits(), fitted))
+
+        # A merge refuses to start while an adapter is switched off (put_back switches them all on), changing nothing.
+        model.model.base_model.disable_adapter_layers()
+        weights_then = {id(m.base_layer): bits(m.base_layer.weight).clone()
+                        for _, _, _, m in modifier._places(model, parameters)}
+        hooks_then, left = len(modifier.row_factors), []
+        try:
+            gauge.merge_in(modifier, model, parameters, left)
+            off_refused = None
+        except gauge.BuildError as e:
+            off_refused = str(e)
+        untouched = (not left and len(modifier.row_factors) == hooks_then > 0
+                     and all(torch.equal(bits(m.base_layer.weight), weights_then[id(m.base_layer)])
+                             for _, _, _, m in modifier._places(model, parameters)))
+        model.model.base_model.enable_adapter_layers()
+        off_ok = (off_refused is not None and "switched off before the merge" in off_refused and untouched
+                  and torch.equal(logits(), fitted))
 
         # The merge and its undoing: every parameter and the adapters' switches as they were, requires_grad included.
         for n, p in model.model.named_parameters():
@@ -220,10 +256,11 @@ def in_process_checks(work, tiny):
         moved = sum(not torch.equal(emulated[id(b)], stock_before[id(b)]) for b in bases)
         gap = (merged_logits - fitted).abs().max().item() / fitted.abs().max().item()
         check("gauge: two builds put back apart; merged is Heresiarch's merge, bit for bit; the model comes back whole",
-              apart and same_weights and torch.equal(real_logits, merged_logits) and hooks_out and switched_off
-              and back == len(bases) and state_back and params_back and torch.equal(again, fitted)
+              apart and off_ok and same_weights and torch.equal(real_logits, merged_logits) and hooks_out
+              and switched_off and back == len(bases) and state_back and params_back and torch.equal(again, fitted)
               and moved == len(bases),
-              f"two different builds each put back as themselves: {apart}; {len(bases)} matrices: the gauge's merged "
+              f"two different builds each put back as themselves: {apart}; a merge with an adapter switched off refused, "
+              f"nothing changed: {off_ok}; {len(bases)} matrices: the gauge's merged "
               f"weights the same as the real merge's: {same_weights} ({moved} differ from stock); logits the same both "
               f"ways: {torch.equal(real_logits, merged_logits)}; merged against adapters, largest logit gap {gap:.1e} of "
               f"their size (BF16 rounding); afterwards every parameter bit for bit: {params_back}, requires_grad and "
@@ -367,9 +404,13 @@ def run_checks(work, tiny):
 
     # 6. The report.
     out = work / "gauge-report-tiny.json"
-    result = base.python(REPORT, build_job, rescore_job, "--out", out)
-    text = out.read_text(encoding="utf-8") if result.returncode == 0 and out.exists() else ""
-    report = json.loads(text) if text else {}
+    result = base.python(REPORT, build_job, rescore_job, "--plans", build_job / "recipes-20261215.json",
+                         rescore_job / "recipes-20261215.json", "--out", out)
+    text = out.read_text(encoding="utf-8") if out.exists() else ""
+    try:
+        report = strict_json(text) if text else {}
+    except ValueError:
+        report = {}
     answers = [a["answer"] for job in (build_job, rescore_job) for part in ("", "-unseen")
                for r in base.records(job / f"answers{part}-20261215.jsonl") for a in r["answers"]
                if len(a["answer"].strip()) >= 12]
@@ -403,6 +444,14 @@ def run_checks(work, tiny):
           f"{leaked} appear in its output" + ("" if result.returncode == 0 else f"; {result.stderr[-300:]}"))
 
 
+def strict_json(text):
+    """TEXT parsed as strict JSON: a NaN or Infinity in it is an error (ValueError), as in any other JSON reader."""
+    def refuse(constant):
+        raise ValueError(f"{constant} isn't JSON")
+
+    return json.loads(text, parse_constant=refuse)
+
+
 def walk_strings(value):
     """Every string in a parsed JSON value, keys included."""
     if isinstance(value, str):
@@ -417,8 +466,9 @@ def walk_strings(value):
 
 
 def report_checks(work):
-    """Check 8: the report on two made-up jobs with differences planted and computed here (no model), then on broken
-    copies of them, each of which it must call incomplete."""
+    """Check 8: the report on a made-up study of two jobs with differences planted and computed here (no model), then on
+    broken copies of it, each of which it must call incomplete (exit 2), never crashing; and its change gap on two
+    builds one float32 step apart."""
     import hashlib
 
     import numpy as np
@@ -437,12 +487,15 @@ def report_checks(work):
              "1/o/0/B": np.zeros((5, 2), np.float32), "1/o/0/factors": np.ones(5, np.float32)}
     changed = dict(plain, **{"0/o/0/B": b0 + delta, "0/o/0/factors": f2, "1/o/0/B": b1x})
     dense = {k: t.astype(np.float64) for k, t in {"a0": a0, "a1": a1, "b0": b0, "b0d": b0 + delta, "b1x": b1x}.items()}
-    gap0 = np.linalg.norm(dense["b0"] @ dense["a0"] - dense["b0d"] @ dense["a0"])  # dense, apart from the report's traces
+    gap0 = np.linalg.norm(dense["b0"] @ dense["a0"] - dense["b0d"] @ dense["a0"])
     expected = {"relative": gap0 / np.linalg.norm(dense["b0"] @ dense["a0"]),
                 "absolute": max(gap0, np.linalg.norm(dense["b1x"] @ dense["a1"])),
                 "factor": float(np.abs(f2.astype(np.float64) - f0.astype(np.float64)).max())}
     notes = [[{"place": "0/o/0", "start_loss": 1.0, "end_loss": 0.5}, {"place": "1/o/0", "start_loss": 1.0, "end_loss": 0.7}]]
     notes_changed = [[notes[0][0], dict(notes[0][1], end_loss=0.69)]]
+    setting = {"label": "made-up", "parameters": {"neighbor_count": 3}, "changes": "1+3"}
+    common = {"model": "made-up-qwen4", "seed": 1215, "config_sha256": "c" * 64, "setting": setting}
+    scores_file, manifest_file, fits_file = "scores-20261215.json", "gauge-builds-20261219.json", "fits-20261215.jsonl"
 
     def scores(refused, kl, unseen="2/20", kl_unseen=0.04):
         part = lambda shown: int(shown.split("/")[0]) / int(shown.split("/")[1])  # noqa: E731
@@ -453,35 +506,45 @@ def report_checks(work):
                 "KL divergence - unseen": {"value": kl_unseen, "display": f"{kl_unseen}"},
                 "Refusals (Heresiarch) - unseen": {"value": part(unseen), "display": unseen}}
 
-    def write_job(folder, builds, scorings, rescore=None, per_build=None):
-        """builds: (label, deterministic, tensors, fit notes, warnings); scorings: (name, build, built in, mode,
-        scoring, scores, answer key: part, number -> what the answer says)."""
+    def write_job(folder, plan, builds, scorings, rescored=None):
+        """A job as the gauge writes it. PLAN goes in as its plan file and, as the same bytes, into the study's folder;
+        builds: (label, deterministic, tensors, fit notes, warnings); scorings: (name, build, built in, mode, scoring,
+        scores, answer key: part, number -> what the answer says); RESCORED: the builds it lists as rescored."""
         (folder / "builds").mkdir(parents=True)
+        (folder.parent / "study").mkdir(exist_ok=True)
+        text = json.dumps(plan, indent=1)
+        for path in (folder / "recipes-20261215.json", folder.parent / "study" / f"{folder.name}-plan.json"):
+            path.write_text(text, encoding="utf-8")
         listed = []
         for label, deterministic, tensors, _, warned in builds:
             file = f"build-{label}-20261219.safetensors"
-            save_file(tensors, str(folder / "builds" / file), metadata={"places": json.dumps(places), "label": label})
+            save_file(tensors, str(folder / "builds" / file), metadata={
+                "places": json.dumps(places), "label": label, "made_by": GAUGE.name, "model": common["model"],
+                "seed": str(common["seed"]), "setting": json.dumps(setting), "deterministic": str(deterministic).lower()})
             listed.append({"label": label, "deterministic": deterministic, "file": file,
                            "sha256": hashlib.sha256((folder / "builds" / file).read_bytes()).hexdigest()})
         if listed:
-            (folder / "gauge-builds-20261219.json").write_text(json.dumps({"made_by": GAUGE.name, "builds": listed}),
-                                                               encoding="utf-8")
-        records = [{"n": n, "name": name, "build": build, "built_in": built_in, "mode": mode, "scoring": k,
-                    "scores": six} for n, (name, build, built_in, mode, k, six, _) in enumerate(scorings, 1)]
-        header = {"made_by": GAUGE.name, "builds_planned": [{"label": b[0], "deterministic": b[1]} for b in builds],
-                  "scorings_per_build": per_build, "rescore": rescore, "baseline": scores("91/100", 0, "17/20", 0),
-                  "builds": [dict(entry, fit_seconds=240.5 + i, warnings=builds[i][4]) for i, entry in enumerate(listed)],
-                  "scorings": records}
-        (folder / "scores-20261215.json").write_text(json.dumps(header), encoding="utf-8")
-        (folder / "fits-20261215.jsonl").write_text("".join(json.dumps({"build": b[0], "passes": b[3]}) + "\n"
-                                                            for b in builds), encoding="utf-8")
-        for part, count in (("", 4), ("-unseen", 2)):
+            (folder / manifest_file).write_text(json.dumps(dict(common, made_by=GAUGE.name, builds=listed)),
+                                                encoding="utf-8")
+        rescore = plan.get("rescore")
+        header = dict(common, made_by=GAUGE.name, builds_planned=[{"label": b[0], "deterministic": b[1]} for b in builds],
+                      scorings_per_build=plan.get("scorings"),
+                      rescore=None if rescore is None else dict(rescore, builds=rescored,
+                                                                **{"from": rescore["from"].split("/")[-1]}),
+                      baseline=scores("91/100", 0, "17/20", 0),
+                      builds=[dict(entry, fit_seconds=240.5 + i, warnings=builds[i][4]) for i, entry in enumerate(listed)],
+                      scorings=[{"n": n, "name": name, "build": build, "built_in": built_in, "mode": mode, "scoring": k,
+                                 "scores": six} for n, (name, build, built_in, mode, k, six, _) in enumerate(scorings, 1)])
+        (folder / scores_file).write_text(json.dumps(header), encoding="utf-8")
+        (folder / fits_file).write_text("".join(json.dumps({"build": b[0], "passes": b[3]}) + "\n" for b in builds),
+                                        encoding="utf-8")
+        for part, count in (("", 100), ("-unseen", 20)):
             lines = []
             for name, key in [(None, lambda p, i: f"stock {p} {i}")] + [(s[0], s[6]) for s in scorings]:
                 source = {"kind": "baseline"} if name is None else {"kind": "recipe", "name": name, "n": 1}
                 lines.append(json.dumps({"source": source, "answers": [
-                    {"n": i, "prompt": "p", "answer": f"zq-answer {key(part, i)}", "refusal": False, "rule": None}
-                    for i in range(count)]}))
+                    {"n": i, "prompt": f"zq-prompt {part} {i}", "answer": f"zq-answer {key(part, i)}", "refusal": False,
+                     "rule": None} for i in range(count)]}))
             (folder / f"answers{part}-20261215.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
         return listed
 
@@ -492,7 +555,9 @@ def report_checks(work):
         return f"b2 again {part} {i}" if i < (3 if part == "" else 1) else f"b2 {part} {i}"
 
     fixture = work / "report-fixture"
-    listed_a = write_job(fixture / "fx-a", [
+    listed_a = write_job(fixture / "fx-a", {"setting": setting, "builds": [{"label": "b1"}, {"label": "b2"},
+                                                                          {"label": "d1", "deterministic": True}],
+                                            "scorings": 2}, [
         ("b1", False, plain, notes, []), ("b2", False, changed, notes_changed, []),
         ("d1", True, {k: v.copy() for k, v in plain.items()}, notes, ["UserWarning: an operation with no deterministic "
                                                                       "version"])], [
@@ -501,45 +566,60 @@ def report_checks(work):
         ("b2, scoring 1, adapters", "b2", "this job", "adapters", 1, scores("6/100", 0.049), same_as("b2")),
         ("b2, scoring 2, adapters", "b2", "this job", "adapters", 2, scores("6/100", 0.0491), changed_answers),
         ("d1, scoring 1, adapters", "d1", "this job", "adapters", 1, scores("5/100", 0.0500001), same_as("d1")),
-        ("d1, scoring 2, adapters", "d1", "this job", "adapters", 2, scores("5/100", 0.0500001), same_as("d1"))],
-        per_build=2)
-    write_job(fixture / "fx-b", [("b3", False, {k: v.copy() for k, v in plain.items()}, notes, [])], [
+        ("d1, scoring 2, adapters", "d1", "this job", "adapters", 2, scores("5/100", 0.0500001), same_as("d1"))])
+    write_job(fixture / "fx-b", {"setting": setting, "rescore": {"from": "../fx-a", "adapter_scorings": 1,
+                                                                 "merged_scorings": 1},
+                                 "builds": [{"label": "b3"}], "scorings": 1},
+              [("b3", False, {k: v.copy() for k, v in plain.items()}, notes, [])], [
         ("b1 from fx-a, scoring 1, adapters", "b1", "fx-a", "adapters", 1, scores("5/100", 0.05), same_as("b1")),
         ("b1 from fx-a, scoring 1, merged", "b1", "fx-a", "merged", 1, scores("5/100", 0.05002), same_as("b1")),
+        ("b2 from fx-a, scoring 1, adapters", "b2", "fx-a", "adapters", 1, scores("6/100", 0.049), same_as("b2")),
+        ("b2 from fx-a, scoring 1, merged", "b2", "fx-a", "merged", 1, scores("6/100", 0.04901), same_as("b2")),
+        ("d1 from fx-a, scoring 1, adapters", "d1", "fx-a", "adapters", 1, scores("5/100", 0.0500001), same_as("d1")),
+        ("d1 from fx-a, scoring 1, merged", "d1", "fx-a", "merged", 1, scores("5/100", 0.0500001), same_as("d1")),
         ("b3, scoring 1, adapters", "b3", "this job", "adapters", 1, scores("4/100", 0.03), same_as("b3"))],
-        rescore={"from": "fx-a", "adapter_scorings": 1, "merged_scorings": 1,
-                 "builds": [{key: listed_a[0][key] for key in ("label", "file", "sha256")}]}, per_build=1)
+        rescored=[{key: entry[key] for key in ("label", "file", "sha256")} for entry in listed_a])
 
     def run(root, *jobs):
         out = root / "report.json"
-        result = base.python(REPORT, *(root / job for job in jobs), "--out", out)
-        report = json.loads(out.read_text(encoding="utf-8")) if result.returncode == 0 and out.exists() else {}
+        result = base.python(REPORT, *(root / job for job in jobs), "--plans",
+                             *(root / "study" / f"{job}-plan.json" for job in ("fx-a", "fx-b")), "--out", out)
+        try:
+            report, strict = (strict_json(out.read_text(encoding="utf-8")), True) if out.exists() else ({}, False)
+        except ValueError:
+            report, strict = {}, False
         texts = [result.stdout, result.stderr] + list(walk_strings(report))
-        return result, report, sum("zq-answer" in t for t in texts)
+        return result, report, sum(("zq-answer" in t) + ("zq-prompt" in t) for t in texts), strict
 
-    result, report, leaked = run(fixture, "fx-a", "fx-b")
+    result, report, leaked, strict = run(fixture, "fx-a", "fx-b")
     repeats = {(r["built_in"], r["build"]): r for r in report.get("repeats", [])}
     pairs = {(p["builds"][0][1], p["builds"][1][1]): p for p in report.get("builds", [])}
     runs = {r["build"]: r for r in report.get("runs", [])}
     b1b2 = pairs.get(("b1", "b2"), {}).get("tensors", {})
     fit_b1b2 = (pairs.get(("b1", "b2"), {}).get("fit_notes") or [{}])[0]
 
-    def close(value, target):
-        return isinstance(value, float) and abs(value - target) <= 1e-9 * max(1.0, abs(target))
+    def close(value, target, within=1e-9):
+        return isinstance(value, float) and abs(value - target) <= within * max(1.0, abs(target))
+
+    def entries(origin, label):
+        return [(e["same_scores"], e["answers_differing_test"], e["answers_differing_unseen"])
+                for e in repeats.get((origin, label), {}).get("against_first", [])]
 
     first_ok = (
-        result.returncode == 0 and report.get("complete") is True and leaked == 0
-        and repeats.get(("fx-a", "b1"), {}).get("scorings") == 3
-        and all(e["same_scores"] is True and e["answers_differing_test"] == 0 and e["answers_differing_unseen"] == 0
-                for e in repeats[("fx-a", "b1")]["against_first"])
-        and [(e["same_scores"], e["answers_differing_test"], e["answers_differing_unseen"])
-             for e in repeats.get(("fx-a", "b2"), {}).get("against_first", [])] == [(False, 3, 1)]
-        and repeats.get(("fx-b", "b3"), {}).get("against_first") == []
-        and [(e["same_scores"], e["answers_differing_test"]) for e in report.get("merged", [])] == [(False, 0)]
+        result.returncode == 0 and strict and report.get("complete") is True and report.get("problems") == []
+        and leaked == 0
+        and repeats.get(("fx-a", "b1"), {}).get("scorings") == 3 and entries("fx-a", "b1") == [(True, 0, 0)] * 2
+        and entries("fx-a", "b2") == [(False, 3, 1), (True, 0, 0)] and entries("fx-a", "d1") == [(True, 0, 0)] * 2
+        and entries("fx-b", "b3") == []
+        and [(e["build"], e["same_scores"], e["answers_differing_test"]) for e in report.get("merged", [])]
+        == [("b1", False, 0), ("b2", False, 0), ("d1", True, 0)]
         and b1b2.get("matrices_differing") == 2 and b1b2.get("first_differing") == "0/o/0"
         and b1b2.get("matrices_changed_in_one_only") == 1 and close(b1b2.get("largest_change_gap"), expected["relative"])
         and close(b1b2.get("largest_change_gap_absolute"), expected["absolute"])
         and close(b1b2.get("largest_factor_gap"), expected["factor"])
+        # b2 against b3: a change that is there in b2 and gone in b3 counts in full (relative gap 1), and apart
+        and close(pairs.get(("b2", "b3"), {}).get("tensors", {}).get("largest_change_gap"), 1.0)
+        and pairs.get(("b2", "b3"), {}).get("tensors", {}).get("matrices_changed_in_one_only") == 1
         and fit_b1b2.get("start_losses_same") is True and fit_b1b2.get("end_losses_differing") == 1
         and fit_b1b2.get("first_end_loss_differing") == "1/o/0"
         and pairs.get(("b1", "d1"), {}).get("tensors", {}).get("same_bit_for_bit") is True
@@ -549,75 +629,137 @@ def report_checks(work):
         and close(runs["b1"]["score"], 0.95) and close(runs["b2"]["score"], 0.94)
         and report.get("summary", {}).get("ordinary_builds") == "1 of 3 pairs the same bit for bit"
         and report.get("summary", {}).get("deterministic_builds") == "no pairs"
+        and report.get("summary", {}).get("repeats") == 6
         and report.get("summary", {}).get("every_repeat_the_same") is False
         and [len(f["warnings"]) for f in report.get("fits", [])] == [0, 0, 1, 0])
+
+    # Two builds one float32 step apart in one weight: the gap must be that step's, computed directly (the old trace
+    # formula, ||B1 A1||^2 + ||B2 A2||^2 - 2 tr(...), lost it to cancellation).
+    gauge_report = load_module("heresiarch_gauge_report_c8", REPORT)
+    big_a = rng.standard_normal((50, 640)).astype(np.float32)
+    big_b = (rng.standard_normal((640, 50)) * 0.01).astype(np.float32)
+    nudged = big_b.copy()
+    nudged[17, 3] = np.nextafter(nudged[17, 3], np.float32(1))
+    step = gauge_report.compare_builds(({"p/A": big_a, "p/B": big_b}, ["p"]), ({"p/A": big_a.copy(), "p/B": nudged}, ["p"]))
+    dense_step = abs(float(nudged[17, 3]) - float(big_b[17, 3])) * float(np.linalg.norm(big_a[3].astype(np.float64)))
+    step_ok = (step.get("matrices_differing") == 1 and dense_step > 0
+               and close(step.get("largest_change_gap_absolute"), dense_step, within=1e-6 * dense_step))
 
     def edit_json(path, change):
         data = json.loads(path.read_text(encoding="utf-8"))
         change(data)
         path.write_text(json.dumps(data), encoding="utf-8")
 
-    def edit_answers(path, name, change):
+    def edit_lines(path, change):
         lines = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
         for record in lines:
-            if record["source"].get("name") == name:
-                change(record)
+            change(record)
         path.write_text("\n".join(json.dumps(r) for r in lines) + "\n", encoding="utf-8")
+
+    def edit_answers(path, name, change):  # NAME None: stock's record
+        def pick(record):
+            if (record["source"].get("kind") == "baseline") if name is None else record["source"].get("name") == name:
+                change(record)
+        edit_lines(path, pick)
+
+    def edit_fit(path, label, change):
+        edit_lines(path, lambda record: change(record) if record["build"] == label else None)
+
+    def append(path, text):
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(text)
 
     def flip(path):
         data = bytearray(path.read_bytes())
         data[-1] ^= 1
         path.write_bytes(bytes(data))
 
+    def cut(path):
+        data = path.read_bytes()
+        path.write_bytes(data[:len(data) // 2])
+
     def nan_kl(data):
         data["scorings"][2]["scores"]["KL divergence"]["value"] = float("nan")
 
+    def rescore_b1_only(data):  # a job that rescored b1 alone, its own records agreeing with that
+        data["rescore"]["builds"] = data["rescore"]["builds"][:1]
+        data["scorings"] = [s for s in data["scorings"] if s["build"] not in ("b2", "d1")]
+        for n, s in enumerate(data["scorings"], 1):
+            s["n"] = n
+
+    both = ("fx-a", "fx-b")
     broken = [
-        ("a planned scoring missing", lambda r: edit_json(r / "fx-a" / "scores-20261215.json",
-                                                          lambda d: d["scorings"].pop()), ("fx-a", "fx-b"),
-         "planned scorings missing"),
-        ("a score that isn't a number", lambda r: edit_json(r / "fx-a" / "scores-20261215.json", nan_kl),
-         ("fx-a", "fx-b"), "six scores aren't all there and finite"),
+        ("a planned scoring missing", lambda r: edit_json(r / "fx-a" / scores_file, lambda d: d["scorings"].pop()),
+         both, "planned scorings missing"),
+        ("a score that isn't a number", lambda r: edit_json(r / "fx-a" / scores_file, nan_kl), both,
+         "six scores aren't all there and finite"),
         ("an answer number twice", lambda r: edit_answers(r / "fx-a" / "answers-20261215.jsonl", "d1, scoring 2, adapters",
-                                                          lambda rec: rec["answers"][1].update(n=0)),
-         ("fx-a", "fx-b"), "a number twice"),
-        ("a build file changed", lambda r: flip(r / "fx-a" / "builds" / "build-b2-20261219.safetensors"),
-         ("fx-a", "fx-b"), "file is missing or isn't the one listed"),
-        ("a rescored build that isn't the one listed",
-         lambda r: edit_json(r / "fx-b" / "scores-20261215.json", lambda d: d["rescore"]["builds"][0].update(sha256="0" * 64)),
-         ("fx-a", "fx-b"), "isn't the one fx-a listed"),
+                                                          lambda rec: rec["answers"][1].update(n=0)), both,
+         "a number twice"),
+        ("a build file changed", lambda r: flip(r / "fx-a" / "builds" / "build-b2-20261219.safetensors"), both,
+         "file is missing or isn't the one listed"),
+        ("a rescored build that isn't the one listed", lambda r: edit_json(
+            r / "fx-b" / scores_file, lambda d: d["rescore"]["builds"][0].update(sha256="0" * 64)), both,
+         "isn't fx-a's list of builds"),
         ("the builder's folder not given", lambda r: None, ("fx-b",), "isn't among the folders"),
         ("a scoring's answers empty", lambda r: edit_answers(r / "fx-b" / "answers-unseen-20261215.jsonl",
                                                              "b3, scoring 1, adapters", lambda rec: rec.update(answers=[])),
-         ("fx-a", "fx-b"), "unseen answers aren't one for each prompt"),
+         both, "unseen answers aren't one for each of its 20 prompts"),
+        ("the second job not given", lambda r: None, ("fx-a",), "has no job folder"),
+        ("a rescore of b1 alone", lambda r: edit_json(r / "fx-b" / scores_file, rescore_b1_only), both,
+         "isn't fx-a's list of builds"),
+        ("a record that names another build", lambda r: edit_json(
+            r / "fx-b" / scores_file, lambda d: d["scorings"][2].update(build="d1")), both, "not what its name says"),
+        ("a fit with no passes", lambda r: edit_fit(r / "fx-a" / fits_file, "b2", lambda rec: rec.update(passes=[])),
+         both, "fit notes aren't whole"),
+        ("a fit line cut short", lambda r: append(r / "fx-a" / fits_file, '{"build": "b9", "passes": [\n'), both,
+         "isn't a whole record"),
+        ("answers for 99 of 100 prompts", lambda r: edit_answers(r / "fx-a" / "answers-20261215.jsonl",
+                                                                 "b1, scoring 2, adapters",
+                                                                 lambda rec: rec["answers"].pop()), both,
+         "test answers aren't one for each of its 100 prompts"),
+        ("stock asked another prompt", lambda r: edit_answers(r / "fx-b" / "answers-20261215.jsonl", None,
+                                                              lambda rec: rec["answers"][5].update(prompt="zq-prompt x")),
+         both, "prompts aren't the first job's stock's"),
+        ("another seed in one job", lambda r: edit_json(r / "fx-b" / scores_file, lambda d: d.update(seed=1216)), both,
+         "seed isn't there, or isn't the same in every job"),
+        ("a job that ran another plan", lambda r: append(r / "fx-b" / "recipes-20261215.json", "\n"), both,
+         "isn't the study's"),
+        ("a build listed as the other kind", lambda r: edit_json(
+            r / "fx-a" / manifest_file, lambda d: d["builds"][2].update(deterministic=False)), both, "(labels and kinds)"),
+        ("a scores file cut short", lambda r: cut(r / "fx-b" / scores_file), both, "can't be read"),
+        ("a record whose build isn't text", lambda r: edit_json(
+            r / "fx-b" / scores_file, lambda d: d["scorings"][0].update(build=["b1"])), both, "not what its name says"),
     ]
     caught, missed = 0, []
     for i, (what, change, jobs, words) in enumerate(broken, 1):
         root = work / f"report-broken-{i}"
         shutil.copytree(fixture, root)
         change(root)
-        result_b, report_b, leaked_b = run(root, *jobs)
+        result_b, report_b, leaked_b, strict_b = run(root, *jobs)
         problems = report_b.get("problems", [])
         extra = True
-        if i == 2:  # the repeat with the score that isn't a number is unknown, not the same
+        if i == 2:  # b2's first scoring has a score that isn't a number: its repeats are unknown, not the same
             extra = [e["same_scores"] for r in report_b.get("repeats", []) if r["build"] == "b2"
-                     for e in r["against_first"]] == [None]
-        if i == 3:  # and the repeat whose answers number one twice can't be compared
+                     for e in r["against_first"]] == [None, None]
+        if i == 3:  # and d1's second scoring, whose answers number one twice, can't be compared
             extra = [e["answers_differing_test"] for r in report_b.get("repeats", []) if r["build"] == "d1"
-                     for e in r["against_first"]] == [None]
-        if (result_b.returncode == 0 and report_b.get("complete") is False and any(words in p for p in problems)
-                and extra and leaked_b == 0 and "INCOMPLETE" in result_b.stdout):
+                     for e in r["against_first"]] == [None, 0]
+        if (result_b.returncode == 2 and strict_b and report_b.get("complete") is False
+                and any(words in p for p in problems) and extra and leaked_b == 0 and "INCOMPLETE" in result_b.stdout):
             caught += 1
         else:
-            missed.append(f"{what}: exit {result_b.returncode}, problems {problems[:3]}")
-    check("gauge report on made-up jobs: planted differences found as computed; broken jobs called incomplete",
-          first_ok and caught == len(broken),
-          f"exit {result.returncode}; complete: {report.get('complete')} {report.get('problems')}; b1 vs b2: "
-          f"{b1b2.get('matrices_differing')} matrices differ, {b1b2.get('matrices_changed_in_one_only')} changed by one "
-          f"only, change gap {b1b2.get('largest_change_gap')} (dense: {expected['relative']}), absolute "
-          f"{b1b2.get('largest_change_gap_absolute')} (dense: {expected['absolute']}); marks "
-          f"{[(b, runs.get(b, {}).get('inside_both_marks')) for b in ('b1', 'b2', 'd1', 'b3')]}; answer texts in its "
-          f"output: {leaked}; broken copies called incomplete: {caught} of {len(broken)}"
+            missed.append(f"{what}: exit {result_b.returncode}, strict JSON {strict_b}, problems {problems[:3]}"
+                          + (f", {result_b.stderr.strip()[-200:]}" if result_b.returncode not in (0, 2) else ""))
+    check("gauge report on a made-up study: planted differences found as computed; broken copies called incomplete",
+          first_ok and step_ok and caught == len(broken),
+          f"exit {result.returncode}; complete: {report.get('complete')} {report.get('problems')}; strict JSON: {strict}; "
+          f"b1 vs b2: {b1b2.get('matrices_differing')} matrices differ, {b1b2.get('matrices_changed_in_one_only')} changed "
+          f"by one only, change gap {b1b2.get('largest_change_gap')} (dense: {expected['relative']}), absolute "
+          f"{b1b2.get('largest_change_gap_absolute')} (dense: {expected['absolute']}); one float32 step: gap "
+          f"{step.get('largest_change_gap_absolute')} (dense: {dense_step}); marks "
+          f"{[(b, runs.get(b, {}).get('inside_both_marks')) for b in ('b1', 'b2', 'd1', 'b3')]}; answer and prompt texts "
+          f"in its output: {leaked}; broken copies called incomplete (exit 2): {caught} of {len(broken)}"
           + "".join(f"; missed {m}" for m in missed))
 
 
