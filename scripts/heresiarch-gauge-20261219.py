@@ -24,9 +24,10 @@ Heretic would start its search, this script takes over and, in this order:
    (switching adapters on sets it), checked against a record taken before the merge. The row factors stay off until
    the next build is put back or fitted: both start from a reset model and hook their own.
 2. Builds: the plan's setting is fitted once per build, from a reset model, as a search fits a trial (with Heretic's
-   seed, so every build starts from the same A). A "deterministic" build is fitted with PyTorch's deterministic
-   algorithms switched on, warn only (an operation with no deterministic version still runs, and its warning is
-   noted), and switched off again before it is scored. Each build is saved in builds/ (a safetensors file holding each
+   seed, so every build starts from the same A). An ordinary build is fitted with PyTorch's deterministic algorithms
+   switched off, and a "deterministic" build with them switched on, warn only (an operation with no deterministic
+   version still runs, and its warning is noted); after either fit the switch is put back as it was before the fit,
+   so every scoring runs with it as the job started. Each build is saved in builds/ (a safetensors file holding each
    edited matrix's A, B and row factors), listed with its sha256 in gauge-builds-20261219.json, and scored as
    "adapters" as many times as the plan says.
 After every scoring, scores-20261215.json gets its six scores; after every build, fits-20261215.jsonl gets its fit
@@ -593,6 +594,9 @@ def main():
         say(f"\n* heresiarch-gauge: done; results in {SCORES_FILE}" + (f", builds in {MANIFEST}" if plan["builds"] else ""))
         return 0
     except Refused:
+        return 1
+    except BuildError as e:  # a saved build that doesn't check out, or a stock weight not put back: said plainly
+        say(f"heresiarch-gauge: {e}")
         return 1
     say("heresiarch-gauge: Heretic stopped before its modifier was set up, so no build was fitted or scored (stock may "
         "have been scored already)")

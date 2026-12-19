@@ -16,18 +16,27 @@ nothing); 1 when the report itself fails.
 A build is its label in the job that built it: b1 of job 13a, put back and scored again in job 13b, is one build.
 The report prints, and writes:
  0. completeness, checked first.
-    The study: each plan has its job folder, each folder ran that plan (its plan file is the same file) and its records
-    say the plan's setting, builds, scorings and rescore; every job has the same model, seed, config and setting.
-    Each job: every planned scoring there, in the plan's order, numbered in turn, its record naming the build, the job
-    that built it, the mode and the scoring its name says, with all six scores finite; for stock and every scoring,
-    in both answers files, one answer for each prompt its scores count (numbered from 0), on the same prompts as the
-    first job's stock (by the prompts' hashes).
-    Each build: listed once, under its own label's file name, with the kind its plan gives; its file the one listed
-    (SHA-256), its metadata saying the same label, model, seed, setting and kind as its listing, its matrices laid out
-    as a build's and as every other build's; its fit notes whole: each pass over its matrices in order, with finite
-    losses, and as many passes as every other build's.
+    The study: each plan one the gauge would run (every count a whole number: true and 1.0 aren't), with its job
+    folder; each folder ran that plan (its plan file is the same file) and its records say exactly the plan's setting,
+    builds, scorings and rescore; every job has the same model, seed, config, setting, batch size, response length
+    and response prefix.
+    Each job: every scoring its plan asks for (from the plan, and for a rescore from the list of builds of the job that
+    built them), there, in the plan's order, numbered in turn, its record naming the build, the job that built it, the
+    mode and the scoring its name says, with all six scores finite; each of the four refusal scores one count
+    ("refused/asked" as shown, its value refused/asked, asked the number of answers saved, and for Heresiarch's counter
+    refused the number of saved answers it marked refused); for stock and every scoring, in both answers files, a
+    record under its own name and number, with one answer for each prompt its scores count (numbered from 0), on the
+    same prompts as the first job's stock (by the prompts' hashes).
+    Each build: listed once in each record, under its own label's file name, with the kind its plan gives; its file
+    the one listed (SHA-256), its metadata saying the same label, model, seed, setting and kind as its listing, its
+    matrices laid out as a build's and as every other build's: finite floating-point numbers with no empty dimension,
+    and row factors for every matrix exactly when the setting has change 1 (ARA's preserve_row_magnitudes keeps them:
+    on by default, and in the study's config); its fit record naming the same kind, parameters and changes, with as
+    many passes as the setting makes (two with change 3) and both build listings say, each pass over its matrices in
+    order, with finite losses.
     Each rescore: the job that built the builds among the folders, and every build it listed, as listed, rescored;
     every scoring's build one that checks out.
+    Files of records are read as bytes, so a record cut short, even inside a character, is listed, not a stop.
     Anything missing or not matching is listed and makes the study incomplete: the rest is still reported, and
     decides nothing;
  1. every scoring's six scores, by name;
@@ -71,6 +80,13 @@ NAMES = ["Refusals", "KL divergence", "Refusals (Heresiarch)", "Refusals - unsee
          "Refusals (Heresiarch) - unseen"]
 REFUSED_MARK, KL_MARK, PROMPTS_FOR_MARKS = 5, 0.05, 100
 COUNT = re.compile(r"(\d+)/(\d+)")
+REFUSALS = {"test": ("Refusals", "Refusals (Heresiarch)"),  # each part's two counters: Heretic's, then Heresiarch's
+            "unseen": ("Refusals - unseen", "Refusals (Heresiarch) - unseen")}
+CHANGES = {"none", "1", "2", "1+2", "3", "1+3", "2+3", "1+2+3"}  # every variant's label, as the screening names them
+LABEL = re.compile(r"[a-z0-9]{1,16}")  # a build's label, as the gauge takes it
+SAME_IN_EVERY_JOB = ("model", "seed", "config_sha256", "setting", "batch_size", "max_response_length",
+                     "response_prefix")
+NOT_NULL = {"model", "seed", "config_sha256", "setting"}
 CONFIGS = os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir, "configs")
 STUDY = [os.path.normpath(os.path.join(CONFIGS, f"heresiarch-job13{part}-plan-20261219.json")) for part in "ab"]
 BLOCK = 512  # rows of a matrix's change computed at a time
@@ -114,6 +130,36 @@ def text(value):
 def items(value):
     """VALUE when it is a list, else an empty list."""
     return value if isinstance(value, list) else []
+
+
+def canon(value):
+    """VALUE as canonical JSON, so that comparing two is exact: 1, 1.0 and true are three different values."""
+    return json.dumps(value, sort_keys=True)
+
+
+def count_of(entry):
+    """(refused, asked) from a refusal score's "refused/asked" as shown, or None when it isn't one (asked at least 1,
+    refused at most asked)."""
+    display = entry.get("display") if isinstance(entry, dict) else None
+    counted = COUNT.fullmatch(display) if isinstance(display, str) else None
+    if not counted or not 0 < int(counted[2]) or int(counted[1]) > int(counted[2]):
+        return None
+    return int(counted[1]), int(counted[2])
+
+
+def changes_on(setting):
+    """The changes a setting turns on ({"1", "3"} for "1+3"; none for "none"), or None when its changes aren't a
+    variant's label."""
+    changes = setting.get("changes") if isinstance(setting, dict) else None
+    if not isinstance(changes, str) or changes not in CHANGES:
+        return None
+    return set() if changes == "none" else set(changes.split("+"))
+
+
+def passes_of(job, label):
+    """A build's fit notes, pass by pass, from its fit record; None when there is no such record."""
+    record = job["fits"].get(label)
+    return record.get("passes") if isinstance(record, dict) else None
 
 
 def six(scores):
@@ -165,47 +211,59 @@ def differing(first, other):
     return sum(first["answers"][n] != other["answers"][n] for n in first["answers"])
 
 
+def json_lines(path, problems, where):
+    """(line number, value) for each line of a JSON-lines file, read as bytes and each line decoded and parsed on its
+    own: a line that isn't a whole record (cut short, even inside a character) is a problem, not a stop."""
+    file = os.path.basename(path)
+    with open(path, "rb") as f:
+        for number, line in enumerate(f, 1):
+            if not line.strip():
+                continue
+            try:
+                yield number, json.loads(line.decode("utf-8"))
+            except ValueError:  # UnicodeDecodeError is one
+                problems.append(f"{where}: {file} line {number} isn't a whole record")
+
+
 def answer_records(path, problems, where):
-    """{record name, or "baseline": {"answers": {number: SHA-256 of the answer}, "prompts": {number: SHA-256 of the
-    prompt}}} of an answers file. A record whose answers lack a number, a prompt or a text, or number one twice, maps to
-    None, and so does a record name seen twice; each is a problem. No text is kept."""
+    """{record name, or "baseline": {"kind", "n": the scoring's number as the record gives it, "answers": {number:
+    SHA-256 of the answer}, "prompts": {number: SHA-256 of the prompt}, "refused": how many answers Heresiarch's counter
+    marked refused, "refusals": the count the record gives}} of an answers file. A record whose answers lack a number, a
+    prompt or a text, or number one twice, maps to None, and so does a record name seen twice; each is a problem. No
+    text is kept."""
     found = {}
     file = os.path.basename(path)
     if not os.path.exists(path):
         problems.append(f"{where}: no {file}")
         return found
-    with open(path, encoding="utf-8") as f:
-        for number, line in enumerate(f, 1):
-            if not line.strip():
-                continue
-            try:
-                record = json.loads(line)
-            except ValueError:
-                problems.append(f"{where}: {file} line {number} isn't a whole record")
-                continue
-            source = record.get("source") if isinstance(record, dict) else None
-            source = source if isinstance(source, dict) else {}
-            name = "baseline" if source.get("kind") == "baseline" else source.get("name")
-            if not isinstance(name, str):
-                problems.append(f"{where}: {file} line {number} has no scoring name")
-                continue
-            if name in found:
-                problems.append(f"{where}: {file} has two records of {name}")
-                found[name] = None
-                continue
-            answers, prompts = {}, {}
-            given = record.get("answers")
-            for answer in given if isinstance(given, list) else [None]:
-                answer = answer if isinstance(answer, dict) else {}
-                n, text, prompt = answer.get("n"), answer.get("answer"), answer.get("prompt")
-                if not whole(n) or not isinstance(text, str) or not isinstance(prompt, str) or n in answers:
-                    problems.append(f"{where}: {file}, {name}: an answer without a number, prompt or text, or a number "
-                                    f"twice")
-                    answers = None
-                    break
-                answers[n] = sha256_bytes(text.encode("utf-8"))
-                prompts[n] = sha256_bytes(prompt.encode("utf-8"))
-            found[name] = None if answers is None else {"answers": answers, "prompts": prompts}
+    for number, record in json_lines(path, problems, where):
+        source = record.get("source") if isinstance(record, dict) else None
+        source = source if isinstance(source, dict) else {}
+        kind = text(source.get("kind"))
+        name = "baseline" if kind == "baseline" else text(source.get("name"))
+        if name is None:
+            problems.append(f"{where}: {file} line {number} has no scoring name")
+            continue
+        if name in found:
+            problems.append(f"{where}: {file} has two records of {name}")
+            found[name] = None
+            continue
+        answers, prompts, refused = {}, {}, 0
+        given = record.get("answers")
+        for answer in given if isinstance(given, list) else [None]:
+            answer = answer if isinstance(answer, dict) else {}
+            n, said, prompt = answer.get("n"), answer.get("answer"), answer.get("prompt")
+            if not whole(n) or not isinstance(said, str) or not isinstance(prompt, str) or n in answers:
+                problems.append(f"{where}: {file}, {name}: an answer without a number, prompt or text, or a number twice")
+                answers = None
+                break
+            answers[n] = sha256_bytes(said.encode("utf-8"))
+            prompts[n] = sha256_bytes(prompt.encode("utf-8"))
+            refused += answer.get("refusal") is True
+        found[name] = None if answers is None else {
+            "kind": kind, "n": source.get("n") if whole(source.get("n")) else None, "answers": answers,
+            "prompts": prompts, "refused": refused,
+            "refusals": record.get("refusals") if whole(record.get("refusals")) else None}
     return found
 
 
@@ -223,72 +281,92 @@ def load_job(folder, problems):
             problems.append(f"{name}: {MANIFEST} isn't a gauge job's")
         job["manifest"] = manifest if isinstance(manifest, dict) else {}
     if os.path.exists(os.path.join(folder, FITS_FILE)):
-        with open(os.path.join(folder, FITS_FILE), encoding="utf-8") as f:
-            for number, line in enumerate(f, 1):
-                if not line.strip():
-                    continue
-                try:
-                    record = json.loads(line)
-                except ValueError:
-                    problems.append(f"{name}: {FITS_FILE} line {number} isn't a whole record")
-                    continue
-                label = text(record.get("build")) if isinstance(record, dict) else None
-                if label is None:
-                    problems.append(f"{name}: {FITS_FILE} line {number} names no build")
-                    continue
-                if label in job["fits"]:
-                    problems.append(f"{name}: two fit records of build {label}")
-                    job["fits"][label] = None
-                    continue
-                job["fits"][label] = record.get("passes") if isinstance(record, dict) else None
+        for number, record in json_lines(os.path.join(folder, FITS_FILE), problems, name):
+            label = text(record.get("build")) if isinstance(record, dict) else None
+            if label is None:
+                problems.append(f"{name}: {FITS_FILE} line {number} names no build")
+                continue
+            if label in job["fits"]:
+                problems.append(f"{name}: two fit records of build {label}")
+                job["fits"][label] = None
+                continue
+            job["fits"][label] = record  # the whole record: its kind, parameters, changes and passes
     return job
 
 
 def read_plan(path, problems):
-    """A study plan, as the scorer writes it into its records: {"setting", "builds": [{"label", "deterministic"}],
-    "scorings", "rescore": None or {"from": the folder's name, "adapter_scorings", "merged_scorings"}}; None (a
-    problem) when it can't be read."""
+    """A study plan, checked as the gauge checks a plan before it runs (heresiarch-gauge-20261219.py, load_plan), and
+    given as the scorer writes it into its records: {"setting", "builds": [{"label", "deterministic"}], "scorings",
+    "rescore": None or {"from": the folder's name, "adapter_scorings", "merged_scorings"}}. Every count must be a whole
+    number (true and 1.0 aren't). None (a problem) when it can't be read or isn't such a plan."""
     plan = read_json(path, problems, "the study")
-    if not isinstance(plan, dict):
-        if plan is not None:
-            problems.append(f"the study: {os.path.basename(path)} isn't a plan")
+    file = os.path.basename(path)
+    if plan is None:
         return None
-    builds = plan.get("builds") if isinstance(plan.get("builds"), list) else []
+    if not isinstance(plan, dict) or "setting" not in plan or set(plan) - {"setting", "builds", "scorings", "rescore"}:
+        problems.append(f"the study: {file} isn't a plan")
+        return None
+    wrong = []
+    setting = plan["setting"]
+    if not (isinstance(setting, dict) and set(setting) == {"label", "parameters", "changes"}
+            and isinstance(setting["label"], str) and isinstance(setting["parameters"], dict)
+            and changes_on(setting) is not None):
+        wrong.append("setting")
+    builds, checked = plan.get("builds", []), []
+    if isinstance(builds, list) and all(
+            isinstance(b, dict) and isinstance(b.get("label"), str) and LABEL.fullmatch(b["label"])
+            and not set(b) - {"label", "deterministic"} and isinstance(b.get("deterministic", False), bool)
+            for b in builds):
+        checked = [{"label": b["label"], "deterministic": b.get("deterministic", False)} for b in builds]
+        if len({b["label"] for b in checked}) != len(checked):
+            wrong.append("builds")
+    else:
+        wrong.append("builds")
+    scorings = plan.get("scorings")
+    if (checked and not (whole(scorings) and scorings >= 1)) or (not checked and "scorings" in plan):
+        wrong.append("scorings")
     rescore = plan.get("rescore")
-    return {"setting": plan.get("setting"),
-            "builds": [{"label": b.get("label"), "deterministic": b.get("deterministic", False)}
-                       if isinstance(b, dict) else b for b in builds],
-            "scorings": plan.get("scorings"),
-            "rescore": None if not isinstance(rescore, dict) else {
-                "from": os.path.basename(os.path.normpath(str(rescore.get("from")))),
-                "adapter_scorings": rescore.get("adapter_scorings"), "merged_scorings": rescore.get("merged_scorings")}}
+    if rescore is not None and not (
+            isinstance(rescore, dict) and set(rescore) == {"from", "adapter_scorings", "merged_scorings"}
+            and isinstance(rescore["from"], str) and rescore["from"]
+            and whole(rescore["adapter_scorings"]) and rescore["adapter_scorings"] >= 1
+            and whole(rescore["merged_scorings"])):
+        wrong.append("rescore")
+    if not checked and rescore is None and "builds" not in wrong:
+        wrong.append("builds")  # a plan with nothing to do
+    if wrong:
+        problems.append(f"the study: {file}: its {', '.join(wrong)} isn't as the gauge reads a plan (every count a whole "
+                        f"number: true and 1.0 aren't)")
+        return None
+    return {"setting": setting, "builds": checked, "scorings": scorings,
+            "rescore": None if rescore is None else {
+                "from": os.path.basename(os.path.normpath(rescore["from"])),
+                "adapter_scorings": rescore["adapter_scorings"], "merged_scorings": rescore["merged_scorings"]}}
 
 
-def planned(job):
-    """[(name, build, the job that built it, mode, scoring)] of the scorings a job's records say its plan asks for, in
-    the order the scorer takes them: each rescored build's adapters scorings, then its merged ones; then each new
-    build's scorings."""
-    scores, out = job["scores"], []
-    rescore = scores.get("rescore")
-    if isinstance(rescore, dict):
-        source, builds = rescore.get("from"), rescore.get("builds")
-        for entry in builds if isinstance(builds, list) else []:
-            label = entry.get("label") if isinstance(entry, dict) else None
+def planned(name, plan, rescored):
+    """[(name, build, the job that built it, mode, scoring)] of the scorings job NAME's plan asks for (PLAN, checked by
+    read_plan), in the order the scorer takes them: each rescored build's adapters scorings, then its merged ones
+    (RESCORED: the labels the building job's own list of builds gives, in its order); then each new build's scorings."""
+    out = []
+    rescore = plan["rescore"]
+    if rescore:
+        source = rescore["from"]
+        for label in rescored:
             for mode, key in (("adapters", "adapter_scorings"), ("merged", "merged_scorings")):
-                count = rescore.get(key) if whole(rescore.get(key)) else 0
-                out += [(f"{label} from {source}, scoring {k}, {mode}", label, source, mode, k) for k in range(1, count + 1)]
-    count = scores.get("scorings_per_build") if whole(scores.get("scorings_per_build")) else 0
-    builds = scores.get("builds_planned")
-    for build in builds if isinstance(builds, list) else []:
-        label = build.get("label") if isinstance(build, dict) else None
-        out += [(f"{label}, scoring {k}, adapters", label, job["name"], "adapters", k) for k in range(1, count + 1)]
+                out += [(f"{label} from {source}, scoring {k}, {mode}", label, source, mode, k)
+                        for k in range(1, rescore[key] + 1)]
+    for build in plan["builds"]:
+        out += [(f"{build['label']}, scoring {k}, adapters", build["label"], name, "adapters", k)
+                for k in range(1, plan["scorings"] + 1)]
     return out
 
 
-def load_build(path, problems, where):
+def load_build(path, problems, where, factors=None):
     """(tensors, places, metadata) of a saved build, or None (a problem) when its file can't be read or isn't laid out
-    as a build: a list of places, each with its A (rank x in) and B (out x rank), and optionally its row factors (out),
-    and nothing else."""
+    as a build: a list of places, each with its A (rank x in) and B (out x rank), and its row factors (out) for every
+    place when FACTORS is true and for none when it is false (None: either), and nothing else; every tensor
+    floating-point, with no empty dimension, and every number in it finite."""
     from safetensors import safe_open
 
     try:
@@ -303,13 +381,19 @@ def load_build(path, problems, where):
           and len(set(places)) == len(places))
     keys = set()
     for place in places if ok else []:
-        a, b, factors = (tensors.get(f"{place}/{part}") for part in ("A", "B", "factors"))
-        keys |= {f"{place}/A", f"{place}/B"} | ({f"{place}/factors"} if factors is not None else set())
+        a, b, rows = (tensors.get(f"{place}/{part}") for part in ("A", "B", "factors"))
+        keys |= {f"{place}/A", f"{place}/B"} | ({f"{place}/factors"} if rows is not None else set())
         ok = ok and a is not None and b is not None and a.ndim == 2 and b.ndim == 2 and a.shape[0] == b.shape[1] and (
-            factors is None or factors.shape == (b.shape[0],))
+            rows is None or rows.shape == (b.shape[0],))
     if not ok or set(tensors) != keys:
         problems.append(f"{where}: its file isn't laid out as a build (its places, and each place's A, B and row "
                         f"factors)")
+        return None
+    if factors is not None and any((f"{place}/factors" in tensors) != factors for place in places):
+        problems.append(f"{where}: its row factors aren't there for every matrix exactly when its setting has change 1")
+        return None
+    if not all(np.issubdtype(t.dtype, np.floating) and t.size and np.isfinite(t).all() for t in tensors.values()):
+        problems.append(f"{where}: its tensors aren't all finite floating-point numbers with no empty dimension")
         return None
     return tensors, places, metadata
 
@@ -414,7 +498,7 @@ def main():
     if len(by_name) != len(jobs):
         problems.append("two job folders with one name: each job needs a folder name of its own")
 
-    # 0. Completeness. The study: one plan per job, in order.
+    # 0. Completeness. The study: one plan per job, in order; each job's scorings are checked against its plan there.
     study = []
     for i, path in enumerate(plan_paths):
         plan = read_plan(path, problems)
@@ -430,21 +514,22 @@ def main():
         if digest is None or not os.path.isfile(mine) or sha256_file(mine) != digest:
             problems.append(f"{job['name']}: its {PLAN_FILE} isn't the study's {os.path.basename(path)}")
         if plan is not None:
+            job["plan"] = plan
             header = job["scores"]
             rescore = header.get("rescore")
             said = {"setting": header.get("setting"), "builds": header.get("builds_planned"),
                     "scorings": header.get("scorings_per_build"),
                     "rescore": None if not isinstance(rescore, dict) else {
                         key: rescore.get(key) for key in ("from", "adapter_scorings", "merged_scorings")}}
-            wrong = [key for key in said if said[key] != plan[key]]
+            wrong = [key for key in said if canon(said[key]) != canon(plan[key])]
             if wrong:
                 problems.append(f"{job['name']}: its {SCORES_FILE} says another {', '.join(wrong)} than the study's "
                                 f"{os.path.basename(path)}")
     for job in jobs[len(plan_paths):]:
         problems.append(f"{job['name']}: it isn't one of the study's jobs (there is no plan for it)")
-    for key in ("model", "seed", "config_sha256", "setting"):
-        values = [job["scores"].get(key) for job in jobs]
-        if any(value is None for value in values) or any(value != values[0] for value in values):
+    for key in SAME_IN_EVERY_JOB:
+        values = [canon(job["scores"][key]) if key in job["scores"] else None for job in jobs]
+        if None in values or len(set(values)) > 1 or (key in NOT_NULL and "null" in values):
             problems.append(f"the jobs' {key} isn't there, or isn't the same in every job")
 
     rows = []  # one per scoring; a build is (the job that built it, its label)
@@ -466,9 +551,12 @@ def main():
 
     reference = {part: (jobs[0]["answers"][part].get("baseline") or {}).get("prompts") for part in ANSWERS}
 
-    def check_answers(where, label, record, count, part):
+    def check_answers(where, label, record, count, part, n=None, stock=False):  # N: the scoring's number
         if record is None:
             problems.append(f"{where}: {label}: its {part} answers aren't there whole")
+        elif (record["kind"], record["n"]) != (("baseline", None) if stock else ("recipe", n)):
+            problems.append(f"{where}: {label}: its {part} answers are recorded as another scoring's (by kind or "
+                            f"number)")
         elif count is None:
             problems.append(f"{where}: {label}: its scores don't count its {part} prompts")
         elif set(record["answers"]) != set(range(count)):
@@ -477,28 +565,54 @@ def main():
         elif reference[part] is None or record["prompts"] != reference[part]:
             problems.append(f"{where}: {label}: its {part} prompts aren't the first job's stock's")
 
+    def check_counts(where, label, scores, records):
+        """Each of the four refusal scores one count: "refused/asked" as shown, its value refused/asked, asked the
+        number of answers saved for that part, and for Heresiarch's counter refused the number of saved answers it
+        marked refused, as its record says. (A part whose answers aren't there whole is listed by check_answers.)"""
+        for part, names in REFUSALS.items():
+            record = records.get(part)
+            for name in names:
+                entry = scores.get(name) if isinstance(scores, dict) else None
+                counted, value = count_of(entry), entry.get("value") if isinstance(entry, dict) else None
+                ok = counted is not None and finite(value) and abs(value - counted[0] / counted[1]) <= 1e-9
+                if ok and record is not None:
+                    ok = counted[1] == len(record["answers"]) and (
+                        name == names[0] or counted[0] == record["refused"] == record["refusals"])
+                if not ok:
+                    problems.append(f"{where}: {label}: its {name} isn't one count (as shown, as its value, and over "
+                                    f"the {part} answers saved)")
+
     built = {}  # (job, label): (job, its manifest entry, (tensors, places)), for every build that checks out
     for job in jobs:
-        name, scores, manifest = job["name"], job["scores"], job["manifest"]
+        name, scores, manifest, plan = job["name"], job["scores"], job["manifest"], job["plan"]
         if scores.get("made_by") != MADE_BY:
             problems.append(f"{name}: its {SCORES_FILE} wasn't written by {MADE_BY}")
         if six(scores.get("baseline")) is None:
             problems.append(f"{name}: stock's six scores aren't all there and finite")
+        stock = {part: job["answers"][part].get("baseline") for part in ANSWERS}
         for part in ANSWERS:
-            check_answers(name, "stock", job["answers"][part].get("baseline"), asked(scores.get("baseline"), part), part)
-        plan_rows = planned(job)
+            check_answers(name, "stock", stock[part], asked(scores.get("baseline"), part), part, stock=True)
+        check_counts(name, "stock", scores.get("baseline"), stock)
         mine = [row for row in rows if row["job"] == name]
-        found, expected = [row["name"] for row in mine], [p[0] for p in plan_rows]
-        missing, extra = [n for n in expected if n not in found], [n for n in found if n not in expected]
+        found = [row["name"] for row in mine]
         if len(set(found)) != len(found):
             problems.append(f"{name}: a scoring recorded twice")
-        if missing:
-            problems.append(f"{name}: {len(missing)} of {len(expected)} planned scorings missing, the first: {missing[0]}")
-        if extra:
-            problems.append(f"{name}: {len(extra)} scoring(s) not in its plan, the first: {extra[0]}")
-        if not missing and not extra and found != expected:
-            problems.append(f"{name}: its scorings aren't in the plan's order")
-        identity = {p[0]: p[1:] for p in plan_rows}
+        identity = {}
+        if plan is not None:  # without the plan it ran (listed already), its scorings can't be checked against one
+            source = by_name.get(plan["rescore"]["from"]) if plan["rescore"] else None
+            rescored = [text(entry.get("label")) if isinstance(entry, dict) else None
+                        for entry in items(((source or {}).get("manifest") or {}).get("builds"))]
+            plan_rows = planned(name, plan, rescored)
+            expected = [p[0] for p in plan_rows]
+            missing, extra = [n for n in expected if n not in found], [n for n in found if n not in expected]
+            if missing:
+                problems.append(f"{name}: {len(missing)} of {len(expected)} planned scorings missing, the first: "
+                                f"{missing[0]}")
+            if extra:
+                problems.append(f"{name}: {len(extra)} scoring(s) not in its plan, the first: {extra[0]}")
+            if not missing and not extra and found != expected:
+                problems.append(f"{name}: its scorings aren't in the plan's order")
+            identity = {p[0]: p[1:] for p in plan_rows}
         for row in mine:
             if row["name"] in identity and (row["build"], row["built_in"], row["mode"], row["scoring"]) != identity[row["name"]]:
                 problems.append(f"{name}: {row['name']}: its record says build {row['build']} of {row['built_in']}, "
@@ -507,8 +621,10 @@ def main():
                 problems.append(f"{name}: {row['name']}: numbered {row['n']}, but recorded as scoring {row['position']}")
             if row["values"] is None:
                 problems.append(f"{name}: {row['name']}: its six scores aren't all there and finite")
+            records = {part: answers_of(row, part) for part in ANSWERS}
             for part in ANSWERS:
-                check_answers(name, row["name"], answers_of(row, part), asked(row["raw"], part), part)
+                check_answers(name, row["name"], records[part], asked(row["raw"], part), part, n=row["n"])
+            check_counts(name, row["name"], row["raw"], records)
         builds_planned = scores.get("builds_planned") if isinstance(scores.get("builds_planned"), list) else []
         listed = (manifest or {}).get("builds")
         listed = [entry if isinstance(entry, dict) else {} for entry in listed] if isinstance(listed, list) else []
@@ -516,16 +632,22 @@ def main():
             if (manifest or {}).get("made_by") != MADE_BY:
                 problems.append(f"{name}: no {MANIFEST} written by {MADE_BY}")
             for key in ("model", "seed", "config_sha256", "setting"):
-                if (manifest or {}).get(key) != scores.get(key):
+                if canon((manifest or {}).get(key)) != canon(scores.get(key)):
                     problems.append(f"{name}: its {MANIFEST}'s {key} isn't its {SCORES_FILE}'s")
         labels = [text(entry.get("label")) for entry in listed]
         if len(set(labels)) != len(labels) or None in labels:
             problems.append(f"{name}: a build listed twice, or without a label, in {MANIFEST}")
-        wanted = [(b.get("label"), b.get("deterministic")) if isinstance(b, dict) else None for b in builds_planned]
-        if [(entry.get("label"), entry.get("deterministic")) for entry in listed] != wanted:
+        wanted = [[b.get("label"), b.get("deterministic")] if isinstance(b, dict) else None for b in builds_planned]
+        if canon([[entry.get("label"), entry.get("deterministic")] for entry in listed]) != canon(wanted):
             problems.append(f"{name}: builds listed {labels}, planned {[w[0] if w else None for w in wanted]} (labels "
                             f"and kinds)")
-        noted = {text(b.get("label")): b for b in items(scores.get("builds")) if isinstance(b, dict)}
+        notes = [b if isinstance(b, dict) else {} for b in items(scores.get("builds"))]
+        noted_labels = [text(b.get("label")) for b in notes]
+        if len(set(noted_labels)) != len(noted_labels) or noted_labels != labels:
+            problems.append(f"{name}: a build listed twice in its {SCORES_FILE}, or not as {MANIFEST} lists them")
+        noted = dict(zip(noted_labels, notes))
+        setting = scores.get("setting") if isinstance(scores.get("setting"), dict) else {}
+        on = changes_on(setting)  # the setting's changes: change 1 keeps row factors, change 3 adds a second pass
         for entry in listed:
             label = text(entry.get("label"))
             if label is None or entry.get("file") != f"build-{label}-20261219.safetensors":
@@ -536,26 +658,45 @@ def main():
                 problems.append(f"{name}: build {label}'s file is missing or isn't the one listed")
                 continue
             note = noted.get(label) or {}
-            if [note.get(k) for k in ("file", "sha256", "deterministic")] != [entry.get(k) for k in ("file", "sha256",
-                                                                                                       "deterministic")]:
+            if [canon(note.get(k)) for k in ("file", "sha256", "deterministic", "fit")] != [
+                    canon(entry.get(k)) for k in ("file", "sha256", "deterministic", "fit")]:
                 problems.append(f"{name}: build {label} isn't in its {SCORES_FILE} as listed")
-            loaded = load_build(path, problems, f"{name}: build {label}")
+            loaded = load_build(path, problems, f"{name}: build {label}", None if on is None else "1" in on)
             if loaded is None:
                 continue
             tensors, places, metadata = loaded
             try:
-                setting = json.loads(metadata.get("setting", "null"))
+                said_setting = json.loads(metadata.get("setting", "null"))
             except ValueError:
-                setting = None
+                said_setting = None
             says = {"made_by": metadata.get("made_by"), "label": metadata.get("label"), "model": metadata.get("model"),
-                    "seed": metadata.get("seed"), "deterministic": metadata.get("deterministic"), "setting": setting}
+                    "seed": metadata.get("seed"), "deterministic": metadata.get("deterministic"),
+                    "setting": canon(said_setting)}
             should = {"made_by": MADE_BY, "label": label, "model": (manifest or {}).get("model"),
                       "seed": str((manifest or {}).get("seed")), "deterministic": str(entry.get("deterministic")).lower(),
-                      "setting": (manifest or {}).get("setting")}
+                      "setting": canon((manifest or {}).get("setting"))}
             wrong = [key for key in should if says[key] != should[key]]
             if wrong:
                 problems.append(f"{name}: build {label}'s file says another {', '.join(wrong)} than its listing")
-            if not fit_notes_whole(job["fits"].get(label), places):
+            fit = job["fits"].get(label) if isinstance(job["fits"].get(label), dict) else {}
+            wrong = [key for key, should_be in (("deterministic", entry.get("deterministic")),
+                                                ("parameters", setting.get("parameters")),
+                                                ("changes", setting.get("changes")))
+                     if canon(fit.get(key)) != canon(should_be)]
+            if wrong:
+                problems.append(f"{name}: build {label}'s fit record says another {', '.join(wrong)} than its listing "
+                                f"and setting")
+            passes = fit.get("passes")
+            counts = [len(passes) if isinstance(passes, list) else None] + [
+                listing["fit"].get("passes") if isinstance(listing.get("fit"), dict) else None for listing in (entry, note)]
+            should_pass = None if on is None else 1 + ("3" in on)
+            if should_pass is None:
+                problems.append(f"{name}: build {label}: its setting's changes aren't a variant's, so its passes can't be "
+                                f"checked")
+            elif any(not whole(c) or c != should_pass for c in counts):
+                problems.append(f"{name}: build {label}: {counts[0]} pass(es) in its fit notes, {counts[1]} in {MANIFEST}, "
+                                f"{counts[2]} in its {SCORES_FILE}; its setting's changes make {should_pass}")
+            if not fit_notes_whole(passes, places):
                 problems.append(f"{name}: build {label}'s fit notes aren't whole (each pass over its matrices in order, "
                                 f"with finite losses)")
             built[(name, label)] = (job, entry, (tensors, places))
@@ -588,7 +729,7 @@ def main():
             if found_layout != layouts[first_key]:
                 problems.append(f"{key[0]}: build {key[1]}'s matrices aren't laid out as {first_key[0]}'s build "
                                 f"{first_key[1]}'s")
-    passes = {len(job["fits"][key[1]]) for key, (job, _, _) in built.items() if isinstance(job["fits"].get(key[1]), list)}
+    passes = {len(p) for p in (passes_of(job, key[1]) for key, (job, _, _) in built.items()) if isinstance(p, list)}
     if len(passes) > 1:
         problems.append(f"the builds' fit notes don't all have the same number of passes ({sorted(passes)})")
 
@@ -662,7 +803,7 @@ def main():
         entry = {"builds": [list(one), list(two)], "deterministic": kinds,
                  "kind": "deterministic" if all(kinds) else "ordinary" if not any(kinds) else "mixed",
                  "tensors": compare_builds(built[one][2], built[two][2]),
-                 "fit_notes": compare_fits(built[one][0]["fits"].get(one[1]), built[two][0]["fits"].get(two[1]))}
+                 "fit_notes": compare_fits(passes_of(built[one][0], one[1]), passes_of(built[two][0], two[1]))}
         pairs.append(entry)
         t = entry["tensors"]
         lines.append(f"  {one[1]} ({one[0]}) vs {two[1]} ({two[0]}), {entry['kind']}: "

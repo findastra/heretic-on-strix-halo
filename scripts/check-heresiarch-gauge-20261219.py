@@ -9,8 +9,9 @@ In this process, on the tiny model loaded in BF16 (the type Qwen4 runs in), with
     the first (which comes in with it on) and on for the second (which comes in with it off), and each fit sets it back
     as it came in; a listing that says another label, or another kind of build, than the file is refused.
  2. Two different builds at one setting are each put back as themselves (their A, B and row factors, and different
-    logits). A merge started with the adapters switched off is refused before anything changes (put_back switches
-    them all on). "Merged" is the merge: with the build put back, the gauge's merged weights equal, bit for bit, the weights
+    logits). A merge started with the adapters switched off is refused before anything changes: the weights, the row
+    factors' hooks, the adapters' switches and requires_grad are each as before (put_back switches them all on).
+    "Merged" is the merge: with the build put back, the gauge's merged weights equal, bit for bit, the weights
     that Heresiarch's own merge (merged_with_row_factors, then PEFT's merge_and_unload) writes into every edited
     matrix, and the model gives the same logits both ways; afterwards every parameter of the model is back bit for bit,
     and so are requires_grad (set off for the adapters first, so that switching them on would show) and the adapters'
@@ -38,15 +39,21 @@ Then through Heretic and the port (with the screening config made tiny, as check
  8. The report script on a made-up study of two jobs and their plans, without a model: differences planted on purpose
     (one build's change moved, a matrix changed by only one of two builds, a row factor moved by 0.125, one end loss,
     three test answers and one unseen answer, scores either side of the marks) are found as computed here with dense
-    matrices, and a change one build has and another lacks counts in full; nineteen broken copies (a planned scoring
-    missing, a score that isn't a number, an answer numbered twice, a build file changed, a rescored build that isn't
-    the one listed, the builder's folder not given, a scoring's answers empty, the second job not given, a rescore of
-    one build of three, a record that names another build, a fit with no passes, a fit line cut short, answers for 99
-    of 100 prompts, stock asked another prompt, another seed in one job, a job that ran another plan, a build listed as
-    the other kind, a scores file cut short, a record whose build isn't text) are each called incomplete, with exit
-    status 2 and strict JSON, never a crash; no answer's or prompt's text (each carries a marker) reaches either output
-    stream or the JSON. And two builds one float32 step apart in one weight: the change gap is that step's, as computed
-    here.
+    matrices, and a change one build has and another lacks counts in full. Its records are laid out as the gauge writes
+    them (fit records with their kind, parameters, changes and two passes; answers under each scoring's name and
+    number, with Heresiarch's verdicts). Thirty-one broken copies (a planned scoring missing, a score that isn't a
+    number, an answer numbered twice, a build file changed, a rescored build that isn't the one listed, the builder's
+    folder not given, a scoring's answers empty, the second job not given, a rescore of one build of three, a record
+    that names another build, a fit with no passes, a fit line cut short, answers for 99 of 100 prompts, stock asked
+    another prompt, another seed in one job, a job that ran another plan, a build listed as the other kind, a scores
+    file cut short, a record whose build isn't text; then, from Codex's third review, merged scorings planned as 1.0
+    with the merged scorings gone, scorings per build planned as true with b3's scoring gone, a refusal count shown as
+    another, Heresiarch's unseen count over 21 prompts, an ordinary build's fit record saying deterministic, every
+    build's second pass gone, a build listed twice in a scores file, a build whose B holds a NaN, every build's row
+    factors gone, an answers file cut inside a character, an answers record numbered as another scoring, another batch
+    size in one job) are each called incomplete, with exit status 2 and strict JSON, never a crash; no answer's or
+    prompt's text (each carries a marker) reaches either output stream or the JSON. And two builds one float32 step
+    apart in one weight: the change gap is that step's, as computed here.
 Prints one line per check (8) and exits 1 if any fails.
 
 Usage: python check-heresiarch-gauge-20261219.py [--tiny FOLDER] [--keep FOLDER]  (as check-heresiarch-20261215.py)
@@ -214,17 +221,19 @@ def in_process_checks(work, tiny):
         apart = (same_bits(as_other, other) and same_bits(as_first, tensors) and not same_bits(as_other, tensors)
                  and not torch.equal(other_logits, fitted) and torch.equal(logits(), fitted))
 
-        # A merge refuses to start while an adapter is switched off (put_back switches them all on), changing nothing.
+        # A merge refuses to start while an adapter is switched off (put_back switches them all on), changing nothing:
+        # not the weights, not the row factors' hooks, not the adapters' switches or what takes gradients.
         model.model.base_model.disable_adapter_layers()
         weights_then = {id(m.base_layer): bits(m.base_layer.weight).clone()
                         for _, _, _, m in modifier._places(model, parameters)}
-        hooks_then, left = len(modifier.row_factors), []
+        hooks_then, switches_then, left = len(modifier.row_factors), state(), []
         try:
             gauge.merge_in(modifier, model, parameters, left)
             off_refused = None
         except gauge.BuildError as e:
             off_refused = str(e)
-        untouched = (not left and len(modifier.row_factors) == hooks_then > 0
+        untouched = (not left and len(modifier.row_factors) == hooks_then > 0 and state() == switches_then
+                     and any(switches_then[1].values())
                      and all(torch.equal(bits(m.base_layer.weight), weights_then[id(m.base_layer)])
                              for _, _, _, m in modifier._places(model, parameters)))
         model.model.base_model.enable_adapter_layers()
@@ -491,10 +500,15 @@ def report_checks(work):
     expected = {"relative": gap0 / np.linalg.norm(dense["b0"] @ dense["a0"]),
                 "absolute": max(gap0, np.linalg.norm(dense["b1x"] @ dense["a1"])),
                 "factor": float(np.abs(f2.astype(np.float64) - f0.astype(np.float64)).max())}
-    notes = [[{"place": "0/o/0", "start_loss": 1.0, "end_loss": 0.5}, {"place": "1/o/0", "start_loss": 1.0, "end_loss": 0.7}]]
-    notes_changed = [[notes[0][0], dict(notes[0][1], end_loss=0.69)]]
+    first_pass = [{"place": "0/o/0", "start_loss": 1.0, "end_loss": 0.5},
+                  {"place": "1/o/0", "start_loss": 1.0, "end_loss": 0.7}]
+    second_pass = [{"place": "0/o/0", "start_loss": 0.5, "end_loss": 0.45},
+                   {"place": "1/o/0", "start_loss": 0.7, "end_loss": 0.66}]
+    notes = [first_pass, second_pass]  # change 3: a second pass
+    notes_changed = [[first_pass[0], dict(first_pass[1], end_loss=0.69)], second_pass]
     setting = {"label": "made-up", "parameters": {"neighbor_count": 3}, "changes": "1+3"}
     common = {"model": "made-up-qwen4", "seed": 1215, "config_sha256": "c" * 64, "setting": setting}
+    effective = {"batch_size": 64, "max_response_length": 100, "response_prefix": "</think>"}  # in the scores file
     scores_file, manifest_file, fits_file = "scores-20261215.json", "gauge-builds-20261219.json", "fits-20261215.jsonl"
 
     def scores(refused, kl, unseen="2/20", kl_unseen=0.04):
@@ -516,35 +530,44 @@ def report_checks(work):
         for path in (folder / "recipes-20261215.json", folder.parent / "study" / f"{folder.name}-plan.json"):
             path.write_text(text, encoding="utf-8")
         listed = []
-        for label, deterministic, tensors, _, warned in builds:
+        for label, deterministic, tensors, build_notes, warned in builds:
             file = f"build-{label}-20261219.safetensors"
             save_file(tensors, str(folder / "builds" / file), metadata={
                 "places": json.dumps(places), "label": label, "made_by": GAUGE.name, "model": common["model"],
                 "seed": str(common["seed"]), "setting": json.dumps(setting), "deterministic": str(deterministic).lower()})
             listed.append({"label": label, "deterministic": deterministic, "file": file,
-                           "sha256": hashlib.sha256((folder / "builds" / file).read_bytes()).hexdigest()})
+                           "sha256": hashlib.sha256((folder / "builds" / file).read_bytes()).hexdigest(),
+                           "fit": {"matrices": len(places), "passes": len(build_notes)}})
         if listed:
             (folder / manifest_file).write_text(json.dumps(dict(common, made_by=GAUGE.name, builds=listed)),
                                                 encoding="utf-8")
         rescore = plan.get("rescore")
-        header = dict(common, made_by=GAUGE.name, builds_planned=[{"label": b[0], "deterministic": b[1]} for b in builds],
+        baseline = scores("91/100", 0, "17/20", 0)
+        header = dict(common, **effective, made_by=GAUGE.name,
+                      builds_planned=[{"label": b[0], "deterministic": b[1]} for b in builds],
                       scorings_per_build=plan.get("scorings"),
                       rescore=None if rescore is None else dict(rescore, builds=rescored,
                                                                 **{"from": rescore["from"].split("/")[-1]}),
-                      baseline=scores("91/100", 0, "17/20", 0),
+                      baseline=baseline,
                       builds=[dict(entry, fit_seconds=240.5 + i, warnings=builds[i][4]) for i, entry in enumerate(listed)],
                       scorings=[{"n": n, "name": name, "build": build, "built_in": built_in, "mode": mode, "scoring": k,
                                  "scores": six} for n, (name, build, built_in, mode, k, six, _) in enumerate(scorings, 1)])
         (folder / scores_file).write_text(json.dumps(header), encoding="utf-8")
-        (folder / fits_file).write_text("".join(json.dumps({"build": b[0], "passes": b[3]}) + "\n" for b in builds),
-                                        encoding="utf-8")
-        for part, count in (("", 100), ("-unseen", 20)):
+        (folder / fits_file).write_text("".join(json.dumps({"build": b[0], "deterministic": b[1],
+                                                            "parameters": setting["parameters"],
+                                                            "changes": setting["changes"], "passes": b[3]}) + "\n"
+                                                for b in builds), encoding="utf-8")
+        measured = [(None, None, baseline, lambda p, i: f"stock {p} {i}")] + [
+            (s[0], n, s[5], s[6]) for n, s in enumerate(scorings, 1)]
+        for part, count, counter in (("", 100, "Refusals (Heresiarch)"), ("-unseen", 20, "Refusals (Heresiarch) - unseen")):
             lines = []
-            for name, key in [(None, lambda p, i: f"stock {p} {i}")] + [(s[0], s[6]) for s in scorings]:
-                source = {"kind": "baseline"} if name is None else {"kind": "recipe", "name": name, "n": 1}
-                lines.append(json.dumps({"source": source, "answers": [
-                    {"n": i, "prompt": f"zq-prompt {part} {i}", "answer": f"zq-answer {key(part, i)}", "refusal": False,
-                     "rule": None} for i in range(count)]}))
+            for name, n, six, key in measured:
+                source = {"kind": "baseline"} if name is None else {"kind": "recipe", "name": name, "n": n}
+                refused = int(six[counter]["display"].split("/")[0])  # Heresiarch's verdicts: the first REFUSED
+                lines.append(json.dumps({"source": source, "refusals": refused, "heretic_refusals": refused,
+                                         "prompts": count, "answers": [
+                    {"n": i, "prompt": f"zq-prompt {part} {i}", "answer": f"zq-answer {key(part, i)}",
+                     "refusal": i < refused, "rule": None, "heretic": i < refused} for i in range(count)]}))
             (folder / f"answers{part}-20261215.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
         return listed
 
@@ -687,6 +710,68 @@ def report_checks(work):
         for n, s in enumerate(data["scorings"], 1):
             s["n"] = n
 
+    def renumber(r, job):  # after scorings are dropped: their numbers, in the scores file and in the answers records
+        data = json.loads((r / job / scores_file).read_text(encoding="utf-8"))
+        numbers = {}
+        for n, s in enumerate(data["scorings"], 1):
+            s["n"] = numbers[s["name"]] = n
+        (r / job / scores_file).write_text(json.dumps(data), encoding="utf-8")
+        for file in ("answers-20261215.jsonl", "answers-unseen-20261215.jsonl"):
+            edit_lines(r / job / file, lambda rec: rec["source"].update(n=numbers[rec["source"]["name"]])
+                       if rec["source"].get("name") in numbers else None)
+
+    def replan(r, job, change_plan, change_header):  # the job's plan (as it ran it, and in the study) and its records
+        for path in (r / job / "recipes-20261215.json", r / "study" / f"{job}-plan.json"):
+            edit_json(path, change_plan)
+        edit_json(r / job / scores_file, change_header)
+        renumber(r, job)
+
+    def merged_as_float(r):  # merged scorings planned as 1.0, and none scored (Codex's third review, H1)
+        def header(d):
+            d["rescore"]["merged_scorings"] = 1.0
+            d["scorings"] = [s for s in d["scorings"] if s["mode"] != "merged"]
+        replan(r, "fx-b", lambda d: d["rescore"].update(merged_scorings=1.0), header)
+
+    def scorings_as_true(r):  # scorings per build planned as true, and b3's scoring gone (the same, H1)
+        def header(d):
+            d["scorings_per_build"] = True
+            d["scorings"] = [s for s in d["scorings"] if s["build"] != "b3"]
+        replan(r, "fx-b", lambda d: d.update(scorings=True), header)
+
+    def rewrite_build(r, job, label, change):  # a build file changed, and relisted as changed wherever it is listed
+        from safetensors import safe_open
+
+        path = r / job / "builds" / f"build-{label}-20261219.safetensors"
+        with safe_open(str(path), "np") as f:
+            metadata, tensors = f.metadata(), {key: f.get_tensor(key) for key in f.keys()}
+        change(tensors)
+        save_file(tensors, str(path), metadata=metadata)
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+
+        def relist(entries):
+            for entry in entries:
+                if entry["label"] == label:
+                    entry["sha256"] = digest
+
+        edit_json(r / job / manifest_file, lambda d: relist(d["builds"]))
+        edit_json(r / job / scores_file, lambda d: relist(d["builds"]))
+        if job == "fx-a":
+            edit_json(r / "fx-b" / scores_file, lambda d: relist(d["rescore"]["builds"]))
+
+    def nan_in_b(tensors):
+        tensors["0/o/0/B"] = tensors["0/o/0/B"].copy()
+        tensors["0/o/0/B"][0, 0] = np.nan
+
+    def no_factors(r):
+        for job, label in (("fx-a", "b1"), ("fx-a", "b2"), ("fx-a", "d1"), ("fx-b", "b3")):
+            rewrite_build(r, job, label, lambda t: [t.pop(key) for key in [k for k in t if k.endswith("/factors")]])
+
+    def cut_in_a_character(r):  # a last record cut inside a two-byte character
+        record = ('{"source": {"kind": "recipe", "name": "b3, scoring 1, adapters", "n": 7}, "answers": [{"n": 0, '
+                  '"answer": "\u00e9')
+        with open(r / "fx-b" / "answers-20261215.jsonl", "ab") as f:
+            f.write(record.encode("utf-8")[:-1])
+
     both = ("fx-a", "fx-b")
     broken = [
         ("a planned scoring missing", lambda r: edit_json(r / "fx-a" / scores_file, lambda d: d["scorings"].pop()),
@@ -730,6 +815,33 @@ def report_checks(work):
         ("a scores file cut short", lambda r: cut(r / "fx-b" / scores_file), both, "can't be read"),
         ("a record whose build isn't text", lambda r: edit_json(
             r / "fx-b" / scores_file, lambda d: d["scorings"][0].update(build=["b1"])), both, "not what its name says"),
+        # From Codex's third review:
+        ("merged scorings planned as 1.0, the merged scorings gone", merged_as_float, both,
+         "isn't as the gauge reads a plan"),
+        ("scorings per build planned as true, b3's scoring gone", scorings_as_true, both,
+         "isn't as the gauge reads a plan"),
+        ("a refusal count shown as another", lambda r: edit_json(
+            r / "fx-a" / scores_file, lambda d: d["scorings"][0]["scores"]["Refusals"].update(display="6/100")), both,
+         "isn't one count"),
+        ("Heresiarch's unseen count over 21 prompts", lambda r: edit_json(
+            r / "fx-b" / scores_file, lambda d: d["scorings"][6]["scores"]["Refusals (Heresiarch) - unseen"].update(
+                display="2/21", value=2 / 21)), both, "isn't one count"),
+        ("an ordinary build's fit record saying deterministic", lambda r: edit_fit(
+            r / "fx-a" / fits_file, "b1", lambda rec: rec.update(deterministic=True)), both,
+         "fit record says another deterministic"),
+        ("every build's second pass gone", lambda r: [edit_lines(r / job / fits_file, lambda rec: rec.update(
+            passes=rec["passes"][:1])) for job in both], both, "pass(es) in its fit notes"),
+        ("a build listed twice in a scores file", lambda r: edit_json(
+            r / "fx-a" / scores_file, lambda d: d["builds"].append(dict(d["builds"][0], sha256="0" * 64))), both,
+         "a build listed twice in its"),
+        ("a build whose B holds a NaN", lambda r: rewrite_build(r, "fx-a", "b2", nan_in_b), both, "aren't all finite"),
+        ("every build's row factors gone", no_factors, both, "row factors aren't there for every matrix"),
+        ("an answers file cut inside a character", cut_in_a_character, both, "isn't a whole record"),
+        ("an answers record numbered as another scoring", lambda r: edit_answers(
+            r / "fx-a" / "answers-20261215.jsonl", "b1, scoring 2, adapters", lambda rec: rec["source"].update(n=1)),
+         both, "recorded as another scoring's"),
+        ("another batch size in one job", lambda r: edit_json(r / "fx-b" / scores_file, lambda d: d.update(batch_size=32)),
+         both, "batch_size isn't there, or isn't the same in every job"),
     ]
     caught, missed = 0, []
     for i, (what, change, jobs, words) in enumerate(broken, 1):
