@@ -13,13 +13,16 @@ screening's and job 9's.
 
 Heretic loads the model, scores stock Qwen4 (the baseline) and sets up Heresiarch's ARA, as in a search. Then, where
 Heretic would start its search, this script takes over and, in this order:
-1. Rescoring, when the plan names an earlier gauge job: each build that job saved is put back exactly (every edited
-   matrix's LoRA A and B, and its row factors, bit for bit, on the same stock model) and scored again as "adapters":
-   the adapters and row factors in place, as a search scores a trial. Then, if the plan asks, as "merged": each edited
-   matrix replaced by the weight Heresiarch's merge would save for it (W + B A by PEFT's own merge, then times its row
-   factors, each step rounded to the model's type, as heresiarch-ara-20261215.py writes them), with the row factors
-   removed and every adapter switched off, so the model computes what the saved model would. Afterwards every stock
-   weight is put back and checked bit for bit, and the adapters are switched on again.
+1. Rescoring, when the plan names an earlier gauge job: every build that job saved is first checked against this
+   model (below); then each is put back exactly (every edited matrix's LoRA A and B, and its row factors, bit for bit,
+   on the same stock model) and scored again as "adapters": the adapters and row factors in place, as a search scores
+   a trial. Then, if the plan asks, as "merged": each edited matrix replaced by the weight Heresiarch's merge would save
+   for it (W + B A by PEFT's own merge, then times its row factors, each step rounded to the model's type, as
+   heresiarch-ara-20261215.py writes them), with the row factors removed and every adapter switched off, so the model
+   computes what the saved model would. Afterwards (also when a merge stops partway) every stock weight is put back and
+   checked bit for bit, the adapters are switched on again, and every parameter gets back the requires_grad it had
+   (switching adapters on sets it), checked against a record taken before the merge. The row factors stay off until
+   the next build is put back or fitted: both start from a reset model and hook their own.
 2. Builds: the plan's setting is fitted once per build, from a reset model, as a search fits a trial (with Heretic's
    seed, so every build starts from the same A). A "deterministic" build is fitted with PyTorch's deterministic
    algorithms switched on, warn only (an operation with no deterministic version still runs, and its warning is
@@ -38,10 +41,13 @@ The plan:
                          "adapter_scorings": from 1, "merged_scorings": from 0}}
 It is checked before Heretic starts. The setting is checked as heresiarch-screening-20261215.py checks a given one, and
 each label must be unique, also against the builds being rescored. For a rescore, the earlier job's config.toml must
-be the same file as this one's (by sha256), its builds must be listed and each file's sha256 must match the list, and
-its setting must be the plan's. Once the model is loaded, and before any fit or scoring, more checks: the earlier
-job's model is this one's, the setting fits the model (end layer, neighbors), and every rescored build holds the
-setting's matrices in the fit's order, with the shapes and types of this model's adapters.
+be the same file as this one's (by sha256) and the one its builds were made with (the sha256 in its manifest), its
+builds must be listed, each under its own label's file name, each file's sha256 must match the list, and its setting
+must be the plan's. Once the model is loaded and stock is scored (Heretic's evaluator scores stock as it starts), and
+before any fit or scoring of a build, more checks: the earlier job's model and seed are this one's, the setting fits
+the model (end layer, neighbors), and every rescored build's file says what its listing says (label, model, seed,
+setting, deterministic or not) and holds the setting's matrices in the fit's order, with the shapes and types of this
+model's adapters.
 scripts/heresiarch-gauge-report-20261219.py compares the results (counts and checksums only).
 By Astra.
 """
@@ -64,7 +70,6 @@ MANIFEST = "gauge-builds-20261219.json"
 BUILDS = "builds"
 MADE_BY = "heresiarch-gauge-20261219.py"
 LABEL = re.compile(r"[a-z0-9]{1,16}")
-BUILD_FILE = re.compile(r"build-[a-z0-9]{1,16}-20261219\.safetensors")
 MATRIX_PARTS = ("A", "B", "factors")
 
 
@@ -160,10 +165,13 @@ def earlier_builds(folder, plan):
             manifest = json.load(f)
     except (OSError, ValueError) as e:
         raise PlanError(f"the earlier gauge job's {MANIFEST} can't be read: {e}") from None
-    if sha256_file(os.path.join(source, CONFIG_FILE)) != sha256_file(os.path.join(folder, CONFIG_FILE)):
+    config = sha256_file(os.path.join(folder, CONFIG_FILE))
+    if sha256_file(os.path.join(source, CONFIG_FILE)) != config:
         raise PlanError(f"the earlier gauge job ran with another {CONFIG_FILE}; rescoring needs the same file")
     if not isinstance(manifest, dict) or manifest.get("made_by") != MADE_BY:
         raise PlanError(f"{os.path.join(source, MANIFEST)} wasn't written by {MADE_BY}")
+    if manifest.get("config_sha256") != config:
+        raise PlanError(f"the earlier gauge job's builds were made with another {CONFIG_FILE} than its folder holds now")
     setting = manifest.get("setting") or {}
     if setting.get("parameters") != plan["setting"]["parameters"] or setting.get("changes") != plan["setting"]["changes"]:
         raise PlanError(f"the earlier gauge job's setting ({setting.get('parameters')}, changes {setting.get('changes')}) "
@@ -174,10 +182,11 @@ def earlier_builds(folder, plan):
     mine = {build["label"] for build in plan["builds"]}
     seen = set()
     for entry in builds:
-        if (not isinstance(entry, dict) or not isinstance(entry.get("label"), str) or entry["label"] in seen
-                or not isinstance(entry.get("file"), str) or not BUILD_FILE.fullmatch(entry["file"])
-                or not isinstance(entry.get("sha256"), str)):
-            raise PlanError(f"the earlier gauge job's {MANIFEST} has a malformed build entry")
+        if (not isinstance(entry, dict) or not isinstance(entry.get("label"), str) or not LABEL.fullmatch(entry["label"])
+                or entry["label"] in seen or entry.get("file") != f"build-{entry['label']}-20261219.safetensors"
+                or not isinstance(entry.get("sha256"), str) or not isinstance(entry.get("deterministic"), bool)):
+            raise PlanError(f"the earlier gauge job's {MANIFEST} has a malformed build entry (each build is listed "
+                            f"once, under its own label's file name, with its sha256 and whether it is deterministic)")
         seen.add(entry["label"])
         if entry["label"] in mine:
             raise PlanError(f"{PLAN_FILE}: build label {entry['label']} is also a build being rescored; use another")
@@ -216,8 +225,15 @@ def save_build(folder, label, tensors, places, metadata):
     return name, sha256_file(path)
 
 
-def load_build(entry):
-    """A listed build's tensors (on the CPU) and its places, after checking its sha256 again."""
+def build_metadata(manifest, deterministic):
+    """What a build's file says it is, besides its label and places (save_build adds those): checked by load_build."""
+    return {"made_by": MADE_BY, "model": manifest["model"], "seed": str(manifest["seed"]),
+            "setting": json.dumps(manifest["setting"]), "deterministic": str(deterministic).lower()}
+
+
+def load_build(entry, manifest):
+    """A listed build's tensors (on the CPU) and its places, after checking its sha256 again and that its file says
+    what its listing in MANIFEST says: its label, the model, the seed, the setting, and whether it is deterministic."""
     from safetensors import safe_open
 
     if sha256_file(entry["path"]) != entry["sha256"]:
@@ -225,57 +241,89 @@ def load_build(entry):
     with safe_open(entry["path"], "pt") as f:
         metadata = f.metadata() or {}
         tensors = {name: f.get_tensor(name) for name in f.keys()}
-    if metadata.get("made_by") != MADE_BY or "places" not in metadata:
-        raise BuildError(f"{entry['file']} wasn't written by {MADE_BY}")
-    return tensors, json.loads(metadata["places"])
+    try:
+        says = {key: metadata[key] for key in ("made_by", "label", "model", "seed", "deterministic")}
+        says["setting"] = json.loads(metadata["setting"])
+        places = json.loads(metadata["places"])
+    except (KeyError, ValueError) as e:
+        raise BuildError(f"{entry['file']} lacks the metadata {MADE_BY} writes ({type(e).__name__}: {e})") from None
+    listed = {"made_by": MADE_BY, "label": entry["label"], "model": manifest.get("model"),
+              "seed": str(manifest.get("seed")), "deterministic": str(entry["deterministic"]).lower(),
+              "setting": manifest.get("setting")}
+    wrong = [key for key in listed if says[key] != listed[key]]
+    if wrong:
+        raise BuildError(f"{entry['file']} says another {', '.join(wrong)} than its listing")
+    return tensors, places
 
 
-def restore_build(modifier, model, ctx, parameters, tensors, places, row_factors):
-    """Puts a saved build back: the model reset (every adapter zeroed, the row factors removed), then each edited
-    matrix's A and B copied into its adapter and its row factors hooked on, as the fit left them."""
+def check_build(modifier, model, parameters, tensors, places):
+    """That a saved build fits this model at the setting: the setting's matrices in the fit's order, each with its A
+    and B, and its row factors when change 1 applies them, in the shapes and types of this model's adapters. Changes
+    nothing. Returns the matrices, their keys, and whether row factors are hooked on."""
     import torch
 
-    modifier.reset_model(ctx)
     found = modifier._places(model, parameters)
     keys = [f"{layer}/{component}/{index}" for layer, component, index, _ in found]
     if keys != places:
         raise BuildError(f"the build's matrices ({len(places)}) aren't the setting's on this model ({len(keys)}), in "
                          f"the fit's order")
-    expected = {f"{key}/{part}" for key in keys for part in ("A", "B")}
     hooked = bool(modifier.settings.apply_row_magnitudes and modifier.settings.preserve_row_magnitudes)
-    if hooked:
-        expected |= {f"{key}/factors" for key in keys}
+    expected = {f"{key}/{part}" for key in keys for part in ("A", "B") + (("factors",) if hooked else ())}
     if set(tensors) != expected:
         raise BuildError(f"the build holds {len(tensors)} tensors; the setting needs {len(expected)} "
                          f"({'with' if hooked else 'without'} row factors)")
+    for (layer, component, index, module), key in zip(found, keys):
+        lora_B = module.lora_B["default"].weight
+        for part, target in (("A", module.lora_A["default"].weight), ("B", lora_B)):
+            saved = tensors[f"{key}/{part}"]
+            if saved.shape != target.shape or saved.dtype != target.dtype:
+                raise BuildError(f"{key}/{part} is {tuple(saved.shape)} {saved.dtype}; this model's adapter is "
+                                 f"{tuple(target.shape)} {target.dtype}")
+        if hooked:
+            factors = tensors[f"{key}/factors"]
+            if tuple(factors.shape) != (lora_B.shape[0],) or factors.dtype != torch.float32:
+                raise BuildError(f"{key}/factors is {tuple(factors.shape)} {factors.dtype}; it should be "
+                                 f"({lora_B.shape[0]},) torch.float32")
+    return found, keys, hooked
+
+
+def restore_build(modifier, model, ctx, parameters, tensors, places, row_factors):
+    """Puts a saved build back: the model reset (every adapter zeroed, the row factors removed), the build checked
+    (check_build), then each edited matrix's A and B copied into its adapter and its row factors hooked on, as the fit
+    left them."""
+    import torch
+
+    modifier.reset_model(ctx)
+    found, keys, hooked = check_build(modifier, model, parameters, tensors, places)
     with torch.no_grad():
         for (layer, component, index, module), key in zip(found, keys):
-            lora_A, lora_B = module.lora_A["default"].weight, module.lora_B["default"].weight
-            for part, target in (("A", lora_A), ("B", lora_B)):
-                saved = tensors[f"{key}/{part}"]
-                if saved.shape != target.shape or saved.dtype != target.dtype:
-                    raise BuildError(f"{key}/{part} is {tuple(saved.shape)} {saved.dtype}; this model's adapter is "
-                                     f"{tuple(target.shape)} {target.dtype}")
-                target.copy_(saved)
+            lora_A = module.lora_A["default"].weight
+            lora_A.copy_(tensors[f"{key}/A"])
+            module.lora_B["default"].weight.copy_(tensors[f"{key}/B"])
             if hooked:
-                factors = tensors[f"{key}/factors"]
-                if factors.shape != (lora_B.shape[0],) or factors.dtype != torch.float32:
-                    raise BuildError(f"{key}/factors is {tuple(factors.shape)} {factors.dtype}; it should be "
-                                     f"({lora_B.shape[0]},) torch.float32")
                 bias = module.base_layer.bias
                 bias = None if bias is None else bias.detach().float().to(lora_A.device)  # as the fit hands it on
-                modifier.row_factors[id(module)] = row_factors(module, factors.to(lora_A.device), bias)
+                modifier.row_factors[id(module)] = row_factors(module, tensors[f"{key}/factors"].to(lora_A.device),
+                                                               bias)
 
 
-def merge_in(modifier, model, parameters):
+def adapter_state(model):
+    """What switching PEFT's adapters off and on can change besides the outputs: whether each parameter takes
+    gradients, and whether each adapter layer is switched off."""
+    peft = model.model
+    return ({name: p.requires_grad for name, p in peft.named_parameters()},
+            {name: m._disable_adapters for name, m in peft.named_modules() if hasattr(m, "_disable_adapters")})
+
+
+def merge_in(modifier, model, parameters, stock):
     """Replaces each edited matrix's stock weight with the weight Heresiarch's merge would save for it, computed as
     its merged_with_row_factors and PEFT's merge compute it: W + B A (PEFT's get_delta_weight, added in place in the
     weight's type), then times the row factors in float32, rounded to the weight's type. Then removes the row factors
     and switches every adapter off (PEFT's disable_adapter_layers: each wrapped matrix gives just its base layer's
-    output, as in a merged model). Returns the stock weights, for put_back."""
+    output, as in a merged model). Each stock weight goes into STOCK (on the CPU) before it is replaced, so put_back can
+    undo a merge that stopped partway."""
     import torch
 
-    stock = []
     with torch.no_grad():
         for layer, component, index, module in modifier._places(model, parameters):
             weight = module.base_layer.weight
@@ -289,11 +337,13 @@ def merge_in(modifier, model, parameters):
             del merged
     modifier._remove_row_factors()
     model.model.base_model.disable_adapter_layers()
-    return stock
 
 
-def put_back(model, stock):
-    """Puts the stock weights back, each checked bit for bit, and switches the adapters on again; how many."""
+def put_back(model, stock, state):
+    """Undoes merge_in: puts the stock weights back, each checked bit for bit, switches the adapters on again, gives
+    every parameter back the requires_grad it had (switching adapters on sets it for theirs), and checks the result
+    against STATE, adapter_state before the merge. The row factors stay off: the next build put back or fitted starts
+    from a reset model and hooks its own. Returns how many weights came back."""
     import torch
 
     with torch.no_grad():
@@ -303,6 +353,12 @@ def put_back(model, stock):
             if not torch.equal(weight.detach().to("cpu").view(torch.uint8), saved.view(torch.uint8)):
                 raise BuildError("a stock weight didn't come back bit for bit after the merged scoring")
     model.model.base_model.enable_adapter_layers()
+    grads = state[0]
+    for name, p in model.model.named_parameters():
+        if name in grads and p.requires_grad != grads[name]:
+            p.requires_grad_(grads[name])
+    if adapter_state(model) != state:
+        raise BuildError("the adapters didn't come back as they were before the merged scoring")
     return len(stock)
 
 
@@ -372,17 +428,25 @@ def score_all(evaluator, modifier, settings, model, plan, earlier, folder, heade
         modifier.settings = base.model_copy(update={"apply_row_magnitudes": bool(c1), "relative_stop": bool(c2),
                                                     "refit_passes": c3})
         source = os.path.basename(os.path.normpath(rescore["folder"])) if rescore else None
-        for entry in (earlier["builds"] if earlier else []):
-            tensors, places = load_build(entry)
+        entries = earlier["builds"] if earlier else []
+        for entry in entries:  # every saved build checked before the first scoring of any
+            tensors, places = load_build(entry, earlier)
+            check_build(modifier, model, parameters, tensors, places)
+            del tensors
+        if entries:
+            say(f"* {len(entries)} saved builds from {source} checked: each fits this model at the setting")
+        for entry in entries:
+            tensors, places = load_build(entry, earlier)
             restore_build(modifier, model, ctx, parameters, tensors, places, row_factors)
             del tensors
             say(f"\n* {entry['label']} from {source}: put back ({len(places)} matrices)")
-            stock = None
+            merged = None  # (the stock weights taken out, the adapters' state before) once the merge has started
             try:
                 for mode, k in steps:
-                    if mode == "merged" and stock is None:
-                        stock = merge_in(modifier, model, parameters)
-                        say(f"* {entry['label']}: {len(stock)} matrices merged in; row factors out, adapters off")
+                    if mode == "merged" and merged is None:
+                        merged = ([], adapter_state(model))
+                        merge_in(modifier, model, parameters, merged[0])
+                        say(f"* {entry['label']}: {len(merged[0])} matrices merged in; row factors out, adapters off")
                     n += 1
                     recipe = {"name": f"{entry['label']} from {source}, scoring {k}, {mode}"}
                     say(f"\nScoring {n} of {total}: {recipe['name']}")
@@ -391,8 +455,8 @@ def score_all(evaluator, modifier, settings, model, plan, earlier, folder, heade
                     note({"n": n, "name": recipe["name"], "build": entry["label"], "built_in": source, "mode": mode,
                           "scoring": k}, scores, start)
             finally:
-                if stock is not None:
-                    say(f"* {put_back(model, stock)} stock weights back, bit for bit; adapters on again")
+                if merged is not None:
+                    say(f"* {put_back(model, *merged)} stock weights back, bit for bit; adapters on again, as they were")
             empty_cache()
         for build in plan["builds"]:
             label = build["label"]
@@ -402,9 +466,7 @@ def score_all(evaluator, modifier, settings, model, plan, earlier, folder, heade
             noted = fit_build(modifier, ctx, parameters, build["deterministic"])
             fitted = round(time.time() - start, 1)
             tensors, places = build_tensors(modifier, model, parameters)
-            name, digest = save_build(folder, label, tensors, places, {
-                "made_by": MADE_BY, "model": settings.model, "seed": str(settings.seed),
-                "setting": json.dumps(manifest["setting"]), "deterministic": str(build["deterministic"]).lower()})
+            name, digest = save_build(folder, label, tensors, places, build_metadata(manifest, build["deterministic"]))
             del tensors
             summary = fit_summary(modifier.last_passes)
             manifest["builds"].append({"label": label, "deterministic": build["deterministic"], "file": name,
@@ -492,8 +554,9 @@ def main():
 
         problem = screening.fits_the_model([{"label": setting["label"], "parameters": setting["parameters"]}],
                                            Context(settings=settings, model=model), modifier)
-        if not problem and earlier and earlier.get("model") != settings.model:
-            problem = f"the earlier gauge job's model ({earlier.get('model')}) isn't this one ({settings.model})"
+        if not problem and earlier and (earlier.get("model"), earlier.get("seed")) != (settings.model, settings.seed):
+            problem = (f"the earlier gauge job's model and seed ({earlier.get('model')}, {earlier.get('seed')}) aren't "
+                       f"this one's ({settings.model}, {settings.seed})")
         if problem:
             say(f"heresiarch-gauge: {problem}; nothing was fitted or scored")
             raise Refused
