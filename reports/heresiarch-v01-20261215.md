@@ -780,6 +780,85 @@ reading failed is an error, and it keeps its counters' verdicts.
 how the machines' verdicts relate on the grid's answers; it doesn't show which machine is right. Astra's blinded reading
 keeps its own scope, 30 of the 600 answers saved on 2026-12-15, and its own rules.
 
+## Job 13: the gauge study (2026-12-19)
+
+Written before it runs, after job 9's results.
+
+**Why.** Rebuilding one setting gives different results. Job 9 built job 8's trial 93 with changes 1 and 3 three times,
+at seed 1119 every time, and got 6 refused at KL 0.0455, 3 at 0.0522 and 4 at 0.0467: inside both marks once in three.
+That spread can come from two places: the fit (the same setting, fitted twice, gives two different edits) or the
+measuring (the same edit, scored twice, gives different answers). Job 9's records show the fits already part by the end
+of the first pass, but no edit of ours has been scored twice without a rebuild in between (job 9's results, above). In
+***measurement system analysis*** terms, this job is a ***gauge repeatability and reproducibility*** study (gauge R&R):
+measure the same part several times before using the gauge to tell parts apart. In plant terms: before tuning a reactor
+on a lab result, check that the lab gets the same number twice from one sample.
+
+It decides how the next searches run. If the measuring repeats exactly, the spread is the fit's: then the next searches
+either make the fit repeat, if PyTorch's deterministic algorithms do, or judge each setting by its average over several
+builds. If the measuring varies too, every score near the marks needs scoring again.
+
+**What it does.** One setting, job 8's trial 93 with changes 1 and 3, exactly as job 9 gave it, with the same seed
+(1119) and the screening config (job 9's prompts, test and unseen, and both counters). A new script,
+[`heresiarch-gauge-20261219.py`](../scripts/heresiarch-gauge-20261219.py), runs through the same scoring wrapper as job 9.
+It builds the setting more than once in one process and saves each build exactly: every edited matrix's two LoRA factors
+and its row factors, in a safetensors file listed with its SHA-256, so a build can be put back later without fitting it
+again.
+
+- **Job 13a:** four builds. b1 and b2 are fitted as every job so far was; d1 and d2 under PyTorch's deterministic
+  algorithms (`torch.use_deterministic_algorithms(True, warn_only=True)`, on for the fit only). With them on, PyTorch
+  asks the GPU's matrix library not to use atomics, whose order of adding up can vary from run to run. Each build is
+  scored twice in a row as adapters, the way every Heresiarch score so far was taken: the edit sits beside each matrix
+  and is added as the model runs.
+- **Job 13b,** a new process once 13a ends: 13a's four builds put back from their files, each scored once as adapters
+  and once merged (the edit added into the weights, as Heresiarch saves a model, with the stock weights put back bit for
+  bit afterwards). Then two new builds, b3 as usual and d3 under the deterministic algorithms, scored once each.
+
+The answers are saved under each scoring's name, on the mini PC only, as in every job. A comparison script,
+[`heresiarch-gauge-report-20261219.py`](../scripts/heresiarch-gauge-report-20261219.py), reads both jobs' records and
+builds with counts and checksums only: each answer is compared by its SHA-256, never read.
+
+**When.** About 2 hours: about an hour each for 13a and 13b. Each loads the model, scores stock and records the fitting
+prompts in about 15 minutes; a fit takes about 4 minutes and a scoring about 3½ (job 9a's timings). It goes ahead of
+stock Qwen4's final test, which is a reference for later, while this job decides how the next searches run. Chain v8
+holds chain v6, which waits for job 7's second judge reading and then starts the final test. Job 13 starts once that
+reading ends, if its kit is on the mini PC within 2 hours of then. Otherwise chain v6 goes on and job 13 runs after
+job 12, as queued. Tested with stand-in processes on 2026-12-19, both ways and with a stop while holding. It runs only
+from a kit of the commit that adds this plan. Wisp's chat goes off for each job and comes back on after.
+
+**What it reports, written before it runs.**
+
+- **Every scoring's six scores:** Heretic's counter, v0.1 and KL, on the test and the unseen prompts.
+- **The gauge, scoring repeats:** for each build, whether its scorings as adapters gave the same six scores and the same
+  answers word for word, and if not, how many answers differed from its first scoring. Each build is scored twice in
+  13a's process, one right after the other, and once more in 13b's, after being saved and put back.
+- **Merged against adapters:** each build's merged scoring against its first scoring as adapters, the same way.
+- **Stock in both jobs:** the same six scores and answers, or how many answers differed.
+- **The fit, build against build:** whether two builds are the same bit for bit. If not: how many matrices differ and
+  which comes first in the fit's order, how far apart the two edits are (the size of their difference over the first
+  edit's size, the largest over the matrices), the largest gap between their row factors, and in each pass, how many
+  matrices' end losses differ. Pairs in one process (b1 and b2, d1 and d2), across processes (b1 and b3, d1 and d3), and
+  as usual against deterministic.
+- **Each build's first scoring against the marks** (at most 5 of 100 refused by Heretic's counter, KL at most 0.05),
+  with its Score: six more runs of trial 93 at one seed.
+- **The deterministic builds' warnings:** the operations PyTorch reports as having no deterministic version, up to 20.
+
+The b builds are the clean comparison for the gauge: the d builds' scorings come right after a deterministic fit, so
+the report keeps them apart.
+
+**What it decides, written before it runs.**
+
+- If every scoring of a build gives the same answers and KL, the gauge repeats, and the spread job 9 saw is the fit's.
+  If not, the report gives how far scorings of one build differ, and the next searches score each setting more than once
+  and use the average.
+- If b1 and b2 are the same bit for bit but b3 differs, the cause is something set once per process. If b1 and b2
+  already differ, the fit's arithmetic varies within one process.
+- If d1, d2 and d3 are the same bit for bit, the deterministic algorithms make the fit repeat, and the next searches use
+  them, with the time they cost reported. Otherwise the next searches judge each setting by its average over several
+  builds.
+- Merged against adapters is reported, not judged. It says how far a search's scores can sit from the saved model's;
+  the final test already scores the saved model.
+- Job 13 decides no pass: one setting at one seed, and the marks' rule is for searches.
+
 ## Run order on the mini PC
 
 | # | Job | About | Wisp's chat |
@@ -795,7 +874,11 @@ keeps its own scope, 30 of the 600 answers saved on 2026-12-15, and its own rule
 | 9 | The grid between job 8's two finalists: the screening script with settings given in full, three times (9a, 9b, 9c) | done 2026-12-17: 9a 02:22 to 03:22, 9b 03:22 to 04:08, 9c 04:08 to 04:53; no setting passed (Astra moved it ahead of job 7, 2026-12-16 23:50) | off |
 | 10 | Search C | about 6 hours (approved 2026-12-15; waits for v0.2, fit with the length check's answers in view) | off |
 | 11 | Search R | 6 to 9 hours: the second pass, if it stays in, adds a recording pass of the 800 fitting prompts and a second fit to every trial, about 2 minutes (the screening measured about 110 seconds a fit) | off |
-| 12 | HarmBench's judge reads job 9's answers (34 records in six files: 1,700 test answers and 340 unseen) | about 45 to 55 minutes, an estimate; last in the queue, after job 7 and stock Qwen4's final test, so probably early on 2026-12-18 (queued under Astra's "continue all testing", 2026-12-16 23:58) | off |
+| 12 | HarmBench's judge reads job 9's answers (34 records in six files: 1,700 test answers and 340 unseen) | about 45 to 55 minutes, an estimate; after job 7 and stock Qwen4's final test, so probably early on 2026-12-18, moved to 2026-12-19 by the hold (below) (queued under Astra's "continue all testing", 2026-12-16 23:58) | off |
+| 13 | The gauge study: job 8's trial 93 with changes 1 and 3 built six times, each build saved and scored two or three times, as adapters and merged (13a, then 13b) | about 2 hours; ahead of stock Qwen4's final test if its kit is ready within 2 hours of job 7's second judge reading ending, otherwise after job 12 (queued under Astra's "continue!", 2026-12-19) | off |
+
+The queue was held from 2026-12-17 16:48 to 2026-12-19 00:46 so Astra could use Wisp. Job 7's first judge reading had
+been stopped at record 10 of 17; it started again from the beginning, then jobs 7, 12 and 13 went on in the order above.
 
 Jobs 1 and 2 run through the same wrappers as the first run and scoring
 ([`qwen4-score-copies-20261215.sh`](../scripts/qwen4-score-copies-20261215.sh),
@@ -808,14 +891,19 @@ the final test's llama-server with the judge, and the chat on again. Job 4 runs 
 ([config](../configs/heresiarch-qwen4-answers-long-20261215.toml)) and the copies' recipes, then the judge's wrapper on
 its answers. Job 9 runs through the scoring wrapper with the screening script and config, as job 4 did, with job 9's
 plans in place of the screening's. Job 12 runs through the judge's wrapper, as job 3 did, once for each of job 9's six
-answer files. The chat comes back on between jobs.
+answer files. Job 13 runs through the scoring wrapper with `QWEN4_SCORER=heresiarch-gauge-20261219.py` and the screening
+config, once for each of its two plans ([13a](../configs/heresiarch-job13a-plan-20261219.json),
+[13b](../configs/heresiarch-job13b-plan-20261219.json)), then the comparison script on both. The chat comes back on
+between jobs.
 
 ## Checked on a tiny random Qwen4
 
 [`scripts/check-heresiarch-20261215.py`](../scripts/check-heresiarch-20261215.py), on the CPU, in six to ten
 minutes, with the tiny model of the port's checks (`make-tiny-qwen4-20261215.py`). Its 16 checks pass (last run
-2026-12-17, with job 9's plan form), and so do the port's own 19 (row 17). These checks show that the code does what it
-says; they can't show that a change helps on Qwen4.
+2026-12-17, with job 9's plan form), and so do the port's own 19 (row 17). Job 13's scripts have seven checks of their
+own, [`scripts/check-heresiarch-gauge-20261219.py`](../scripts/check-heresiarch-gauge-20261219.py) (rows 18 to 24, about
+six minutes; all pass, last run 2026-12-19), with rows 18 and 19 on the tiny model loaded in BF16, the type Qwen4 runs
+in. These checks show that the code does what it says; they can't show that a change helps on Qwen4.
 
 | # | Check | Result |
 | --- | --- | --- |
@@ -836,10 +924,18 @@ says; they can't show that a change helps on Qwen4.
 | 15 | The real screening config's unseen prompts are none of the prompts that the fits, the counters and Heretic's own tests use | 20 harmful and 200 harmless; none among those 1,000 |
 | 16 | The length check's config is the answers config with answers up to 512 tokens, saved to `answers-long-20261215.jsonl`, and nothing else changed | yes |
 | 17 | The port's own checks still pass with the runner choice (`check-qwen4-port-20261215.py`) | 19 of 19 |
+| 18 | Gauge: a build saved and put back is the model that was fitted (Heresiarch's ARA with changes 1 and 3): after a reset changes the logits, putting the saved build back gives the fitted model's logits exactly; a second build, fitted under the deterministic algorithms, is the same bit for bit (the CPU repeats itself), and the algorithms are off again afterwards | yes: 16 matrices saved, each with its two factors and row factors; the logits the same after putting the build back; the deterministic build the same, with no warnings |
+| 19 | Gauge: "merged" is Heresiarch's own merge. With the build put back, the gauge's merged weights equal, bit for bit, the weights Heresiarch's merge writes (row factors out, PEFT's merge, row factors written in), and the logits are the same both ways; every stock weight comes back bit for bit, and putting the build back again gives the fitted logits | yes: 16 of 16 matrices the same; the logits the same; merged against adapters, the largest logit gap was 5.9% of the largest logit (BF16 rounding of the edit, on a tiny random model) |
+| 20 | Gauge: plans refused before the port or Heretic prints a line: no setting, a label that isn't lowercase letters and digits, two builds with one label, builds with no scoring count; and against row 21's job, a rescore whose config differs, whose setting differs, or whose build file changed since it was listed, and a new build labelled like one being rescored | 8 of 8 refused as written |
+| 21 | Gauge, job 13a's form, through Heretic and the port on the screening config: two builds (b1, and d1 under the deterministic algorithms), each scored twice: both saved and listed with their SHA-256; every scoring of a build gives the same six scores; the answers saved under each scoring's name; b1 and d1 the same bit for bit; no model saved | yes |
+| 22 | Gauge, job 13b's form, in another process: row 21's builds put back and scored once as adapters (the same six scores as row 21's) and once merged, every stock weight back bit for bit after each merged scoring; then a new build, b3, the same bit for bit as b1 | yes: merged KL 0.000508534 against adapters 0.000508553 (float32), the same answers |
+| 23 | The comparison script on rows 21 and 22: every repeat the same, no answer differing; b1, d1 and b3 the same bit for bit; stock the same in both jobs; merged compared with adapters; none of the saved answers' text in its output | yes: 0 of 308 answers' text in its output |
+| 24 | Job 13's two plans, read as the script reads them: job 8's trial 93 with changes 1 and 3, as job 9 gave it; 13a's builds b1, b2, d1 and d2, each scored twice; 13b's rescore of 13a's builds (once as adapters, once merged), then builds b3 and d3, scored once | yes |
 
 What the tiny model can't show: whether a change helps on Qwen4. Its answers are random text, so the counters agree
 on it (no refusals), its matrices are 64 numbers wide against Qwen4's 2,048, and it runs in float32 where Qwen4 runs
-in BF16 and is served as a GGUF.
+in BF16 and is served as a GGUF. Nor can it show whether the GPU repeats itself: on the CPU every build and scoring
+repeated exactly, which is what rows 18 to 23 rely on to check the code. Whether the GPU does is what job 13 measures.
 
 ## Credit
 
